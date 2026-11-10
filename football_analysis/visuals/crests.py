@@ -27,6 +27,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+import os
 import numpy as np
 from matplotlib import colors as mcolors
 from matplotlib.patches import Ellipse, FancyBboxPatch
@@ -302,6 +303,10 @@ def logo_image() -> np.ndarray | None:
             alpha = np.clip((luminance - 24.0) / 40.0, 0.0, 1.0) * 255.0
             image = image.copy()
             image[..., 3] = np.minimum(image[..., 3], alpha.astype(np.uint8))
+            if os.environ.get("MATCH_ANALYSIS_THEME", "dark").strip().lower() not in {"light", "black", "amoled"}:
+                # On the dark page the grey-white strokes went dim once
+                # scaled to header size: lift them to full brightness.
+                image[..., :3] = np.clip(rgb * 1.6 + 40, 0, 255).astype(np.uint8)
         _LOGO_MEMO.append(image)
     return _LOGO_MEMO[0]
 

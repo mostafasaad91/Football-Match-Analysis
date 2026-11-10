@@ -1129,6 +1129,15 @@ def team_advanced_metrics(events: pd.DataFrame, info: dict[str, Any]) -> dict[st
                 1,
             ),
             "box_entries": int(box_entry_mask(team_events).sum()),
+            # Entries whose possession went on to a shot: the "N led to a shot"
+            # the box-entries board and the story slide print.
+            "box_entries_to_shot": int(
+                annotated.loc[
+                    box_entry_mask(team_events)[box_entry_mask(team_events)].index, "possession_id"
+                ].isin(set(possessions.loc[possessions["shots"].fillna(0) > 0, "possession_id"])).sum()
+            )
+            if "possession_id" in annotated.columns and not possessions.empty
+            else 0,
             "box_entry_to_shot_rate": round(
                 100 * int((box_possessions["shots"] > 0).sum()) / max(len(box_possessions), 1),
                 1,

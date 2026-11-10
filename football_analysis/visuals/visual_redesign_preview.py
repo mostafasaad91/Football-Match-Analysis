@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+
 from football_analysis.paths import PROJECT_ROOT
 
 from pathlib import Path
@@ -363,7 +365,16 @@ def amoled_header(
     glow = [path_effects.withStroke(linewidth=3.5, foreground=BG)]
     # The publisher's badge stands where a decorative bullet used to, so every
     # visual carries the same mark the report's cover does.
-    if crests.place_logo(fig, 0.059, 0.9530, width=0.0235, background=BG):
+    title_x = 0.055
+    if os.environ.get("MATCH_ANALYSIS_THEME", "dark").strip().lower() not in {
+        "black", "amoled"
+    } and crests.place_logo(fig, 0.071, 0.9215, width=0.046, background=BG):
+        # The badge is a lock-up beside the three header lines, big enough to
+        # read (at the old size its strokes went grey), with the text block
+        # set to its right.
+        title_x = 0.103
+        eyebrow_x = title_x
+    elif crests.place_logo(fig, 0.059, 0.9530, width=0.0235, background=BG):
         eyebrow_x = 0.081
     else:
         fig.text(
@@ -381,7 +392,7 @@ def amoled_header(
         zorder=95,
     )
     fig.text(
-        0.055,
+        title_x,
         0.912,
         title,
         color=TEXT,
@@ -394,7 +405,7 @@ def amoled_header(
     # which reads as a rendering fault rather than an abbreviation. Mark the
     # cut so an over-long subtitle is obviously shortened, not broken.
     trimmed = subtitle if len(subtitle) <= 115 else subtitle[:114].rstrip() + "…"
-    fig.text(0.055, 0.877, trimmed, color=MUTED, fontsize=7.5, va="center", zorder=95)
+    fig.text(title_x, 0.877, trimmed, color=MUTED, fontsize=7.5, va="center", zorder=95)
 
     fixture_cluster(fig, glow)
     context = "FULL MATCH"

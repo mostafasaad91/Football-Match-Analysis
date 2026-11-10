@@ -216,15 +216,17 @@ class Story:
                  color=TEXT_DIM, fontsize=11)
         # Row 2 left: the attacking funnel.
         self.section(fig, MARGIN, 0.47, "From possession to shot")
-        rows = []
-        tests = (("Possessions", lambda q: q["team_id"] == q["team_id"]),
-                 ("Reached final third", lambda q: q["final_third_entries"].fillna(0) > 0),
-                 ("Got into the box", lambda q: q["box_entries"].fillna(0) > 0),
-                 ("Box visit ended in a shot", lambda q: (q["box_entries"].fillna(0) > 0) & (q["shots"].fillna(0) > 0)))
-        for stage, test in tests:
-            hv = int(test(possessions[possessions["team_id"] == self.hid]).sum())
-            av = int(test(possessions[possessions["team_id"] == self.aid]).sum())
-            rows.append((stage, hv, av))
+        # The same funnel, stage for stage, as the possession-funnel board and
+        # the article's funnel paragraph. This slide used its own rules (18
+        # "reached the final third" beside 36 on the board) and so contradicted
+        # the package it summarises.
+        from football_analysis.metrics.match_insights import possession_observations, stage_counts
+
+        _actions, observed = possession_observations(self.e)
+        home_stages = stage_counts(observed, self.hid)
+        away_stages = stage_counts(observed, self.aid)
+        labels = ("Possessions", "Reached final third", "Touched the ball in the box", "Shot from there")
+        rows = [(label, int(home_stages[i]), int(away_stages[i])) for i, label in enumerate(labels)]
         self.mirror_bars(fig, (MARGIN, 0.265, 0.43, 0.195), rows)
         # Row 2 right: where the chances came from.
         self.section(fig, 0.53, 0.47, "Where the xG came from")
@@ -232,6 +234,7 @@ class Story:
         self.clean(ax)
         shades = {"Open play": 1.0, "Counter": 0.78, "Corner": 0.58, "Free kick": 0.45, "Throw-in": 0.34,
                   "Penalty": 0.25}
+        team_xg = {str(r["team"]): float(r["xG"]) for _, r in self.xg.iterrows()} if "team" in self.xg else {}
         for j, (key, colour) in enumerate((("home", self.hc), ("away", self.ac))):
             left = 0.0
             sit = extras[key]["xg_by_situation"]
@@ -244,7 +247,10 @@ class Story:
                     ax.text(left + v / 2, 1 - j, label.split()[0], ha="center", va="center", fontsize=9.5,
                             color="#111111" if _light(colour) else "white", fontweight="bold")
                 left += v
-            ax.text(left + 0.04, 1 - j, f"{left:.2f}", va="center", color=colour, **display(20))
+            # The total is the side's xG as every other page states it: the
+            # situation parts summed to 1.39 beside a 1.38 on the cover.
+            total = team_xg.get(self.hname if key == "home" else self.aname, left)
+            ax.text(left + 0.04, 1 - j, f"{total:.2f}", va="center", color=colour, **display(20))
         ax.set_yticks([1, 0])
         ax.set_yticklabels([self.hname, self.aname], color=TEXT_MAIN, fontsize=12)
         ax.set_xlabel("expected goals by situation", color=TEXT_DIM, fontsize=10.5)
@@ -367,12 +373,24 @@ class Story:
                                                      (self.aname, ctl.get("away", 0) / 100, self.ac)]),
         ]
         sp = (extras["home"]["set_pieces"], extras["away"]["set_pieces"])
+        total_sp = max(sp[0]["set_piece_xg"] + sp[1]["set_piece_xg"], 0.01)
+        set_piece_mini = ("Set-piece xG", [(self.hname, sp[0]["set_piece_xg"] / total_sp, self.hc),
+                                           (self.aname, sp[1]["set_piece_xg"] / total_sp, self.ac)])
+
+        def chart_for(line: str):
+            """The chart that illustrates this point. Charts used to be dealt out
+            by position, so the VAEP leaders could sit under the line about who
+            was the likelier winner and the control bar under the VAEP line."""
+            flat = " ".join(line.split())
+            if "dead balls" in flat:
+                return set_piece_mini
+            if "VAEP" in flat:
+                return "vaep"
+            if "likelier winner" in flat:
+                return minis[1]
+            return minis[0]
+
         for i, line in enumerate(lines[:3]):
-            if "dead balls" in line and i < len(minis):
-                # The chart follows the point it sits under.
-                total = max(sp[0]["set_piece_xg"] + sp[1]["set_piece_xg"], 0.01)
-                minis[i] = ("Set-piece xG", [(self.hname, sp[0]["set_piece_xg"] / total, self.hc),
-                                             (self.aname, sp[1]["set_piece_xg"] / total, self.ac)])
             y = 0.80 - i * 0.205
             fig.add_artist(FancyBboxPatch((MARGIN, y - 0.18), 1 - 2 * MARGIN, 0.19,
                                           boxstyle="round,pad=0,rounding_size=0.015", transform=fig.transFigure,
@@ -381,8 +399,9 @@ class Story:
                      **display(58))
             fig.text(MARGIN + 0.10, y - 0.016, line, color=TEXT_MAIN, va="top", fontsize=16.5)
             mx, mw, my = MARGIN + 0.10, 1 - 2 * MARGIN - 0.13, y - 0.148
-            if i < len(minis):
-                title, parts = minis[i]
+            chart = chart_for(line)
+            if chart != "vaep":
+                title, parts = chart
                 fig.text(mx, my + 0.036, title.upper(), color=TEXT_DIM, fontsize=10, fontweight="bold")
                 left = mx
                 for label, share, colour in parts:

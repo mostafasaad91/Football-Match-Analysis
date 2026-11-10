@@ -117,6 +117,7 @@ class Side:
     deep_completions: int = 0
     final_third_entries: int = 0
     box_entries: int = 0
+    box_entries_to_shot: int = 0
     box_entry_to_shot_rate: float = 0.0
     final_third_entry_efficiency: float = 0.0
     crosses: int = 0
@@ -415,6 +416,7 @@ _TEAM_METRIC_FIELDS = {
     "final_third_entries": "final_third_entries",
     "final_third_entry_efficiency": "final_third_entry_efficiency",
     "box_entries": "box_entries",
+    "box_entries_to_shot": "box_entries_to_shot",
     "box_entry_to_shot_rate": "box_entry_to_shot_rate",
     "crosses": "crosses",
     "completed_crosses": "completed_crosses",
@@ -451,6 +453,7 @@ _INTEGER_FIELDS = {
     "deep_completions",
     "final_third_entries",
     "box_entries",
+    "box_entries_to_shot",
     "crosses",
     "completed_crosses",
     "build_up_attempts",

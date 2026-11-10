@@ -90,7 +90,15 @@ _register_fonts()
 _THEME = os.environ.get("MATCH_ANALYSIS_THEME", "dark").strip().lower()
 IS_LIGHT_THEME = _THEME == "light"
 IS_BLACK_THEME = _THEME in {"black", "amoled"}
-THEME_NAME = "light" if IS_LIGHT_THEME else ("black" if IS_BLACK_THEME else "midnight")
+# "glow": a candidate dark identity — deep navy page lit by a teal glow in the
+# top-left corner and a magenta glow in the top-right. Otherwise Midnight.
+IS_GLOW_THEME = _THEME == "glow"
+# The page runs under the whole board (panels veiled, not filled) on every
+# dark identity except the original pure black.
+CONTINUOUS_PAGE = not IS_LIGHT_THEME and not IS_BLACK_THEME
+THEME_NAME = "light" if IS_LIGHT_THEME else (
+    "black" if IS_BLACK_THEME else ("glow" if IS_GLOW_THEME else "midnight")
+)
 
 # Team colour mode.
 #   "kit"   (default) — each side is drawn in its real home-kit colour, taken
@@ -122,24 +130,42 @@ if IS_LIGHT_THEME:
     TEXT_DIM = "#666666"
     TEXT_FAD = "#999999"
     TEXT_FAINT = "#BBBBBB"
+elif IS_GLOW_THEME:
+    # "Glow" identity (candidate): a deep navy page, lifted panels, cool greys.
+    BG_DARK = "#000000"
+    BG_MID = "#05060D"
+    BG_PANEL = "#05060D"
+    BG_HEADER = "#080912"
+    BG_PITCH = "#000000"  # page-coloured: the glow shows through the pitch
+    GRID_COL = "#1C2033"
+    GRID_SOFT = "#11141F"
+
+    TEXT_BR = "#FFFFFF"
+    TEXT_MAIN = "#FFFFFF"
+    TEXT_DIM = "#B4BACB"
+    TEXT_FAD = "#6A7088"
+    TEXT_FAINT = "#2E3348"
 elif not IS_BLACK_THEME:
     # "Midnight" identity — the default dark page. Near black, but the page is
     # a diagonal gradient from deep navy (top left) to deep wine (bottom
-    # right), painted by _install_page_gradient() below. Panels and hairlines
-    # carry a faint violet so they sit in the same family as the page.
+    # right), painted by _install_page_gradient() below, and it runs under the
+    # whole board: panels, the header card and the pitch are veiled rather
+    # than filled, so the gradient is one surface from edge to edge (approved
+    # November 2026). Panels are near-black so the veil reads as a faint
+    # tint; hairlines and greys are cool so the white type stands out.
     BG_DARK = "#030616"  # page base colour (gradient start)
-    BG_MID = "#0A081A"
-    BG_PANEL = "#0A081A"
-    BG_HEADER = "#0E0B21"
+    BG_MID = "#05060D"
+    BG_PANEL = "#05060D"
+    BG_HEADER = "#080912"
     BG_PITCH = "#030616"  # page-coloured: the gradient shows through the pitch
-    GRID_COL = "#1F1A33"
-    GRID_SOFT = "#151127"
+    GRID_COL = "#1C2033"
+    GRID_SOFT = "#11141F"
 
     TEXT_BR = "#FFFFFF"
-    TEXT_MAIN = "#F2F0F7"
-    TEXT_DIM = "#A39DB0"
-    TEXT_FAD = "#605A6C"
-    TEXT_FAINT = "#38324A"
+    TEXT_MAIN = "#FFFFFF"
+    TEXT_DIM = "#B4BACB"
+    TEXT_FAD = "#6A7088"
+    TEXT_FAINT = "#2E3348"
 else:
     # "Pure Black" identity — matches the reference HTML dashboards exactly.
     BG_DARK = "#000000"  # true black page background
@@ -173,7 +199,7 @@ else:
     C_HOME = "#2F5BFF"
     C_AWAY = "#FFD400"
     C_GOLD = "#FFC23C"
-    C_MAGENTA = "#E879F9"
+    C_MAGENTA = "#F03CFF" if IS_GLOW_THEME else "#E879F9"
     C_ACCENT = "#38BDF8"
     C_LIME = "#22C55E"
     # Pitch markings are drawn in white on the pure-black page, the way a real
@@ -181,13 +207,35 @@ else:
     # made every map look washed out; white lines at a controlled alpha give
     # the outline without competing with the data layer on top of it.
     PITCH_LINE = "#FFFFFF"
-    DASHED_LINE = "#3A3A3A" if IS_BLACK_THEME else "#38324A"
+    DASHED_LINE = "#3A3A3A" if IS_BLACK_THEME else "#2C3150"
 
 # Page gradient: (start, end) along the top-left to bottom-right diagonal, or
 # None for a flat page. Only the Midnight theme has one.
 PAGE_GRADIENT: tuple[str, str] | None = (
-    None if (IS_LIGHT_THEME or IS_BLACK_THEME) else ("#030616", "#14060F")
+    None if (IS_LIGHT_THEME or IS_BLACK_THEME)
+    else (("#000000", "#000000") if IS_GLOW_THEME else ("#030616", "#14060F"))
 )
+# Soft radial glows laid over the page gradient: (colour, centre x, centre y,
+# radius, strength), in page fractions with y measured from the top. Kept in
+# the corners and the top band, so the pitch and the data sit on dark ground.
+PAGE_GLOWS: tuple[tuple[str, float, float, float, float], ...] = (
+    (("#00D1BC", 0.0, 0.0, 0.55, 0.42), ("#D21CF0", 1.0, 0.0, 0.52, 0.38),
+     ("#4B2BD6", 0.5, 1.18, 0.45, 0.10))
+    if IS_GLOW_THEME else ()
+)
+# Prototype hook: MATCH_ANALYSIS_GLOWS="#left,#right" recolours the two corner
+# glows, so candidate palettes can be compared without editing this file.
+if IS_GLOW_THEME and os.environ.get("MATCH_ANALYSIS_GLOW_BASE"):
+    # Prototype hook: MATCH_ANALYSIS_GLOW_BASE="#top,#bottom" sets the page
+    # colour under the glows.
+    _top, _bottom = (c.strip() for c in os.environ["MATCH_ANALYSIS_GLOW_BASE"].split(",")[:2])
+    PAGE_GRADIENT = (_top, _bottom)
+    BG_DARK = BG_PITCH = _top
+if IS_GLOW_THEME and os.environ.get("MATCH_ANALYSIS_GLOWS", "").strip().lower() == "none":
+    PAGE_GLOWS = ()
+elif IS_GLOW_THEME and os.environ.get("MATCH_ANALYSIS_GLOWS"):
+    _left, _right = (c.strip() for c in os.environ["MATCH_ANALYSIS_GLOWS"].split(",")[:2])
+    PAGE_GLOWS = ((_left,) + PAGE_GLOWS[0][1:], (_right,) + PAGE_GLOWS[1][1:]) + PAGE_GLOWS[2:]
 
 # Alpha applied to pitch markings so white lines frame the pitch without
 # out-shouting the marks plotted on them.
@@ -399,6 +447,26 @@ def _install_page_gradient() -> None:
     page_rgb = to_rgba(BG_DARK)[:3]
     clear = (0, 0, 0, 0)
 
+    def page_image(rect):
+        """The page as an RGB array: the diagonal ramp, then any glows.
+
+        Glows are placed in figure fractions, so a tight box that reaches
+        past the figure still lines them up with the figure's corners.
+        """
+        image = cmap(ramp)[..., :3]
+        if not PAGE_GLOWS:
+            return image
+        x0, y0, w, h = rect
+        xs = x0 + _np.linspace(0, 1, 256) * w
+        ys = 1 - (y0 + _np.linspace(1, 0, 256) * h)  # 0 at the top
+        gx, gy = _np.meshgrid(xs, ys)
+        for colour, cx, cy, radius, strength in PAGE_GLOWS:
+            rgb = _np.array(to_rgba(colour)[:3])
+            d = _np.sqrt((gx - cx) ** 2 + (gy - cy) ** 2) / radius
+            weight = strength * _np.clip(1 - d, 0, 1) ** 2
+            image = image + (rgb - image) * weight[..., None]
+        return _np.clip(image, 0, 1)
+
     def is_page(face) -> bool:
         return (face is not None and len(face) == 4 and face[3] > 0
                 and all(abs(a - b) < 0.004 for a, b in zip(face[:3], page_rgb)))
@@ -415,6 +483,63 @@ def _install_page_gradient() -> None:
         for artist in fig.patches:
             if isinstance(artist, Patch) and is_page(artist.get_facecolor()):
                 artist.set_facecolor(clear)
+        if CONTINUOUS_PAGE:
+            veil_dark_surfaces(fig)
+
+    def veil_dark_surfaces(fig) -> None:
+        """Let the page show through every large dark surface.
+
+        Panels, the header card, pitch backgrounds and cards were opaque, so
+        the page read as one colour outside them and another inside. In the
+        glow identity the gradient runs under everything: large near-black
+        fills keep their hue but drop to a light veil, enough to separate a
+        panel from the page without covering the light behind it. Data marks
+        are left alone: only fills covering at least 1.5% of the figure and
+        darker than 12% luminance are touched.
+        """
+        try:
+            renderer = fig.canvas.get_renderer()
+            fig_area = fig.bbox.width * fig.bbox.height
+        except Exception:
+            return
+
+        def dark(face) -> bool:
+            if face is None or len(face) != 4 or face[3] == 0:
+                return False
+            r, g, b = face[:3]
+            return 0.2126 * r + 0.7152 * g + 0.0722 * b <= 0.12
+
+        def veil(face):
+            return (face[0], face[1], face[2], min(face[3], 0.12))
+
+        for ax in fig.axes:
+            if getattr(ax, "_is_page_gradient", False):
+                continue
+            face = to_rgba(ax.get_facecolor())
+            if dark(face):
+                ax.set_facecolor(veil(face))
+            for artist in list(ax.patches):
+                face = artist.get_facecolor() if isinstance(artist, Patch) else None
+                if not dark(face):
+                    continue
+                try:
+                    box = artist.get_window_extent(renderer)
+                    if box.width * box.height >= 0.015 * fig_area:
+                        artist.set_facecolor(veil(face))
+                except Exception:
+                    continue
+        # fig.add_artist() puts patches in fig.artists, not fig.patches: the
+        # header strip is one of them.
+        for artist in list(fig.patches) + list(fig.artists):
+            face = artist.get_facecolor() if isinstance(artist, Patch) else None
+            if not dark(face):
+                continue
+            try:
+                box = artist.get_window_extent(renderer)
+                if box.width * box.height >= 0.015 * fig_area:
+                    artist.set_facecolor(veil(face))
+            except Exception:
+                continue
 
     original = _mfig.Figure.savefig
 
@@ -428,16 +553,25 @@ def _install_page_gradient() -> None:
             # margin came out flat near-black. Cover the box that will be saved.
             if kwargs.get("bbox_inches") == "tight":
                 try:
+                    from matplotlib.transforms import Bbox
+
                     bb = self.get_tightbbox(self.canvas.get_renderer())
-                    pad = float(kwargs.get("pad_inches", 0.1) or 0.0) + 0.05
+                    pad = float(kwargs.get("pad_inches", 0.1) or 0.0)
+                    # Fix the saved box now. Left as "tight", matplotlib
+                    # measured the gradient axes too and padded past it, so
+                    # every board came out with a flat band round the edge.
+                    box = Bbox.from_extents(bb.x0 - pad, bb.y0 - pad, bb.x1 + pad, bb.y1 + pad)
+                    kwargs["bbox_inches"] = box
+                    kwargs["pad_inches"] = 0
                     fw, fh = self.get_figwidth(), self.get_figheight()
-                    x0, y0 = (bb.x0 - pad) / fw, (bb.y0 - pad) / fh
-                    rect = (x0, y0, (bb.x1 + pad) / fw - x0, (bb.y1 + pad) / fh - y0)
+                    edge = 0.02
+                    x0, y0 = (box.x0 - edge) / fw, (box.y0 - edge) / fh
+                    rect = (x0, y0, (box.x1 + edge) / fw - x0, (box.y1 + edge) / fh - y0)
                 except Exception:
                     rect = (0, 0, 1, 1)
             ax = self.add_axes(rect, zorder=-1000)
             ax.set_in_layout(False)
-            ax.imshow(ramp, cmap=cmap, aspect="auto", extent=(0, 1, 0, 1),
+            ax.imshow(page_image(rect), aspect="auto", extent=(0, 1, 0, 1),
                       origin="upper", interpolation="bicubic")
             ax.set_axis_off()
             ax._is_page_gradient = True

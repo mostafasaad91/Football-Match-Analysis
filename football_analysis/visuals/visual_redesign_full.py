@@ -1909,11 +1909,12 @@ def cell_counts(px, py, weights=None, columns=CELL_COLUMNS, rows=CELL_ROWS):
     return grid
 
 
-def draw_cell_heat(pitch, grid, cmap, vmax, labels=8, fmt="{:.0f}"):
+def draw_cell_heat(pitch, grid, cmap, vmax, labels=8, fmt="{:.0f}", every_value=False):
     """Paint ``grid`` as squares over the pitch and number the hottest ``labels``.
 
-    Returns the mesh, for a colour bar. Exactly ``labels`` cells are numbered, ties
-    broken by position, so a flat board never grows a page of figures.
+    Returns the mesh, for a colour bar. Exactly ``labels`` cells are numbered in
+    bold on a chip, ties broken by position. With ``every_value`` every other
+    lit square is numbered too, in small plain type.
     """
     rows, columns = grid.shape
     x_edges = np.linspace(-PITCH_WIDTH / 2, PITCH_WIDTH / 2, columns + 1)
@@ -1936,9 +1937,27 @@ def draw_cell_heat(pitch, grid, cmap, vmax, labels=8, fmt="{:.0f}"):
     for row in range(rows):
         for column in range(columns):
             value = float(grid[row, column])
-            if value <= 0 or (row * columns + column) not in hottest:
+            if value <= 0:
                 continue
             fill = mcolors.to_hex(cmap(min(value / vmax, 1.0)))
+            if (row * columns + column) not in hottest:
+                # Every other lit square still carries its number, smaller and
+                # without a chip, so the whole map can be read without the
+                # colour bar. Squares that round to nothing stay blank.
+                if not every_value or fmt.format(value) in {"0", "0.0", "0.00"}:
+                    continue
+                pitch.text(
+                    (x_edges[column] + x_edges[column + 1]) / 2,
+                    (y_edges[row] + y_edges[row + 1]) / 2,
+                    fmt.format(value),
+                    color=text_on_fill(fill),
+                    alpha=0.82,
+                    fontsize=6.6,
+                    ha="center",
+                    va="center",
+                    zorder=6,
+                )
+                continue
             pitch.text(
                 (x_edges[column] + x_edges[column + 1]) / 2,
                 (y_edges[row] + y_edges[row + 1]) / 2,

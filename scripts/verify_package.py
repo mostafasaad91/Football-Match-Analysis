@@ -182,6 +182,10 @@ def verify(folder: Path) -> Report:
                                   _section(body, f"## {name} with the ball"))
                     if q:
                         rep.check(f"board {file} = article", q[1] == m[1], f"board {m[1]}, article {q[1]}")
+                    led = re.search(r"(\d+) of those (?:entries|visits) led to a shot",
+                                    _section(body, f"## {name} with the ball"))
+                    if led:
+                        rep.check(f"board {file} shots = article", led[1] == m[2], f"board {m[2]}, article {led[1]}")
                 m = re.search(rf"{re.escape(name)} won the ball back high (\d+) times? · (\d+) led to a shot", joined)
                 if m and "high_regains" in file:
                     q = re.search(r"(?:won the ball back high|high up the pitch) (\d+) times(?:, and (\d+) of those)?",

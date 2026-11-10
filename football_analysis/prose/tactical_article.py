@@ -573,11 +573,14 @@ def _with_ball(facts, x: _Extras, side) -> list[str]:
 
     # 4. The final third
     if side.box_entries:
+        # The count the box-entries board prints ("12 times · 5 led to a shot"),
+        # not a possession rate: "50% of those entries" read as 6 beside a 5.
+        led = side.box_entries_to_shot
         text = _vary(k + "box", [
-            f"They got into the box {side.box_entries} times, and {_pct(side.box_entry_to_shot_rate)} of those entries ended in a shot",
-            f"They reached the penalty area {side.box_entries} times, and {_pct(side.box_entry_to_shot_rate)} of those visits produced a shot",
+            f"They got into the box {side.box_entries} times, and {led} of those entries led to a shot",
+            f"They reached the penalty area {side.box_entries} times, and {led} of those visits led to a shot",
         ])
-        text += (" — a side that made its few visits count." if side.box_entries <= 10 and side.box_entry_to_shot_rate >= 70
+        text += (" — a side that made its few visits count." if side.box_entries <= 10 and led >= 0.7 * side.box_entries
                  else ".")
     else:
         text = "They never got into the box with the ball, which says everything about how the attack worked."
