@@ -94,6 +94,7 @@ from football_analysis.metrics.match_metrics import (
     fouls_committed_count,
     fouls_committed_mask,
     high_regain_events,
+    possession_ids_for,
     progressive_pass_mask,
     touch_mask,
 )
@@ -3830,7 +3831,7 @@ def box_entries(events, team_id, number):
     # was worth anything.
     annotated, possessions = build_possessions(events)
     shot_ids = set(possessions.loc[possessions["shots"].fillna(0) > 0, "possession_id"])
-    led_to_shot = annotated.loc[frame.index, "possession_id"].isin(shot_ids)
+    led_to_shot = possession_ids_for(annotated, events, frame.index).isin(shot_ids)
     # The title states the finding; the description moved to the subtitle.
     n_entries, n_shot = len(frame), int(led_to_shot.sum())
     fig, pitch, side = pitch_axes(

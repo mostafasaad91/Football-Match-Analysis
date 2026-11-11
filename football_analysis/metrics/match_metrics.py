@@ -722,6 +722,21 @@ def build_possessions(events: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]
     return work, possessions
 
 
+def possession_ids_for(annotated: pd.DataFrame, events: pd.DataFrame, index: Any) -> pd.Series:
+    """Possession id of each ``events`` row named in ``index``.
+
+    ``build_possessions`` sorts and renumbers its annotated frame, so
+    ``annotated.loc[<events index>]`` reads other rows. Each annotated row keeps
+    its position in ``events`` as ``_source_index``; this maps through that.
+    """
+    index = pd.Index(index)
+    if annotated is None or not {"_source_index", "possession_id"} <= set(annotated.columns):
+        return pd.Series(pd.NA, index=index, dtype="Int64")
+    by_position = annotated.set_index("_source_index")["possession_id"]
+    positions = events.index.get_indexer(index)
+    return pd.Series(by_position.reindex(positions).to_numpy(), index=index, dtype="Int64")
+
+
 def high_regain_events(events: pd.DataFrame, team_id: Any) -> pd.DataFrame:
     annotated, possessions = build_possessions(events)
     if possessions.empty:
@@ -1132,9 +1147,11 @@ def team_advanced_metrics(events: pd.DataFrame, info: dict[str, Any]) -> dict[st
             # Entries whose possession went on to a shot: the "N led to a shot"
             # the box-entries board and the story slide print.
             "box_entries_to_shot": int(
-                annotated.loc[
-                    box_entry_mask(team_events)[box_entry_mask(team_events)].index, "possession_id"
-                ].isin(set(possessions.loc[possessions["shots"].fillna(0) > 0, "possession_id"])).sum()
+                possession_ids_for(
+                    annotated,
+                    events,
+                    box_entry_mask(team_events)[box_entry_mask(team_events)].index,
+                ).isin(set(possessions.loc[possessions["shots"].fillna(0) > 0, "possession_id"])).sum()
             )
             if "possession_id" in annotated.columns and not possessions.empty
             else 0,
