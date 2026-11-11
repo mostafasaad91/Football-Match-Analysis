@@ -182,7 +182,12 @@ class Story:
 
     # -- slide 2: the attack ---------------------------------------------
     def attack(self, extras: dict) -> Path:
-        from football_analysis.metrics.match_metrics import box_entry_mask, build_possessions, team_advanced_metrics
+        from football_analysis.metrics.match_metrics import (
+            box_entry_mask,
+            build_possessions,
+            possession_ids_for,
+            team_advanced_metrics,
+        )
 
         mask = box_entry_mask(self.e)
         annotated, possessions = build_possessions(self.e)
@@ -204,7 +209,7 @@ class Story:
             x0 = MARGIN + i * 0.46
             ax = self.half_pitch(fig, [x0, 0.54, 0.42, 0.25])
             own = self.e[mask & (self.e["team_id"] == tid)]
-            led = (annotated.loc[own.index, "possession_id"].isin(shot_ids) if len(own)
+            led = (possession_ids_for(annotated, self.e, own.index).isin(shot_ids) if len(own)
                    else pd.Series(dtype=bool))
             for (_, r), hit in zip(own.iterrows(), led):
                 ax.annotate("", xy=(r["end_x"], r["end_y"]), xytext=(r["x"], r["y"]),
