@@ -437,7 +437,23 @@ def match_headline(events, xg, team_metrics, player_metrics, info, out_dir="."):
     return _title(_Match(events, xg, team_metrics, player_metrics, info, out_dir))
 
 
-def cover_headline(events, xg, team_metrics, player_metrics, info):
+def cover_headline(events, xg, team_metrics, player_metrics, info, out_dir=None):
+    """The headline the article prints, for the story cover and the PDF cover.
+
+    With the package folder this is ``tactical_article.package_headline`` -- the
+    one engine behind the article, so story and article never disagree. The
+    findings-engine title is only the fallback for a folder the article cannot
+    be built from (the same fallback ``build_article`` uses).
+    """
+    if out_dir is not None:
+        try:
+            from football_analysis.prose.tactical_article import package_headline
+
+            title = package_headline(out_dir)[0]
+            if title:
+                return title
+        except Exception:
+            pass
     return match_headline(events, xg, team_metrics, player_metrics, info)[0]
 
 

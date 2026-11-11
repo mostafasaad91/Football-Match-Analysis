@@ -92,9 +92,7 @@ def test_the_three_consumers_agree(events):
     summary = set_piece_summary(events, A)
     situations = xg_by_situation(events, A)
 
-    facts_shots = [
-        i for i in events.index[events["is_shot"]] if is_set_piece_shot(events, i)
-    ]
+    facts_shots = [i for i in events.index[events["is_shot"]] if is_set_piece_shot(events, i)]
 
     assert board_dead == summary["set_piece_xg"] == 0.20
     assert board_shots == summary["set_piece_shots"] == len(facts_shots) == 1

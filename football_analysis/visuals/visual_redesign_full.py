@@ -8093,7 +8093,7 @@ def generate_match_package(
         from football_analysis.visuals.poster_story import build_story_posters
 
         try:
-            headline = cover_headline(events, xg, team_metrics, player_metrics, match_info)
+            headline = cover_headline(events, xg, team_metrics, player_metrics, match_info, OUT)
         except Exception:
             headline = f"{HOME_NAME} {MATCH_SCORE} {AWAY_NAME}"
         posters = build_story_posters(

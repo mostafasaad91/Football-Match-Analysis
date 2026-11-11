@@ -2618,7 +2618,9 @@ def build_tactical_pdf(
     try:
         from football_analysis.prose.match_article import cover_headline
 
-        context["headline"] = cover_headline(events, xg, team_metrics, player_metrics, match_info)
+        context["headline"] = cover_headline(
+            events, xg, team_metrics, player_metrics, match_info, Path(output).parent
+        )
     except Exception:
         context["headline"] = ""
 
@@ -2737,7 +2739,9 @@ def build_cover_page(
     try:
         from football_analysis.prose.match_article import cover_headline
 
-        context["headline"] = cover_headline(events, xg, team_metrics, player_metrics, match_info)
+        context["headline"] = cover_headline(
+            events, xg, team_metrics, player_metrics, match_info, Path(output_dir)
+        )
     except Exception:
         context["headline"] = ""
     report = TacticalPDF(output, context)
