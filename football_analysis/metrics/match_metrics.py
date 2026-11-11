@@ -165,7 +165,21 @@ def _numeric_series(events: pd.DataFrame, name: str, default: float = 0.0) -> pd
 
 
 def _outcome_is_successful(value: Any) -> bool:
+    if value is None or value is pd.NA:
+        return False
     return str(value or "").strip().lower() in {"successful", "success", "true", "1"}
+
+
+def _successful_outcomes(events: pd.DataFrame) -> pd.Series:
+    """Per-row "outcome is successful" as a real bool Series.
+
+    ``Series.map`` hands back category/object dtype for categorical or empty
+    outcome columns, which makes ``action & successful`` warn (and later raise).
+    """
+    outcome = events.get("outcome", pd.Series("", index=events.index))
+    return pd.Series(
+        [_outcome_is_successful(value) for value in outcome], index=events.index, dtype=bool
+    )
 
 
 def _is_true(value: Any) -> bool:
@@ -349,9 +363,7 @@ def progressive_pass_mask(events: pd.DataFrame) -> pd.Series:
     * opposition half to opposition half: at least 9.5 units (roughly 10 metres)
     """
     is_pass = _bool_series(events, "is_pass")
-    successful = events.get("outcome", pd.Series("", index=events.index)).map(
-        _outcome_is_successful
-    )
+    successful = _successful_outcomes(events)
     x = _numeric_series(events, "x", np.nan)
     end_x = _numeric_series(events, "end_x", np.nan)
     gain = end_x - x
@@ -380,9 +392,7 @@ def box_entry_mask(events: pd.DataFrame) -> pd.Series:
     action = _bool_series(events, "is_pass") | events.get(
         "type", pd.Series("", index=events.index)
     ).eq("Carry")
-    successful = events.get("outcome", pd.Series("", index=events.index)).map(
-        _outcome_is_successful
-    )
+    successful = _successful_outcomes(events)
     starts_in_box = (x >= BOX_X) & y.between(BOX_Y_MIN, BOX_Y_MAX)
     ends_in_box = (end_x >= BOX_X) & end_y.between(BOX_Y_MIN, BOX_Y_MAX)
     return action & successful & ~starts_in_box & ends_in_box & live_event_mask(events)
@@ -394,9 +404,7 @@ def final_third_entry_mask(events: pd.DataFrame) -> pd.Series:
     action = _bool_series(events, "is_pass") | events.get(
         "type", pd.Series("", index=events.index)
     ).eq("Carry")
-    successful = events.get("outcome", pd.Series("", index=events.index)).map(
-        _outcome_is_successful
-    )
+    successful = _successful_outcomes(events)
     return (
         action
         & successful
@@ -410,9 +418,7 @@ def deep_completion_mask(events: pd.DataFrame) -> pd.Series:
     x = _numeric_series(events, "x", np.nan)
     end_x = _numeric_series(events, "end_x", np.nan)
     end_y = _numeric_series(events, "end_y", np.nan)
-    successful = events.get("outcome", pd.Series("", index=events.index)).map(
-        _outcome_is_successful
-    )
+    successful = _successful_outcomes(events)
     return (
         _bool_series(events, "is_pass")
         & successful
@@ -497,7 +503,11 @@ def build_possessions(events: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]
     work["_minute"] = _numeric_series(work, "minute")
     work["_second"] = _numeric_series(work, "second").clip(0, 59.999)
     work["_clock_seconds"] = work["_minute"] * 60.0 + work["_second"]
-    work["_is_shot"] = _bool_series(work, "is_shot")
+    # An own goal is typed "Goal" under the team that put it into its own net;
+    # it is no shot or goal of that team's possession (it stays in "_is_goal"
+    # for the scoreline, which credits it through "scoring_team").
+    work["_is_own_goal"] = _bool_series(work, "is_own_goal")
+    work["_is_shot"] = _bool_series(work, "is_shot") & ~work["_is_own_goal"]
     work["_is_goal"] = _bool_series(work, "is_goal")
     work["_is_penalty"] = _bool_series(work, "is_penalty")
     work["_is_pass"] = _bool_series(work, "is_pass")
@@ -545,7 +555,7 @@ def build_possessions(events: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]
             current_team = None
             last_control_team = None
 
-        candidate = _control_team(row)
+        candidate = None if row["_is_own_goal"] else _control_team(row)
         restart = bool(row["_is_restart"])
         starts_new = False
         reason = ""
@@ -605,9 +615,9 @@ def build_possessions(events: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]
         transition_max_x = float(window_x.max()) if not window_x.empty else float(start_x)
         transition_progress = max(transition_max_x - float(start_x), 0.0)
         shot_mask = team_events["_is_shot"]
-        goal_mask = team_events["_is_goal"]
+        goal_mask = team_events["_is_goal"] & ~team_events["_is_own_goal"]
         window_shots = window["_is_shot"]
-        window_goals = window["_is_goal"]
+        window_goals = window["_is_goal"] & ~window["_is_own_goal"]
         provider_fastbreak = team_events["_provider_fastbreak"]
         start_reason = str(first.get("possession_start_reason") or "")
         if not start_reason:
@@ -720,6 +730,21 @@ def build_possessions(events: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]
         possessions,
     )
     return work, possessions
+
+
+def possession_ids_for(annotated: pd.DataFrame, events: pd.DataFrame, index: Any) -> pd.Series:
+    """Possession id of each ``events`` row named in ``index``.
+
+    ``build_possessions`` sorts and renumbers its annotated frame, so
+    ``annotated.loc[<events index>]`` reads other rows. Each annotated row keeps
+    its position in ``events`` as ``_source_index``; this maps through that.
+    """
+    index = pd.Index(index)
+    if annotated is None or not {"_source_index", "possession_id"} <= set(annotated.columns):
+        return pd.Series(pd.NA, index=index, dtype="Int64")
+    by_position = annotated.set_index("_source_index")["possession_id"]
+    positions = events.index.get_indexer(index)
+    return pd.Series(by_position.reindex(positions).to_numpy(), index=index, dtype="Int64")
 
 
 def high_regain_events(events: pd.DataFrame, team_id: Any) -> pd.DataFrame:
@@ -891,9 +916,7 @@ def team_advanced_metrics(events: pd.DataFrame, info: dict[str, Any]) -> dict[st
     team_ids = {"home": info.get("home_id"), "away": info.get("away_id")}
 
     passes = _bool_series(events, "is_pass") & live_event_mask(events)
-    successful = events.get("outcome", pd.Series("", index=events.index)).map(
-        _outcome_is_successful
-    )
+    successful = _successful_outcomes(events)
     final_third_passes: dict[str, int] = {}
     for side, team_id in team_ids.items():
         team_pass_mask = passes & (events.get("team_id") == team_id)
@@ -1132,9 +1155,11 @@ def team_advanced_metrics(events: pd.DataFrame, info: dict[str, Any]) -> dict[st
             # Entries whose possession went on to a shot: the "N led to a shot"
             # the box-entries board and the story slide print.
             "box_entries_to_shot": int(
-                annotated.loc[
-                    box_entry_mask(team_events)[box_entry_mask(team_events)].index, "possession_id"
-                ].isin(set(possessions.loc[possessions["shots"].fillna(0) > 0, "possession_id"])).sum()
+                possession_ids_for(
+                    annotated,
+                    events,
+                    box_entry_mask(team_events)[box_entry_mask(team_events)].index,
+                ).isin(set(possessions.loc[possessions["shots"].fillna(0) > 0, "possession_id"])).sum()
             )
             if "possession_id" in annotated.columns and not possessions.empty
             else 0,
@@ -2535,9 +2560,7 @@ def action_values(events: pd.DataFrame) -> pd.Series:
     end_y = _numeric_series(events, "end_y", np.nan)
     xg = _numeric_series(events, "xG", 0.0).fillna(0.0).clip(lower=0.0)
     types = events.get("type", pd.Series("", index=events.index)).astype(str)
-    successful = events.get("outcome", pd.Series("", index=events.index)).map(
-        _outcome_is_successful
-    )
+    successful = _successful_outcomes(events)
     is_shot = _bool_series(events, "is_shot")
     live = live_event_mask(events)
 
@@ -3133,9 +3156,7 @@ def substitution_impact(events: pd.DataFrame, home_id: Any, away_id: Any) -> pd.
     xg = _numeric_series(events, "xG", 0.0).fillna(0.0).clip(lower=0.0)
     end_x = _numeric_series(events, "end_x", np.nan)
     passes = _bool_series(events, "is_pass")
-    successful = events.get("outcome", pd.Series("", index=events.index)).map(
-        _outcome_is_successful
-    )
+    successful = _successful_outcomes(events)
     final_third = passes & successful & (end_x >= FINAL_THIRD_X)
 
     def tilt(team: Any, low: float, high: float) -> float:
@@ -3291,9 +3312,7 @@ def field_tilt_timeline(
         return pd.DataFrame(columns=columns)
 
     passes = _bool_series(events, "is_pass") & live_event_mask(events)
-    successful = events.get("outcome", pd.Series("", index=events.index)).map(
-        _outcome_is_successful
-    )
+    successful = _successful_outcomes(events)
     end_x = _numeric_series(events, "end_x", np.nan)
     final_third = passes & successful & (end_x >= FINAL_THIRD_X)
     if not bool(final_third.any()):

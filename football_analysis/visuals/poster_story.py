@@ -182,7 +182,12 @@ class Story:
 
     # -- slide 2: the attack ---------------------------------------------
     def attack(self, extras: dict) -> Path:
-        from football_analysis.metrics.match_metrics import box_entry_mask, build_possessions, team_advanced_metrics
+        from football_analysis.metrics.match_metrics import (
+            box_entry_mask,
+            build_possessions,
+            possession_ids_for,
+            team_advanced_metrics,
+        )
 
         mask = box_entry_mask(self.e)
         annotated, possessions = build_possessions(self.e)
@@ -204,7 +209,7 @@ class Story:
             x0 = MARGIN + i * 0.46
             ax = self.half_pitch(fig, [x0, 0.54, 0.42, 0.25])
             own = self.e[mask & (self.e["team_id"] == tid)]
-            led = (annotated.loc[own.index, "possession_id"].isin(shot_ids) if len(own)
+            led = (possession_ids_for(annotated, self.e, own.index).isin(shot_ids) if len(own)
                    else pd.Series(dtype=bool))
             for (_, r), hit in zip(own.iterrows(), led):
                 ax.annotate("", xy=(r["end_x"], r["end_y"]), xytext=(r["x"], r["y"]),
@@ -273,10 +278,7 @@ class Story:
             return p / a if a else float("nan")
 
         h, a = extras["home"]["ppda_timeline"], extras["away"]["ppda_timeline"]
-        harder = self.hname if overall(h) <= overall(a) else self.aname
-        fig = self.page(3, "Without the ball",
-                        f"{harder} pressed harder: PPDA {min(overall(h), overall(a)):.1f} "
-                        f"against {max(overall(h), overall(a)):.1f}")
+        fig = self.page(3, "Without the ball", _press_headline(self.hname, self.aname, overall(h), overall(a)))
         # Row 1: pressing through the match.
         self.section(fig, MARGIN, 0.80, "Pressing through the match  ·  higher = more pressing")
         ax = fig.add_axes([MARGIN + 0.05, 0.605, 1 - 2 * MARGIN - 0.07, 0.175])
@@ -454,23 +456,41 @@ def _wrap(text: str, width: int) -> str:
     return "\n".join(textwrap.wrap(text, width))
 
 
+def _press_headline(hname: str, aname: str, hp: float, ap: float) -> str:
+    """Name the harder presser only when the PPDA gap is more than 10%."""
+    lo, hi = min(hp, ap), max(hp, ap)
+    if hi > 0 and (hi - lo) / hi < 0.10:
+        return f"Both sides pressed at a similar intensity: PPDA {lo:.1f} against {hi:.1f}"
+    harder = hname if hp <= ap else aname
+    return f"{harder} pressed harder: PPDA {lo:.1f} against {hi:.1f}"
+
+
 def _takeaway_lines(story: Story, extras: dict, table: pd.DataFrame) -> list[str]:
     xp = extras.get("expected_points", {})
     lines = []
     hg, ag = (int(v) for v in str(story.score).replace("—", "-").replace("–", "-").split("-")[:2])
-    favoured = story.hname if xp.get("home_xpts", 0) >= xp.get("away_xpts", 0) else story.aname
+    xg = {str(r["team"]): float(r["xG"]) for _, r in story.xg.iterrows()} if "team" in story.xg else {}
+    if story.hname in xg and story.aname in xg:
+        # The article uses team xG for "who had the better chances"; use the same measure.
+        hm, am, unit = xg[story.hname], xg[story.aname], "xG"
+    else:
+        hm, am, unit = xp.get("home_xpts", 0.0), xp.get("away_xpts", 0.0), "expected points"
+    level = abs(hm - am) < 0.15
+    favoured = story.hname if hm >= am else story.aname
+    hi, lo = max(hm, am), min(hm, am)
     winner = story.hname if hg > ag else story.aname if ag > hg else None
-    if winner and winner == favoured:
-        lines.append(f"{winner} deserved it: the chances were worth {max(xp['home_xpts'], xp['away_xpts']):.1f} "
-                     f"expected points to them.")
+    if level and winner:
+        lines.append(f"{winner} won it from level chances: {hi:.2f} {unit} to {lo:.2f}.")
+    elif level:
+        lines.append(f"A draw, and the chances were level: {hi:.2f} {unit} to {lo:.2f}.")
+    elif winner and winner == favoured:
+        lines.append(f"{winner} deserved it: the chances were worth {hi:.2f} {unit} to {lo:.2f}.")
     elif winner:
         lines.append(f"{winner} won it against the run of the chances: {favoured} had the better of them, "
-                     f"{max(xp['home_xpts'], xp['away_xpts']):.1f} expected points to "
-                     f"{min(xp['home_xpts'], xp['away_xpts']):.1f}.")
+                     f"{hi:.2f} {unit} to {lo:.2f}.")
     else:
         lines.append(f"A draw, with {favoured} creating the better chances "
-                     f"({max(xp['home_xpts'], xp['away_xpts']):.1f} expected points to "
-                     f"{min(xp['home_xpts'], xp['away_xpts']):.1f}).")
+                     f"({hi:.2f} {unit} to {lo:.2f}).")
     for key, name in (("home", story.hname), ("away", story.aname)):
         sp = extras[key]["set_pieces"]
         if sp["set_piece_goals"]:
