@@ -25,7 +25,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from conftest import match_dir
+from conftest import match_dir, match_dir_or_sample
 from football_analysis.reports.tactical_pdf_report import (
     _section_copy,
     _visual_team,
@@ -45,7 +45,7 @@ GENERIC = "The deeper reading is the causal chain behind the pattern"
 
 
 def _context(match):
-    out = match_dir(match)
+    out = match_dir_or_sample(match)
     if not (out / "match_info.json").exists():
         pytest.skip(f"{match} has not been rendered")
     info = json.loads((out / "match_info.json").read_text(encoding="utf-8"))

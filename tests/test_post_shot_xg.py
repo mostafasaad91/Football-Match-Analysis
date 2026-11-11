@@ -25,14 +25,14 @@ import pytest
 from football_analysis.metrics.match_metrics import post_shot_xg
 from football_analysis.visuals.player_radar import player_metrics
 from football_analysis.visuals.visual_redesign_full import _corrected_xgot
-from conftest import match_dir
+from conftest import match_dir, match_dir_or_sample
 
 ROOT = Path(__file__).resolve().parent.parent
 MATCHES = ["Arsenal_vs_Man_City_3-0", "PSG_vs_Aston_Villa_2-1"]
 
 
 def _fixture(match):
-    out = match_dir(match)
+    out = match_dir_or_sample(match)
     if not (out / "match_info.json").exists():
         pytest.skip(f"{match} has not been rendered")
     return (

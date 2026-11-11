@@ -21,7 +21,7 @@ from pathlib import Path
 import matplotlib
 import pandas as pd
 import pytest
-from conftest import match_dir
+from conftest import match_dir, match_dir_or_sample
 
 matplotlib.use("Agg")
 
@@ -31,7 +31,7 @@ MATCH = "Arsenal_vs_Man_City_3-0"
 
 @pytest.fixture(scope="module")
 def rendered(tmp_path_factory):
-    out = match_dir(MATCH)
+    out = match_dir_or_sample(MATCH)
     if not (out / "match_info.json").exists():
         pytest.skip(f"{MATCH} has not been rendered")
 
