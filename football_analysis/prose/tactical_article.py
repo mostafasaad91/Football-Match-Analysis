@@ -209,7 +209,7 @@ def headline(facts, x: _Extras) -> tuple[str, str]:
         sentences.append(f"{win.name} beat {facts.other(win).name} {max(home.goals, away.goals)}–"
                          f"{min(home.goals, away.goals)}.")
     if first is not None:
-        how = _goal_mechanism(first)
+        how = _goal_mechanism(first, _margins(x.goals)[x.goals.index(first)])
         label = "The equaliser came on" if win is None else "The decisive moment came on"
         sentences.append(f"{label} {_minute(first['minute'])}: {how}.")
     top = max(facts.sides, key=lambda s: s.field_tilt)
@@ -251,14 +251,37 @@ def _decisive_goal(facts, x: _Extras):
     return decisive or x.goals[-1]
 
 
-def _goal_mechanism(goal) -> str:
-    """One clause describing how a goal was made."""
+def _margins(goals: list) -> list[int]:
+    """For each goal, the scoring side's lead (negative when behind) just before it."""
+    score: dict[str, int] = {}
+    out = []
+    for goal in goals:
+        key = goal["side"].key
+        mine = score.get(key, 0)
+        theirs = sum(v for k, v in score.items() if k != key)
+        out.append(mine - theirs)
+        score[key] = mine + 1
+    return out
+
+
+def _goal_mechanism(goal, margin: int | None = None) -> str:
+    """One clause describing how a goal was made.
+
+    ``margin`` is the scoring side's lead before the goal; the own-goal clause
+    used to say "to put {side} ahead" even when it made it 0-2.
+    """
     scorer = surname(goal["scorer"])
     side = goal["side"].name
     chain = goal.get("chain") or {}
     route = str(chain.get("sequence_type") or "")
     if goal["own_goal"]:
-        return f"{scorer} turned the ball into his own net to put {side} ahead"
+        if margin is None:
+            return f"{scorer} turned the ball into his own net, a goal for {side}"
+        effect = ("to put {side} ahead" if margin == 0 else
+                  "to put {side} further ahead" if margin > 0 else
+                  "to bring {side} level" if margin == -1 else
+                  "to pull one back for {side}")
+        return f"{scorer} turned the ball into his own net " + effect.format(side=side)
     if goal["penalty"]:
         return f"{scorer} scored from the spot"
     if goal["category"] == "Set Piece":
@@ -323,9 +346,10 @@ def _story(facts, x: _Extras) -> list[str]:
         )
     elif len(x.goals) == 1:
         g = x.goals[0]
-        out.append(f"The only goal came on {_minute(g['minute'])}: {_goal_mechanism(g)}.")
+        out.append(f"The only goal came on {_minute(g['minute'])}: {_goal_mechanism(g, 0)}.")
     else:
-        parts = [f"on {_minute(g['minute'])} {_goal_mechanism(g)}" for g in x.goals]
+        parts = [f"on {_minute(g['minute'])} {_goal_mechanism(g, m)}"
+                 for g, m in zip(x.goals, _margins(x.goals))]
         out.append("The goals came in this order: " + "; ".join(parts) + ".")
     win = facts.winner()
     if win is None:
@@ -362,12 +386,18 @@ def _story(facts, x: _Extras) -> list[str]:
                     f"the space a missing player leaves."
                 )
         if len(x.goals) >= 2:
+            # One entry each time a side goes ahead, naming the side ahead,
+            # not the scorer: a goal that pulls one back is not a lead.
             leads = []
             score = {facts.home.key: 0, facts.away.key: 0}
+            ahead = None
             for goal in x.goals:
                 score[goal["side"].key] += 1
-                if score[facts.home.key] != score[facts.away.key]:
-                    leads.append(goal["side"].name)
+                h, a = score[facts.home.key], score[facts.away.key]
+                now = facts.home if h > a else facts.away if a > h else None
+                if now is not None and now is not ahead:
+                    leads.append(now.name)
+                ahead = now
             if leads:
                 out.append(
                     f"{_listed(sorted(set(leads)))} led at different points, and each time the lead was taken "
@@ -390,10 +420,15 @@ def _story(facts, x: _Extras) -> list[str]:
     chaser = facts.other(opener)
     led_for = float(opener.states.get("leading", {}).get("minutes") or 0)
     if first_minute <= 30 and opener is win and led_for >= 60 and chaser.possession_share > opener.possession_share:
+        if chaser.field_tilt > opener.field_tilt:
+            given = (f"{chaser.name}'s territory was partly the territory a side is given when its opponent "
+                     f"has something to protect.")
+        else:
+            given = (f"some of {chaser.name}'s possession was the ball a side is given when its opponent "
+                     f"has something to protect.")
         out.append(
             f"Because it came so early, the match became {chaser.name} with the ball and {opener.name} without "
-            f"it for well over an hour. That frame matters for everything below: {chaser.name}'s territory "
-            f"was partly the territory a side is given when its opponent has something to protect."
+            f"it for well over an hour. That frame matters for everything below: {given}"
         )
     elif first_minute <= 30 and opener is not win:
         out.append(
@@ -557,14 +592,17 @@ def _with_ball(facts, x: _Extras, side) -> list[str]:
     if total_lanes:
         top_lane = max(lanes, key=lanes.get)
         share = _share(lanes[top_lane], total_lanes)
-        if share >= 45 and top_lane != "centre":
+        if share >= 50 and top_lane != "centre":
             text += _vary(k + "lane", [
                 f", most of it down the {top_lane}: {_pct(share)} of those entries came on that side, a clear plan to overload one flank.",
                 f". The {top_lane} side was the route: {_pct(share)} of those entries went that way.",
                 f", leaning heavily on the {top_lane}, which took {_pct(share)} of the entries.",
             ])
-        elif share >= 45:
+        elif share >= 50:
             text += ", most of it straight through the middle."
+        elif share >= 45:
+            where = "middle" if top_lane == "centre" else top_lane
+            text += f", leaning towards the {where}: {_pct(share)} of those entries came that way."
         else:
             text += ", spread fairly evenly across the left, the centre and the right."
     else:
@@ -797,7 +835,7 @@ def _player_paragraph(side, p, goals_for: list) -> str:
     short = surname(name)
     role = _ROLE_WORDS.get(str(p.get("role") or "").upper(), "")
     minutes = float(p.get("minutes") or 0)
-    at = f" as a {role}" if role and role != "substitute" else ""
+    at = f" as {_a(role)}" if role and role != "substitute" else ""
     scored = [g for g in goals_for if g["scorer"] == name]
     assisted = [g for g in goals_for if g["assist"] == name]
     sentences = []
@@ -865,29 +903,82 @@ def _players(facts, x: _Extras) -> list[str]:
             out.append(f"For {side.name}, {text}" if i == 0 else text)
     for side in facts.sides:
         if side.gk_prevented >= 0.6 and side.gk_name:
+            # gk_conceded leaves out penalties and own goals, so on its own it
+            # printed "conceded 0" beside a penalty scored past him.
+            against = facts.other(side).goals
+            conceded = f"conceded {side.gk_conceded}"
+            if against != side.gk_conceded:
+                mine = [g for g in x.goals if g["side"] is not side]
+                pens = sum(1 for g in mine if g["penalty"] and not g["own_goal"])
+                ogs = sum(1 for g in mine if g["own_goal"])
+                left_out = _listed([
+                    ("the penalty" if pens == 1 else f"{pens} penalties") if pens else "",
+                    ("the own goal" if ogs == 1 else f"{ogs} own goals") if ogs else "",
+                ])
+                if left_out and side.gk_conceded + pens + ogs == against:
+                    conceded = f"conceded {against}, {side.gk_conceded} excluding {left_out}"
+                else:
+                    conceded = f"conceded {against} in all"
             out.append(
                 f"{side.gk_name} deserves his own line: he faced shots worth {side.gk_psxg_faced:.2f} post-shot "
-                f"expected goals and conceded {side.gk_conceded}, about {side.gk_prevented:.1f} goals prevented."
+                f"expected goals and {conceded}, about {side.gk_prevented:.1f} goals prevented."
             )
     return out
+
+
+def _draw_verdict(facts) -> str:
+    """A draw read from the territory and chances, not assumed to be even."""
+    home, away = facts.home, facts.away
+    tilt_gap = abs(home.field_tilt - away.field_tilt)
+    xg_gap = abs(home.xg - away.xg)
+    if tilt_gap < 15 and xg_gap < 0.6:
+        return "Neither side found the decisive idea, and the draw reflected how evenly the main battles were split."
+    top = max(facts.sides, key=lambda s: s.field_tilt)
+    better = max(facts.sides, key=lambda s: s.xg)
+    xg = f"{_n(better.xg, 2)} expected goals to {_n(facts.other(better).xg, 2)}"
+    territory = (f"{top.name} had more of the ball where it mattered ({_pct(top.field_tilt)} of the "
+                 f"final-third passing)")
+    if tilt_gap >= 15 and xg_gap >= 0.6 and top is better:
+        tail = f"{territory} and the better chances, {xg}, but could not turn that into a win."
+    elif tilt_gap >= 15 and xg_gap >= 0.6:
+        tail = f"{territory} and {better.name} the better chances, {xg}."
+    elif tilt_gap >= 15:
+        tail = f"{territory}, but the chances were close: {xg}."
+    else:
+        tail = f"The territory was shared, but {better.name} had the better chances, {xg}."
+    return "Neither side found the decisive idea. " + tail
 
 
 def _verdict(facts, x: _Extras) -> list[str]:
     win = facts.winner()
     if win is None:
-        return ["Neither side found the decisive idea, and the draw reflected how evenly the main battles were split."]
+        return [_draw_verdict(facts)]
     lose = facts.other(win)
     out = []
     if lose.field_tilt > win.field_tilt and lose.xg >= win.xg:
-        out.append(
-            f"{win.name} won without the ball. They defended their box with numbers, took the opening their "
-            f"press created, and left {lose.name} trying to beat a compact block from wide areas."
-        )
-        out.append(
-            f"For {lose.name} the problem was not getting the ball forward; it was what happened once it arrived. "
-            f"The territory and the entries were there, the clear chances were not, and the shots that came "
-            + ("never tested the goalkeeper." if lose.on_target == 0 else "were dealt with.")
-        )
+        if win.possession_share < 45:
+            out.append(
+                f"{win.name} won without the ball. They defended their box with numbers, took the opening their "
+                f"press created, and left {lose.name} trying to beat a compact block from wide areas."
+            )
+        else:
+            out.append(
+                f"{win.name} won although {lose.name} had more of the final-third passing "
+                f"({_pct(lose.field_tilt)}) and chances worth {_n(lose.xg, 2)} expected goals to {_n(win.xg, 2)}."
+            )
+        if lose.big_chances <= 1:
+            out.append(
+                f"For {lose.name} the problem was not getting the ball forward; it was what happened once it arrived. "
+                f"The territory and the entries were there, the clear chances were not, and the shots that came "
+                + ("never tested the goalkeeper." if lose.on_target == 0 else "were dealt with.")
+            )
+        else:
+            scored = ("they did not score from any of them" if lose.goals == 0
+                      else f"they scored only {_words(lose.goals)}")
+            out.append(
+                f"For {lose.name} the problem was not getting the ball forward or making chances: "
+                f"{_words(lose.big_chances)} of them were clear, and {scored}."
+            )
     elif lose.xg > win.xg:
         # Barcelona won with the territory but Atletico had the better chances:
         # "better chances" in the verdict contradicted the xG in the article.
@@ -985,8 +1076,11 @@ def _pressing_over_time(facts, extras: dict) -> list[str]:
         first = sum(r["passes"] for r in rows if r["start"] < 45) / max(1, sum(r["actions"] for r in rows if r["start"] < 45))
         second = sum(r["passes"] for r in rows if r["start"] >= 45) / max(1, sum(r["actions"] for r in rows if r["start"] >= 45))
         hardest = min(rows, key=lambda r: r["ppda"])
+        # "Stopped pressing" only when a pressing first half (PPDA under 10)
+        # gave way to a passive second (13 or more); 13.5 -> 17.0 is less, not none.
         trend = ("pressed harder after the break" if second < first * 0.85 else
-                 "stopped pressing after the break" if second > first * 1.15 else
+                 "stopped pressing after the break" if first < 10 and second >= 13 else
+                 "pressed less after the break" if second > first * 1.15 else
                  "pressed at much the same intensity in both halves")
         out.append(f"{side.name} {trend} (PPDA {first:.1f} before, {second:.1f} after), "
                    f"and were at their most aggressive between {hardest['start']}' and {hardest['end']}' "
