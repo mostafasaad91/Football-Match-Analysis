@@ -4704,7 +4704,7 @@ def parse_all(md: dict):
             is_penalty_shootout = "penaltyshootout" in joined_quals or "shootout" in joined_quals
 
         is_shot = (e.get("isShot", False) or (etype in SHOT_TYPES)) and not is_penalty_shootout
-        is_pass = etype in ["Pass", "OffsidPass", "KeyPass"]
+        is_pass = etype in ["Pass", "OffsidePass", "KeyPass"]
 
         if is_shot and has_q(quals, "Blocked"):
             shot_raw_type = "BlockedShot"
