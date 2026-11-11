@@ -223,7 +223,7 @@ def test_no_count_of_one_is_printed_as_a_plural(match):
     # look like" is not a count of one followed by a plural.
     offenders = []
     for text in texts:
-        for found in re.finditer(r"(?<![\d—–-]\s)(?<![\d—–-])\b1 (\w+?)(s|es)\b", text):
+        for found in re.finditer(r"(?<![\d—–-]\s)(?<![\d.—–-])\b1 (\w+?)(s|es)\b", text):
             word = found.group(0)
             # "1 passes" is wrong; "1 less", "1 series" and similar are not
             # plurals formed from a count.

@@ -322,7 +322,7 @@ def test_no_count_of_one_is_printed_as_a_plural_in_any_shape(shape):
         texts += [t for _, t in section["performance"] + section["data"]]
     offenders = []
     for text in texts:
-        for found in re.finditer(r"(?<![\d—–-]\s)(?<![\d—–-])\b1 (\w+?)(s|es)\b", text):
+        for found in re.finditer(r"(?<![\d—–-]\s)(?<![\d.—–-])\b1 (\w+?)(s|es)\b", text):
             if not found.group(0).endswith(("ss", "ess")):
                 offenders.append(found.group(0))
     assert not offenders, (shape, sorted(set(offenders)))

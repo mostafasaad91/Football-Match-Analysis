@@ -266,10 +266,8 @@ _NEEDS_THE_NAMED_MATCH = {
     "test_post_shot_xg::test_the_radar_and_the_team_card_agree",
     "test_post_shot_xg::test_an_old_export_still_produces_a_consistent_package",
     "test_post_shot_xg::test_the_correction_leaves_an_export_without_placement_alone",
-    # read the rendered shot-volume card / plural scan of the full render
+    # read the rendered shot-volume card
     "test_prose_quality::test_the_shot_volume_card_agrees_with_the_counts",
-    "test_prose_quality::test_no_count_of_one_is_printed_as_a_plural",
-    "test_scenarios::test_no_count_of_one_is_printed_as_a_plural_in_any_shape",
     # expectations about the named match's xG story
     "test_report_claims::test_the_xg_curve_names_the_side_that_created_more",
     "test_report_claims::test_the_shot_volume_card_never_says_two_numbers_are_equal",
@@ -298,7 +296,7 @@ def _sample_fallback_scope(request):
 # in a commit that says why. Checked on the full fast run only -- a developer
 # running one file, or a run with -k/-m selection, skips for its own reasons.
 
-SKIP_CEILING = int(os.environ.get("FMA_SKIP_CEILING", 87))
+SKIP_CEILING = int(os.environ.get("FMA_SKIP_CEILING", 71))
 _FULL_RUN_MIN_TESTS = int(os.environ.get("FMA_SKIP_BUDGET_MIN_TESTS", 800))
 
 
