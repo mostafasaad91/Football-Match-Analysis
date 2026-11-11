@@ -24,7 +24,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from conftest import match_dir
+from conftest import match_dir, match_dir_or_sample
 from football_analysis.prose.match_article import build_article
 from football_analysis.reports.tactical_pdf_report import (
     _section_copy,
@@ -57,7 +57,7 @@ def _leaks(text: str) -> list[str]:
 
 
 def _base():
-    out = match_dir(BASE)
+    out = match_dir_or_sample(BASE)
     if not (out / "match_info.json").exists():
         pytest.skip(f"{BASE} has not been rendered")
     return (

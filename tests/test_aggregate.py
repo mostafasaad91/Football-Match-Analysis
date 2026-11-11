@@ -247,10 +247,10 @@ def test_players_assists_and_key_passes_are_summed_and_given_per_90():
 
 
 def test_the_plain_counts_agree_with_the_statistics_page():
-    from conftest import match_dir
+    from conftest import match_dir, match_dir_or_sample
     import json
 
-    package = match_dir("Arsenal_vs_Coventry_3-0")
+    package = match_dir_or_sample("Arsenal_vs_Coventry_3-0")
     if not (package / "match_info.json").exists():
         pytest.skip("Arsenal_vs_Coventry_3-0 has not been rendered")
     from football_analysis.metrics.extra_stats import team_extra
@@ -293,14 +293,14 @@ def test_there_is_no_rating_column_in_the_player_totals():
 def test_the_player_frame_cache_does_not_hand_one_match_to_another():
     """Two matches of the same length with no id or url used to share a cache entry."""
     import json
-    from conftest import match_dir
+    from conftest import match_dir, match_dir_or_sample
 
     from football_analysis.render.render_snapshot import load_snapshot
     from football_analysis.visuals.advanced_profiles import _people_for
 
     pairs = []
     for name in ("Arsenal_vs_Coventry_3-0",):
-        package = match_dir(name)
+        package = match_dir_or_sample(name)
         if (package / "match_info.json").exists():
             pairs.append(package)
     if not pairs:

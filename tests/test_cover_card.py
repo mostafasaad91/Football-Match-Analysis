@@ -18,7 +18,7 @@ import pandas as pd
 import pytest
 
 from football_analysis.reports import tactical_pdf_report as tp
-from conftest import match_dir
+from conftest import match_dir, match_dir_or_sample
 
 ROOT = Path(__file__).resolve().parent.parent
 MATCHES = [
@@ -28,7 +28,7 @@ MATCHES = [
 
 
 def _context(match):
-    out = match_dir(match)
+    out = match_dir_or_sample(match)
     if not (out / "match_info.json").exists():
         pytest.skip(f"{match} has not been rendered")
     info = json.loads((out / "match_info.json").read_text(encoding="utf-8"))
