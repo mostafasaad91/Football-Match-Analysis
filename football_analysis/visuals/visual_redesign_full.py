@@ -78,6 +78,7 @@ from football_analysis.metrics.match_metrics import (
     player_action_value,
     post_shot_xg,
     press_resistance,
+    DEAD_BALL_SITUATIONS,
     set_piece_breakdown,
     shot_placement_zones,
     team_compactness,
@@ -6122,7 +6123,7 @@ def set_pieces(events):
     # ball" in the same package whose article credited them with one set-piece
     # goal, the corner. The row stays — where a possession started is worth
     # showing — but it is not part of the claim in the line above the chart.
-    DEAD_BALL = ("corner", "free_kick", "penalty")
+    DEAD_BALL = DEAD_BALL_SITUATIONS
     home = set_piece_breakdown(events, HOME_ID)
     away = set_piece_breakdown(events, AWAY_ID)
     # A source neither side shot from is an empty row twice over; both panels
@@ -6151,7 +6152,7 @@ def set_pieces(events):
         fig.text(
             left,
             0.768,
-            f"{share:.0f}% of xG came from a dead ball (corners, free kicks, penalties)",
+            f"{share:.0f}% of xG came from a dead ball (corners and free kicks)",
             color=MUTED,
             fontsize=8.5,
         )

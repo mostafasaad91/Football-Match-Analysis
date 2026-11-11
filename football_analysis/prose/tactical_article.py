@@ -1312,7 +1312,7 @@ def _deserved(facts, extras: dict) -> list[str]:
         # The side's own xG total, not a sum of rounded parts: that printed
         # 2.23 here beside 2.22 everywhere else.
         total = side.xg or sum(v["xG"] for v in sit.values()) or 0.0
-        dead = sum(sit[s]["xG"] for s in ("Corner", "Free kick", "Throw-in"))
+        dead = sum(sit[s]["xG"] for s in ("Corner", "Free kick"))
         if total >= 0.3 and dead / total >= 0.4:
             lines.append(
                 f"{dead:.2f} of {side.name}'s {total:.2f} expected goals came from "
