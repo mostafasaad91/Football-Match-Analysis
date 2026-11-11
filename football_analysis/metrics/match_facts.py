@@ -523,7 +523,10 @@ def _fill_from_events(side: Side, events: pd.DataFrame, sides: dict[str, Side]) 
     side.fouls = int(
         ((own["type"].astype(str) == "Foul") & (own["outcome"].astype(str) == "Unsuccessful")).sum()
     )
-    side.cards = int((own["type"].astype(str) == "Card").sum())
+    # A card with no player went to the bench or the coach; the timeline skips
+    # those rows, so the count must too.
+    booked = own["player"].notna() & own["player"].astype(str).str.strip().ne("")
+    side.cards = int(((own["type"].astype(str) == "Card") & booked).sum())
     aerials = own[own["type"].astype(str) == "Aerial"]
     side.aerials = len(aerials)
     side.aerials_won = int((aerials["outcome"].astype(str) == "Successful").sum())
@@ -607,7 +610,15 @@ def _fill_from_events(side: Side, events: pd.DataFrame, sides: dict[str, Side]) 
             else own.iloc[0:0]
         )
         half_passes = half[_truthy(half["is_pass"])] if len(half) else half
-        half_shots = half[_truthy(half["is_shot"])] if len(half) else half
+        # Shots as the match total (xg.csv) counts them: no own goals, no
+        # shootout kicks, or the halves add up to more than the total.
+        half_shots = half
+        if len(half):
+            shot = _truthy(half["is_shot"])
+            for column in ("is_own_goal", "is_penalty_shootout"):
+                if column in half.columns:
+                    shot &= ~_truthy(half[column])
+            half_shots = half[shot]
         side.half[label] = {
             "passes": float(len(half_passes)),
             "completed": float((half_passes["outcome"].astype(str) == "Successful").sum())
