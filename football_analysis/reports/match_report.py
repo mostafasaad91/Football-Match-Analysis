@@ -31,6 +31,7 @@ from matplotlib.backends.backend_pdf import PdfPages
 from matplotlib.colors import LinearSegmentedColormap
 from football_analysis.metrics.match_metrics import (
     defensive_blocks_count,
+    fouls_committed_mask,
     is_deep_free_kick,
     team_advanced_metrics,
 )
@@ -336,10 +337,11 @@ def calculate_ppda(
     )
     passes_allowed = int(opp_passes_mask.sum())
 
-    DEF_TYPES = {"Tackle", "Interception", "Foul", "Challenge", "BallRecovery"}
+    # Fouls use the shared rule: paired feeds log a row for the fouled player too.
+    DEF_TYPES = {"Tackle", "Interception", "Challenge", "BallRecovery"}
     def_mask = (
         (events["team_id"] == team_id)
-        & (events["type"].isin(DEF_TYPES))
+        & (events["type"].isin(DEF_TYPES) | fouls_committed_mask(events))
         & (events["x"].astype(float) > threshold)
     )
     defensive_actions = int(def_mask.sum())
