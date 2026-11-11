@@ -391,7 +391,7 @@ def amoled_header(
         va="center",
         zorder=95,
     )
-    fig.text(
+    title_text = fig.text(
         title_x,
         0.912,
         title,
@@ -411,7 +411,7 @@ def amoled_header(
     context = "FULL MATCH"
     if active_team in {HOME_NAME, AWAY_NAME}:
         context = f"TEAM VIEW  ·  {active_team.upper()}"
-    fig.text(
+    context_text = fig.text(
         0.685,
         0.903,
         context,
@@ -422,6 +422,17 @@ def amoled_header(
         va="center",
         zorder=95,
     )
+    # A sentence-style title ran straight through the context label. Shrink it
+    # until it ends short of the label (measured, not counted in characters).
+    try:
+        renderer = fig.canvas.get_renderer()
+        limit = context_text.get_window_extent(renderer).x0 - 0.01 * fig.bbox.width
+        size = float(title_text.get_fontsize())
+        while size > 13 and title_text.get_window_extent(renderer).x1 > limit:
+            size -= 1
+            title_text.set_fontsize(size)
+    except Exception:
+        pass
     fig.text(
         0.945,
         0.903,

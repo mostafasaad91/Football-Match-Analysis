@@ -111,6 +111,18 @@ def build_square_poster(events, xg, team_metrics, info, out_dir, allow_download=
         fontsize=9,
         ha="right",
     )
+    score_text = fig.text(
+        0.5,
+        0.898,
+        str(info["score"]).replace(":", "–").replace(" ", ""),
+        color=v.TEXT,
+        ha="center",
+        va="center",
+        **display(64),
+    )
+    renderer = fig.canvas.get_renderer()
+    score_box = score_text.get_window_extent(renderer)
+    gap = 0.015 * fig.bbox.width
     for side, x_crest, x_name, align in (
         (home_id, 0.105, 0.17, "left"),
         (away_id, 0.895, 0.83, "right"),
@@ -127,24 +139,17 @@ def build_square_poster(events, xg, team_metrics, info, out_dir, allow_download=
             background=v.BG,
             allow_download=allow_download,
         )
-        fig.text(
-            x_name,
-            0.895,
-            name,
-            color=v.TEXT,
-            ha=align,
-            va="center",
-            **display(40),
-        )
-    fig.text(
-        0.5,
-        0.898,
-        str(info["score"]).replace(":", "–").replace(" ", ""),
-        color=v.TEXT,
-        ha="center",
-        va="center",
-        **display(64),
-    )
+        # Measured, not assumed: at a fixed 40 pt "Nottingham Forest" ran
+        # under the score. Shrink the name until it stops short of it.
+        label = fig.text(x_name, 0.895, name, color=v.TEXT, ha=align, va="center", **display(40))
+        size = 40.0
+        while size > 18:
+            box = label.get_window_extent(renderer)
+            clear = box.x1 <= score_box.x0 - gap if align == "left" else box.x0 >= score_box.x1 + gap
+            if clear:
+                break
+            size -= 2
+            label.set_fontsize(size)
     fig.add_artist(
         Rectangle((0.05, 0.835), 0.45, 0.004, transform=fig.transFigure, color=v.HOME, lw=0)
     )

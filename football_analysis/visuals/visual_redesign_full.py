@@ -5433,8 +5433,10 @@ def momentum(events):
                 ax.text(minute + 0.7, top * (0.97 if home_side else -0.97), f"×{len(part)}",
                         color=MUTED, fontsize=7, va="center", zorder=8)
     ax.text(
+        # Above the plot: the away team's name sits at (0.996, 0.03) and this
+        # key used the same anchor, so the two overprinted on every match.
         0.996,
-        0.03,
+        1.02,
         "▼▲ substitutions   ┆ red card",
         transform=ax.transAxes,
         ha="right",
@@ -6662,15 +6664,22 @@ def pressing_timeline(events):
     base.clean_ax(ax)
     labels = [f"{r['start']}–{r['end']}'" for r in home]
     xs = np.arange(len(labels))
-    for rows_, colour, name, offset in ((home, HOME, HOME_NAME, -0.18), (away, AWAY, AWAY_NAME, 0.18)):
+    series = []
+    for rows_ in (home, away):
         values = [r["ppda"] if r["ppda"] is not None else np.nan for r in rows_]
-        capped = [min(v, 30) if v == v else np.nan for v in values]
+        series.append((values, [min(v, 30) if v == v else np.nan for v in values]))
+    for side, (rows_, colour, name) in enumerate(((home, HOME, HOME_NAME), (away, AWAY, AWAY_NAME))):
+        values, capped = series[side]
+        other = series[1 - side][1]
         ax.plot(xs, capped, color=colour, lw=3, marker="o", ms=8, label=name, zorder=4)
-        for x, v, c in zip(xs, values, capped):
+        for x, v, c, o in zip(xs, values, capped, other):
             if v == v:
-                # Offset in points, above the marker on the page (the axis is
-                # inverted, so a data-space offset landed on the line).
-                ax.annotate(f"{v:.1f}", (x, c), xytext=(0, 11 if offset < 0 else -17),
+                # Whichever point sits higher on the page (the lower PPDA, the
+                # axis is inverted) takes its value above the marker, the other
+                # below. Home-above/away-below put a value on the other side's
+                # marker whenever the lines crossed. Offsets are in points.
+                higher = o != o or c <= o
+                ax.annotate(f"{v:.1f}", (x, c), xytext=(0, 11 if higher else -17),
                             textcoords="offset points", color=colour, ha="center", fontsize=9,
                             fontweight="bold")
     ax.set_xticks(xs)
