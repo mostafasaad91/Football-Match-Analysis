@@ -286,12 +286,15 @@ def place_crest(
 
 
 LOGO_PATH = ROOT / "assets" / "logo.jpg"
-_LOGO_MEMO: list = []
+# Keyed by theme: the dark badge is brightened, the light one is not, and a
+# single slot handed the first theme's badge to every later one.
+_LOGO_MEMO: dict = {}
 
 
 def logo_image() -> np.ndarray | None:
     """The publisher's badge, or None on a clone that does not carry it."""
-    if not _LOGO_MEMO:
+    theme = os.environ.get("MATCH_ANALYSIS_THEME", "dark").strip().lower()
+    if theme not in _LOGO_MEMO:
         image = _load(LOGO_PATH) if LOGO_PATH.exists() else None
         if image is not None:
             # The JPEG carries its own black ground. On a pure-black page that
@@ -303,12 +306,12 @@ def logo_image() -> np.ndarray | None:
             alpha = np.clip((luminance - 24.0) / 40.0, 0.0, 1.0) * 255.0
             image = image.copy()
             image[..., 3] = np.minimum(image[..., 3], alpha.astype(np.uint8))
-            if os.environ.get("MATCH_ANALYSIS_THEME", "dark").strip().lower() not in {"light", "black", "amoled"}:
+            if theme not in {"light", "black", "amoled"}:
                 # On the dark page the grey-white strokes went dim once
                 # scaled to header size: lift them to full brightness.
                 image[..., :3] = np.clip(rgb * 1.6 + 40, 0, 255).astype(np.uint8)
-        _LOGO_MEMO.append(image)
-    return _LOGO_MEMO[0]
+        _LOGO_MEMO[theme] = image
+    return _LOGO_MEMO[theme]
 
 
 def place_logo(fig, x: float, y: float, *, width: float, background: str = "#000000") -> bool:
