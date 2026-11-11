@@ -25,7 +25,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from conftest import match_dir
+from conftest import match_dir, match_dir_or_sample
 from football_analysis.reports.tactical_pdf_report import (
     _section_copy,
     _visual_team,
@@ -45,7 +45,7 @@ GENERIC = "The deeper reading is the causal chain behind the pattern"
 
 
 def _context(match):
-    out = match_dir(match)
+    out = match_dir_or_sample(match)
     if not (out / "match_info.json").exists():
         pytest.skip(f"{match} has not been rendered")
     info = json.loads((out / "match_info.json").read_text(encoding="utf-8"))
@@ -223,7 +223,7 @@ def test_no_count_of_one_is_printed_as_a_plural(match):
     # look like" is not a count of one followed by a plural.
     offenders = []
     for text in texts:
-        for found in re.finditer(r"(?<![\d—–-]\s)(?<![\d—–-])\b1 (\w+?)(s|es)\b", text):
+        for found in re.finditer(r"(?<![\d—–-]\s)(?<![\d.—–-])\b1 (\w+?)(s|es)\b", text):
             word = found.group(0)
             # "1 passes" is wrong; "1 less", "1 series" and similar are not
             # plurals formed from a count.

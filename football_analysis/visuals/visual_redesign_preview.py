@@ -367,7 +367,8 @@ def amoled_header(
     # visual carries the same mark the report's cover does.
     title_x = 0.055
     if os.environ.get("MATCH_ANALYSIS_THEME", "dark").strip().lower() not in {
-        "black", "amoled"
+        "black",
+        "amoled",
     } and crests.place_logo(fig, 0.071, 0.9215, width=0.046, background=BG):
         # The badge is a lock-up beside the three header lines, big enough to
         # read (at the old size its strokes went grey), with the text block
@@ -1203,9 +1204,10 @@ def xt_per_minute(events: pd.DataFrame) -> Path:
     from football_analysis.metrics.frame_values import short_name
 
     work = events[~_bool(events.get("is_penalty_shootout", pd.Series(False, index=events.index)))]
-    clock = pd.to_numeric(work["minute"], errors="coerce").fillna(0) + pd.to_numeric(
-        work.get("second", 0), errors="coerce"
-    ).fillna(0) / 60
+    clock = (
+        pd.to_numeric(work["minute"], errors="coerce").fillna(0)
+        + pd.to_numeric(work.get("second", 0), errors="coerce").fillna(0) / 60
+    )
     threat = pd.to_numeric(work["xT"], errors="coerce").fillna(0).clip(lower=0)
     end = float(max(clock.max(), 90))
     fig = plt.figure(figsize=(14, 8.4), facecolor=BG)
@@ -1215,8 +1217,9 @@ def xt_per_minute(events: pd.DataFrame) -> Path:
         "Cumulative xT from successful passes and carries · a steep climb is a spell of pressure "
         "· stars are goals",
     )
-    fig.text(0.94, 0.035, "FULL VISUAL REDESIGN · REAL MATCH DATA", ha="right", fontsize=8,
-             color=MUTED)
+    fig.text(
+        0.94, 0.035, "FULL VISUAL REDESIGN · REAL MATCH DATA", ha="right", fontsize=8, color=MUTED
+    )
     ax = fig.add_axes([0.07, 0.14, 0.74, 0.62])
     clean_ax(ax)
     ax.grid(color=GRID, lw=0.7)
@@ -1236,11 +1239,19 @@ def xt_per_minute(events: pd.DataFrame) -> Path:
         for idx, goal in goals[credited.eq(team_id)].iterrows():
             at = float(clock.get(idx, goal["minute"]))
             height = float(np.interp(at, xs, ys))
-            ax.scatter([at], [height], marker="*", s=320, color=EVENT_HIGHLIGHT, edgecolor=BG,
-                       zorder=5)
-            ax.annotate(f"{int(goal['minute'])}′ {short_name(goal.get('player'))}", (at, height),
-                        xytext=(0, 12), textcoords="offset points", ha="center", color=TEXT,
-                        fontsize=10, fontweight="bold")
+            ax.scatter(
+                [at], [height], marker="*", s=320, color=EVENT_HIGHLIGHT, edgecolor=BG, zorder=5
+            )
+            ax.annotate(
+                f"{int(goal['minute'])}′ {short_name(goal.get('player'))}",
+                (at, height),
+                xytext=(0, 12),
+                textcoords="offset points",
+                ha="center",
+                color=TEXT,
+                fontsize=10,
+                fontweight="bold",
+            )
     ax.axvline(45, color=MUTED, lw=0.9, ls=(0, (3, 3)))
     ax.text(45.6, 0.97, "HT", color=MUTED, fontsize=9, va="top", transform=ax.get_xaxis_transform())
     ax.set_xlim(0, end)
@@ -1250,7 +1261,9 @@ def xt_per_minute(events: pd.DataFrame) -> Path:
     ax.tick_params(colors=MUTED, labelsize=10)
     ax.set_xlabel("Match minute", color=MUTED)
     ax.set_ylabel("Cumulative xT", color=MUTED)
-    for row, (team_id, colour, name) in enumerate(((HOME_ID, HOME, HOME_NAME), (AWAY_ID, AWAY, AWAY_NAME))):
+    for row, (team_id, colour, name) in enumerate(
+        ((HOME_ID, HOME, HOME_NAME), (AWAY_ID, AWAY, AWAY_NAME))
+    ):
         fig.text(0.84, 0.66 - row * 0.2, f"{totals[team_id]:.1f}", color=colour, **display(44))
         fig.text(0.84, 0.62 - row * 0.2, f"{name} · xT built", color=MUTED, fontsize=10)
     return save(fig, "15_xt_per_minute.png")

@@ -15,14 +15,32 @@ import pandas as pd
 
 from football_analysis.metrics.frame_values import surname
 from football_analysis.visuals.visualization_components import (
-    BG_DARK, GRID_COL, TEXT_DIM, TEXT_MAIN, label_outline, themed_pitch,
+    BG_DARK,
+    GRID_COL,
+    TEXT_DIM,
+    TEXT_MAIN,
+    label_outline,
+    themed_pitch,
 )
 
 _ACTION_WORDS = {
-    "Pass": "pass", "Shot": "shot", "Goal": "goal", "SavedShot": "shot", "MissedShots": "shot",
-    "TakeOn": "dribble", "Tackle": "tackle", "Interception": "interception", "Clearance": "clearance",
-    "BallRecovery": "recovery", "Save": "save", "Claim": "claim", "Punch": "punch",
-    "KeeperSweeper": "sweep", "Aerial": "header duel", "BlockedPass": "block", "Challenge": "duel",
+    "Pass": "pass",
+    "Shot": "shot",
+    "Goal": "goal",
+    "SavedShot": "shot",
+    "MissedShots": "shot",
+    "TakeOn": "dribble",
+    "Tackle": "tackle",
+    "Interception": "interception",
+    "Clearance": "clearance",
+    "BallRecovery": "recovery",
+    "Save": "save",
+    "Claim": "claim",
+    "Punch": "punch",
+    "KeeperSweeper": "sweep",
+    "Aerial": "header duel",
+    "BlockedPass": "block",
+    "Challenge": "duel",
 }
 
 
@@ -30,19 +48,38 @@ def player_spots(values: pd.DataFrame, team_id) -> pd.DataFrame:
     """One row per player of a side: mean action location and VAEP totals."""
     own = values[values["team_id"] == team_id].dropna(subset=["player"])
     if own.empty:
-        return pd.DataFrame(columns=["player", "x", "y", "vaep", "offensive", "defensive", "actions"])
-    return (own.groupby("player")
-            .agg(x=("x", "mean"), y=("y", "mean"), vaep=("vaep", "sum"),
-                 offensive=("offensive", "sum"), defensive=("defensive", "sum"),
-                 actions=("vaep", "size"))
-            .reset_index()
-            .query("actions >= 8")
-            .sort_values("vaep", ascending=False))
+        return pd.DataFrame(
+            columns=["player", "x", "y", "vaep", "offensive", "defensive", "actions"]
+        )
+    return (
+        own.groupby("player")
+        .agg(
+            x=("x", "mean"),
+            y=("y", "mean"),
+            vaep=("vaep", "sum"),
+            offensive=("offensive", "sum"),
+            defensive=("defensive", "sum"),
+            actions=("vaep", "size"),
+        )
+        .reset_index()
+        .query("actions >= 8")
+        .sort_values("vaep", ascending=False)
+    )
 
 
-def draw_value_map(ax, values: pd.DataFrame, team_id, colour: str, *, label_top: int = 6,
-                   size_scale: float = 2600.0, fontsize: float = 9.0, flip: bool = False,
-                   draw_pitch: bool = True, placed: list | None = None) -> pd.DataFrame:
+def draw_value_map(
+    ax,
+    values: pd.DataFrame,
+    team_id,
+    colour: str,
+    *,
+    label_top: int = 6,
+    size_scale: float = 2600.0,
+    fontsize: float = 9.0,
+    flip: bool = False,
+    draw_pitch: bool = True,
+    placed: list | None = None,
+) -> pd.DataFrame:
     """Draw one side's value map on ``ax``, attacking left to right (or right to left with ``flip``).
 
     Both sides go on one pitch -- home attacking right, away flipped to attack
@@ -62,7 +99,9 @@ def draw_value_map(ax, values: pd.DataFrame, team_id, colour: str, *, label_top:
     sizes = 120 + size_scale * positive / max(positive.max(), 0.25)
     for (_, r), s in zip(spots.iterrows(), sizes):
         if r["vaep"] >= 0:
-            ax.scatter(r["x"], r["y"], s=s, color=colour, alpha=0.88, edgecolor="white", lw=1.4, zorder=4)
+            ax.scatter(
+                r["x"], r["y"], s=s, color=colour, alpha=0.88, edgecolor="white", lw=1.4, zorder=4
+            )
         else:  # gave value away: a hollow ring, kept small
             ax.scatter(r["x"], r["y"], s=150, facecolor="none", edgecolor=colour, lw=1.8, zorder=4)
     # Greedy placement: below the disc, else above, else right, else left --
@@ -71,12 +110,14 @@ def draw_value_map(ax, values: pd.DataFrame, team_id, colour: str, *, label_top:
         if rank >= label_top:
             break
         radius = np.sqrt(sizes.iloc[rank]) * 0.55
-        options = [((0, -8 - radius), "center", "top", (0, -9)),
-                   ((0, 8 + radius), "center", "bottom", (0, 9)),
-                   ((8 + radius, 0), "left", "center", (13, 0)),
-                   ((-8 - radius, 0), "right", "center", (-13, 0)),
-                   ((0, -30 - radius), "center", "top", (0, -20)),
-                   ((0, 30 + radius), "center", "bottom", (0, 20))]
+        options = [
+            ((0, -8 - radius), "center", "top", (0, -9)),
+            ((0, 8 + radius), "center", "bottom", (0, 9)),
+            ((8 + radius, 0), "left", "center", (13, 0)),
+            ((-8 - radius, 0), "right", "center", (-13, 0)),
+            ((0, -30 - radius), "center", "top", (0, -20)),
+            ((0, 30 + radius), "center", "bottom", (0, 20)),
+        ]
         chosen = options[0]
         for option in options:
             cx, cy = r["x"] + option[3][0], r["y"] + option[3][1]
@@ -84,10 +125,19 @@ def draw_value_map(ax, values: pd.DataFrame, team_id, colour: str, *, label_top:
                 chosen = option
                 break
         placed.append((r["x"] + chosen[3][0], r["y"] + chosen[3][1]))
-        ax.annotate(f"{surname(str(r['player']))}\n{r['vaep']:+.2f}", (r["x"], r["y"]),
-                    xytext=chosen[0], textcoords="offset points", ha=chosen[1], va=chosen[2],
-                    color=TEXT_MAIN, fontsize=fontsize, fontweight="bold", zorder=6,
-                    path_effects=label_outline(BG_DARK))
+        ax.annotate(
+            f"{surname(str(r['player']))}\n{r['vaep']:+.2f}",
+            (r["x"], r["y"]),
+            xytext=chosen[0],
+            textcoords="offset points",
+            ha=chosen[1],
+            va=chosen[2],
+            color=TEXT_MAIN,
+            fontsize=fontsize,
+            fontweight="bold",
+            zorder=6,
+            path_effects=label_outline(BG_DARK),
+        )
     # The greedy placement only knows label anchors; the drawn boxes of the two
     # sides' labels could still touch (Pote over Bremer). Settle them on screen.
     from football_analysis.visuals.visualization_components import resolve_label_overlaps
@@ -105,8 +155,9 @@ def action_label(row) -> str:
     return f"{int(row['minute'])}'  {surname(str(row['player']))}  ·  {word}"
 
 
-def draw_split_bars(ax, spots_by_team: list[tuple[pd.DataFrame, str]], n: int = 8,
-                    fontsize: float = 9.0) -> None:
+def draw_split_bars(
+    ax, spots_by_team: list[tuple[pd.DataFrame, str]], n: int = 8, fontsize: float = 9.0
+) -> None:
     """Attack (solid) and defence (faded) for the leading players of both sides."""
     rows = []
     for spots, colour in spots_by_team:
@@ -116,8 +167,15 @@ def draw_split_bars(ax, spots_by_team: list[tuple[pd.DataFrame, str]], n: int = 
     for i, (total, name, off, dfn, colour) in enumerate(rows):
         ax.barh(i, off, color=colour, height=0.62)
         ax.barh(i, dfn, left=max(off, 0) if dfn >= 0 else 0, color=colour, alpha=0.4, height=0.62)
-        ax.text(max(off, 0) + max(dfn, 0) + 0.02, i, f"{total:+.2f}", va="center", color=TEXT_MAIN,
-                fontsize=fontsize, fontweight="bold")
+        ax.text(
+            max(off, 0) + max(dfn, 0) + 0.02,
+            i,
+            f"{total:+.2f}",
+            va="center",
+            color=TEXT_MAIN,
+            fontsize=fontsize,
+            fontweight="bold",
+        )
     ax.set_yticks(range(len(rows)))
     ax.set_yticklabels([surname(str(r[1])) for r in rows], color=TEXT_MAIN, fontsize=fontsize)
     ax.axvline(0, color=TEXT_DIM, lw=0.8)

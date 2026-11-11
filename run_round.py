@@ -364,9 +364,7 @@ def verify_round(shelf_dir: Path, since: float) -> None:
     it is built rather than after it has been posted.
     """
     built = [
-        p.parent
-        for p in shelf_dir.glob("*/match_info.json")
-        if p.stat().st_mtime >= since - 1
+        p.parent for p in shelf_dir.glob("*/match_info.json") if p.stat().st_mtime >= since - 1
     ]
     if not built:
         return
@@ -384,8 +382,12 @@ def verify_round(shelf_dir: Path, since: float) -> None:
                 encoding="utf-8",
                 errors="replace",
             )
-            lines = [ln for ln in done.stdout.splitlines() if ln.startswith(("OK", "FAIL", "       ✗"))]
-            print("  " + "\n  ".join(lines or [f"verifier did not run: {done.stderr.strip()[-200:]}"]))
+            lines = [
+                ln for ln in done.stdout.splitlines() if ln.startswith(("OK", "FAIL", "       ✗"))
+            ]
+            print(
+                "  " + "\n  ".join(lines or [f"verifier did not run: {done.stderr.strip()[-200:]}"])
+            )
 
 
 def main() -> int:

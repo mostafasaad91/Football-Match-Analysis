@@ -70,8 +70,28 @@ def whole(value: Any, default: int = 0) -> int:
 
 
 _SURNAME_PARTICLES = {
-    "van", "von", "de", "der", "den", "di", "da", "dos", "das", "du", "la", "le",
-    "mac", "mc", "ter", "ten", "el", "al", "del", "della", "st", "st.",
+    "van",
+    "von",
+    "de",
+    "der",
+    "den",
+    "di",
+    "da",
+    "dos",
+    "das",
+    "du",
+    "la",
+    "le",
+    "mac",
+    "mc",
+    "ter",
+    "ten",
+    "el",
+    "al",
+    "del",
+    "della",
+    "st",
+    "st.",
 }
 
 

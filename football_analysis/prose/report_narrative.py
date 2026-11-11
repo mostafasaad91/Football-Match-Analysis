@@ -366,9 +366,7 @@ def _sendings_off(f: MatchFacts) -> list[str]:
         rates.append(f"{side.name} {n2(before)} before, {n2(after)} after")
     if after_minutes >= 10:
         out.append(
-            "Expected goals per 30 minutes either side of the dismissal: "
-            + "; ".join(rates)
-            + "."
+            "Expected goals per 30 minutes either side of the dismissal: " + "; ".join(rates) + "."
         )
     return out
 
@@ -756,8 +754,11 @@ def _pass_targets(v: Visual, f: MatchFacts) -> list[str]:
     s = v.side
     # Ranked by passes received, not touches: by touches the goalkeeper came
     # out as the side's most-found player in every possession-light match.
-    receivers = [p for p in sorted(s.players, key=lambda p: p.get("receptions", 0), reverse=True)
-                 if p.get("receptions", 0) > 0][:3]
+    receivers = [
+        p
+        for p in sorted(s.players, key=lambda p: p.get("receptions", 0), reverse=True)
+        if p.get("receptions", 0) > 0
+    ][:3]
     # A side with no player above the touch floor left "Most-used targets:."
     # on the page -- a label, a colon and nothing between it and the full stop.
     named = listed([f"{p['name']} ({p['receptions']} passes received)" for p in receivers])
@@ -784,10 +785,18 @@ def _pass_targets(v: Visual, f: MatchFacts) -> list[str]:
 
 
 _ROLE_WORDS = {
-    "GK": "goalkeeper", "DC": "centre-back", "DR": "right-back", "DL": "left-back",
-    "DMC": "holding midfielder", "MC": "central midfielder", "AMC": "attacking midfielder",
-    "AML": "left winger", "AMR": "right winger", "FW": "centre-forward",
-    "FWL": "left forward", "FWR": "right forward",
+    "GK": "goalkeeper",
+    "DC": "centre-back",
+    "DR": "right-back",
+    "DL": "left-back",
+    "DMC": "holding midfielder",
+    "MC": "central midfielder",
+    "AMC": "attacking midfielder",
+    "AML": "left winger",
+    "AMR": "right winger",
+    "FW": "centre-forward",
+    "FWL": "left forward",
+    "FWR": "right forward",
 }
 
 
@@ -1103,11 +1112,15 @@ def _sequence_types(v: Visual, f: MatchFacts) -> list[str]:
     breaker = max(f.sides, key=lambda s: s.fastbreaks)
     other = f.other(breaker)
     if breaker.fastbreaks > other.fastbreaks:
-        out.append(f"{breaker.name} produced {breaker.fastbreaks} fast breaks to {other.fastbreaks}.")
+        out.append(
+            f"{breaker.name} produced {breaker.fastbreaks} fast breaks to {other.fastbreaks}."
+        )
     direct, patient = sorted(f.sides, key=lambda s: s.directness, reverse=True)
     if direct.directness - patient.directness >= 8:
-        line = (f"{direct.name} travelled in straighter lines (directness {n1(direct.directness)} "
-                f"against {n1(patient.directness)})")
+        line = (
+            f"{direct.name} travelled in straighter lines (directness {n1(direct.directness)} "
+            f"against {n1(patient.directness)})"
+        )
         # Only call directness a symptom when it came with fewer chances.
         if direct.xg < patient.xg:
             line += ", and being the more direct side while creating less is usually a symptom rather than a plan"
@@ -1361,21 +1374,34 @@ def _substitution_windows(v: Visual, f: MatchFacts) -> list[str]:
                 continue
             goals, assists = int(mine["goals"].sum()), int(mine["assists"].sum())
             made = listed(
-                [f"{r['player']} for {r['replaced']} on {minute(int(float(r['minute'])))}"
-                 if str(r.get("replaced") or "") not in ("", "nan")
-                 else f"{r['player']} on {minute(int(float(r['minute'])))}"
-                 for _, r in mine.iterrows()]
+                [
+                    f"{r['player']} for {r['replaced']} on {minute(int(float(r['minute'])))}"
+                    if str(r.get("replaced") or "") not in ("", "nan")
+                    else f"{r['player']} on {minute(int(float(r['minute'])))}"
+                    for _, r in mine.iterrows()
+                ]
             )
             line = f"{team.name} made {len(mine)} change{'' if len(mine) == 1 else 's'}: {made}."
             decisive = mine[(mine["goals"] > 0) | (mine["assists"] > 0)]
             if len(decisive):
-                line += " " + listed(
-                    [f"{r['player']} came on and " + listed(
-                        ([f"scored {int(r['goals'])}"] if r["goals"] else [])
-                        + ([f"set up {int(r['assists'])}"] if r["assists"] else []))
-                     for _, r in decisive.iterrows()]
-                ) + (f", so the bench accounted for {goals + assists} of the side's goal involvements."
-                     if goals + assists > 1 else ".")
+                line += (
+                    " "
+                    + listed(
+                        [
+                            f"{r['player']} came on and "
+                            + listed(
+                                ([f"scored {int(r['goals'])}"] if r["goals"] else [])
+                                + ([f"set up {int(r['assists'])}"] if r["assists"] else [])
+                            )
+                            for _, r in decisive.iterrows()
+                        ]
+                    )
+                    + (
+                        f", so the bench accounted for {goals + assists} of the side's goal involvements."
+                        if goals + assists > 1
+                        else "."
+                    )
+                )
             else:
                 line += (
                     f" Together the substitutes produced {float(mine['xG'].sum()):.2f} expected goals "

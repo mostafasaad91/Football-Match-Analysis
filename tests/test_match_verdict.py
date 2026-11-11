@@ -22,13 +22,13 @@ import pandas as pd
 import pytest
 
 from football_analysis.metrics.match_verdict import CHASING_SHARE, LEVEL_XG_FLOOR, read_match
-from conftest import match_dir
+from conftest import match_dir, match_dir_or_sample
 
 ROOT = Path(__file__).resolve().parent.parent
 
 
 def _fixture(match):
-    out = match_dir(match)
+    out = match_dir_or_sample(match)
     if not (out / "match_info.json").exists():
         pytest.skip(f"{match} has not been rendered")
     return (
@@ -190,7 +190,7 @@ def test_the_article_and_the_report_reach_the_same_verdict():
     from football_analysis.prose.match_article import build_article
     from football_analysis.reports.tactical_pdf_report import _section_copy, build_context
 
-    out = match_dir("PSG_vs_Aston_Villa_2-1")
+    out = match_dir_or_sample("PSG_vs_Aston_Villa_2-1")
     if not (out / "match_info.json").exists():
         pytest.skip("fixture not rendered")
     info = json.loads((out / "match_info.json").read_text(encoding="utf-8"))

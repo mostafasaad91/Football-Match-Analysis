@@ -18,8 +18,19 @@ sys.path.insert(0, str(ROOT))
 
 from football_analysis.metrics.expected_threat import fit_grid, save_grid  # noqa: E402
 
-COLUMNS = ["x", "y", "end_x", "end_y", "is_pass", "is_shot", "is_goal", "is_penalty",
-           "is_penalty_shootout", "outcome", "qualifier_names"]
+COLUMNS = [
+    "x",
+    "y",
+    "end_x",
+    "end_y",
+    "is_pass",
+    "is_shot",
+    "is_goal",
+    "is_penalty",
+    "is_penalty_shootout",
+    "outcome",
+    "qualifier_names",
+]
 
 
 def frames():
@@ -43,7 +54,9 @@ def main() -> int:
     grid = fit_grid(counted())
     path = save_grid(grid, count[0])
     print(f"xT surface fitted on {count[0]} matches -> {path}")
-    print(f"  max cell {grid.max():.3f}, own box {grid[0].max():.4f}, edge of opp box {grid[13].max():.3f}")
+    print(
+        f"  max cell {grid.max():.3f}, own box {grid[0].max():.4f}, edge of opp box {grid[13].max():.3f}"
+    )
     return 0
 
 

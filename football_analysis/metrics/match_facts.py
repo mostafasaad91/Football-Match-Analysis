@@ -41,7 +41,6 @@ DEFENSIVE_ACTIONS = (
 )
 
 
-
 # Names the feed gives as the legal name, mapped to the one the game uses. The
 # cover at Paris read "Luis Enrique Martínez García" against "Hansi Flick".
 MANAGER_KNOWN_AS = {
@@ -57,6 +56,7 @@ def manager_display_name(name) -> str:
     """The name a manager is known by, from the feed's possibly legal one."""
     text = str(name or "").strip()
     return MANAGER_KNOWN_AS.get(text, text)
+
 
 def slugify(name: str) -> str:
     """The filename form of a club name: ``Aston Villa`` -> ``aston_villa``."""
@@ -518,8 +518,12 @@ def _fill_from_events(side: Side, events: pd.DataFrame, sides: dict[str, Side]) 
 
     # CornerAwarded is logged for both sides of every corner; the winner's row
     # is the Successful one.
-    side.corners = int(((own["type"].astype(str) == "CornerAwarded")
-                        & own["outcome"].astype(str).str.lower().eq("successful")).sum())
+    side.corners = int(
+        (
+            (own["type"].astype(str) == "CornerAwarded")
+            & own["outcome"].astype(str).str.lower().eq("successful")
+        ).sum()
+    )
     side.fouls = int(
         ((own["type"].astype(str) == "Foul") & (own["outcome"].astype(str) == "Unsuccessful")).sum()
     )
@@ -742,8 +746,14 @@ def _receptions_by_player(events: pd.DataFrame, team_id: int) -> dict[str, int]:
     is_pass = _truthy(ordered["is_pass"])
     next_team = team.shift(-1)
     next_player = ordered["player"].shift(-1)
-    received = (is_pass & successful & team.eq(team_id) & next_team.eq(team_id)
-                & next_player.notna() & next_player.ne(ordered["player"]))
+    received = (
+        is_pass
+        & successful
+        & team.eq(team_id)
+        & next_team.eq(team_id)
+        & next_player.notna()
+        & next_player.ne(ordered["player"])
+    )
     return next_player[received].astype(str).value_counts().to_dict()
 
 

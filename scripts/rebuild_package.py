@@ -9,6 +9,7 @@ with scripts/verify_package.py.
     python scripts/rebuild_package.py <package dir> [...]
     python scripts/rebuild_package.py --list file.txt
 """
+
 from __future__ import annotations
 
 import json
@@ -67,16 +68,20 @@ def main(argv: list[str]) -> int:
             errors="replace",
         )
         took = (time.time() - started) / 60
-        light_ok = dark_only or (folder / "light" / "match_article.md").exists() and (
-            folder / "light" / "match_article.md"
-        ).stat().st_mtime >= started
+        light_ok = (
+            dark_only
+            or (folder / "light" / "match_article.md").exists()
+            and (folder / "light" / "match_article.md").stat().st_mtime >= started
+        )
         dark_ok = (folder / "match_article.md").exists() and (
             folder / "match_article.md"
         ).stat().st_mtime >= started
         if done.returncode != 0 or not (dark_ok and light_ok):
             failed += 1
             tail = (done.stderr or done.stdout or "").strip().splitlines()[-4:]
-            print(f"FAILED  {took:5.1f} min  {folder}  (dark {dark_ok}, light {light_ok})", flush=True)
+            print(
+                f"FAILED  {took:5.1f} min  {folder}  (dark {dark_ok}, light {light_ok})", flush=True
+            )
             for line in tail:
                 print(f"        {line}", flush=True)
             continue

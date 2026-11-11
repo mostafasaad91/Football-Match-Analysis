@@ -205,7 +205,9 @@ def build_article(
         if tactical is not None:
             return tactical
     except Exception as error:
-        print(f"  ! tactical article fell back to the figure article: {type(error).__name__}: {error}")
+        print(
+            f"  ! tactical article fell back to the figure article: {type(error).__name__}: {error}"
+        )
     paths = sorted(out.glob("[0-9]*.png"))
     # Each figure has to earn a place in the argument. The PDF remains the reference.
     preferred = [

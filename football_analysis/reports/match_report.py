@@ -1826,9 +1826,7 @@ def _draw_verdict_page(pdf, info, events, ppda, goals_df, page_no=None):
         )
 
     # ── Pressing battle ──
-    press_leader = (
-        _press_leader(hn, an, pph, ppa) if pph is not None and ppa is not None else None
-    )
+    press_leader = _press_leader(hn, an, pph, ppa) if pph is not None and ppa is not None else None
     if pph is not None and ppa is not None and press_leader is None:
         press = (
             f"Out of possession, neither side out-pressed the other "

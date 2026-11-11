@@ -11,6 +11,7 @@ numbers the boards were drawn from.
 Set MATCH_ANALYSIS_THEME=light and pass the package's light/ folder to rebuild
 the light copy.
 """
+
 from __future__ import annotations
 
 import json
@@ -47,7 +48,9 @@ def rebuild(folder: Path) -> None:
     for name in ("match_article.md", "match_article.docx"):
         path = folder / name
         if not path.exists() or path.stat().st_mtime < started - 1:
-            raise RuntimeError(f"{name} was not rewritten (open in Word, or the article was refused)")
+            raise RuntimeError(
+                f"{name} was not rewritten (open in Word, or the article was refused)"
+            )
 
 
 def main(argv: list[str]) -> int:

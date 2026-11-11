@@ -19,8 +19,23 @@ sys.path.insert(0, str(ROOT))
 
 from football_analysis.metrics.vaep import MODEL_PATH, fit  # noqa: E402
 
-COLUMNS = ["period_code", "minute", "second", "team_id", "player", "type", "outcome", "x", "y",
-           "end_x", "end_y", "is_header", "is_own_goal", "is_penalty_shootout", "qualifier_names"]
+COLUMNS = [
+    "period_code",
+    "minute",
+    "second",
+    "team_id",
+    "player",
+    "type",
+    "outcome",
+    "x",
+    "y",
+    "end_x",
+    "end_y",
+    "is_header",
+    "is_own_goal",
+    "is_penalty_shootout",
+    "qualifier_names",
+]
 
 
 def frames():
@@ -35,7 +50,9 @@ def frames():
 
 def main() -> int:
     bundle = fit(frames())
-    print(f"VAEP fitted on {bundle['matches']} matches, {bundle['actions']:,} actions -> {MODEL_PATH}")
+    print(
+        f"VAEP fitted on {bundle['matches']} matches, {bundle['actions']:,} actions -> {MODEL_PATH}"
+    )
     print(json.dumps(bundle["validation"], indent=1))
     return 0
 

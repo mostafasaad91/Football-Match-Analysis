@@ -239,7 +239,9 @@ def test_live_matches_use_complete_amoled_renderer(tmp_path):
         # contrast lift may nudge a bright red by 1/255 (#CE1126 -> #CF1126).
         from matplotlib.colors import to_rgb
 
-        drift = max(abs(a - b) for a, b in zip(to_rgb(complete_visuals.TEAM_COLOR[1]), to_rgb("#CE1126")))
+        drift = max(
+            abs(a - b) for a, b in zip(to_rgb(complete_visuals.TEAM_COLOR[1]), to_rgb("#CE1126"))
+        )
         assert drift <= 2 / 255, "a bright kit must survive intact"
         assert complete_visuals._team_slug(1) == "egypt"
         assert complete_visuals._team_slug(2) == "morocco"

@@ -59,6 +59,7 @@ def result_read(c):
     hg, ag = c["home_goals"], c["away_goals"]
     h, a = c["home_xG"], c["away_xG"]
     first = f"{c['home']} and {c['away']} finished {hg}–{ag}, with {h:.2f} and {a:.2f} expected goals respectively."
+
     # Evaluate each side independently: opposite finishing deviations can cancel.
     # "Man City scored -2.07 relative to its xG" read as a negative goal count.
     def against(team, goals, xg):

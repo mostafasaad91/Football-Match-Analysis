@@ -28,7 +28,13 @@ from football_analysis.metrics.frame_values import surname
 from football_analysis.visuals import crests
 from football_analysis.visuals.typography import display
 from football_analysis.visuals.visualization_components import (
-    BG_DARK, BG_PANEL, GRID_COL, PITCH_LINE, PITCH_LINE_ALPHA, TEXT_DIM, TEXT_MAIN,
+    BG_DARK,
+    BG_PANEL,
+    GRID_COL,
+    PITCH_LINE,
+    PITCH_LINE_ALPHA,
+    TEXT_DIM,
+    TEXT_MAIN,
     themed_pitch,
 )
 
@@ -38,7 +44,9 @@ SLIDES = 5
 
 
 def _truthy(s: pd.Series) -> pd.Series:
-    return s.fillna(False) if s.dtype == bool else s.astype(str).str.lower().isin({"true", "1", "yes"})
+    return (
+        s.fillna(False) if s.dtype == bool else s.astype(str).str.lower().isin({"true", "1", "yes"})
+    )
 
 
 class Story:
@@ -58,20 +66,43 @@ class Story:
     def page(self, number: int, kicker: str, headline: str):
         fig = plt.figure(figsize=(W, H), dpi=DPI, facecolor=BG_DARK)
         fig.text(MARGIN, 0.955, f"{kicker.upper()}", color=TEXT_DIM, fontsize=15, fontweight="bold")
-        fig.text(1 - MARGIN, 0.955, f"{number} / {SLIDES}", color=TEXT_DIM, fontsize=15,
-                 fontweight="bold", ha="right")
+        fig.text(
+            1 - MARGIN,
+            0.955,
+            f"{number} / {SLIDES}",
+            color=TEXT_DIM,
+            fontsize=15,
+            fontweight="bold",
+            ha="right",
+        )
         if chr(10) not in headline:
             headline = _wrap(headline, 38)
         fig.text(MARGIN, 0.905, headline, color=TEXT_MAIN, va="top", **display(40))
         # Score strip at the foot of every slide, so a single slide shared
         # alone still says which match it is.
         fig.add_artist(plt.Line2D([MARGIN, 1 - MARGIN], [0.075, 0.075], color=GRID_COL, lw=1.2))
-        fig.text(MARGIN, 0.04, f"{self.hname}  {self.score}  {self.aname}", color=TEXT_MAIN,
-                 fontsize=17, fontweight="bold", va="center")
-        fig.text(1 - MARGIN, 0.04, f"{self.competition} · {self.date}", color=TEXT_DIM,
-                 fontsize=14, ha="right", va="center")
+        fig.text(
+            MARGIN,
+            0.04,
+            f"{self.hname}  {self.score}  {self.aname}",
+            color=TEXT_MAIN,
+            fontsize=17,
+            fontweight="bold",
+            va="center",
+        )
+        fig.text(
+            1 - MARGIN,
+            0.04,
+            f"{self.competition} · {self.date}",
+            color=TEXT_DIM,
+            fontsize=14,
+            ha="right",
+            va="center",
+        )
         fig.add_artist(plt.Rectangle((0, 0), 0.5, 0.008, color=self.hc, transform=fig.transFigure))
-        fig.add_artist(plt.Rectangle((0.5, 0), 0.5, 0.008, color=self.ac, transform=fig.transFigure))
+        fig.add_artist(
+            plt.Rectangle((0.5, 0), 0.5, 0.008, color=self.ac, transform=fig.transFigure)
+        )
         return fig
 
     def save(self, fig, name: str) -> Path:
@@ -95,13 +126,40 @@ class Story:
     # ── slides ─────────────────────────────────────────────────────────
     def cover(self, headline: str, extras: dict) -> Path:
         fig = self.page(1, "Match study", headline)
-        for x, tid, name, colour, ha in ((MARGIN + 0.07, self.hid, self.hname, self.hc, "left"),
-                                         (1 - MARGIN - 0.07, self.aid, self.aname, self.ac, "right")):
-            crests.place_crest(fig, x, 0.70, int(tid), monogram=name[:3].upper(), colour=colour,
-                               width=0.12, background=BG_DARK, zorder=10)
+        for x, tid, name, colour, ha in (
+            (MARGIN + 0.07, self.hid, self.hname, self.hc, "left"),
+            (1 - MARGIN - 0.07, self.aid, self.aname, self.ac, "right"),
+        ):
+            crests.place_crest(
+                fig,
+                x,
+                0.70,
+                int(tid),
+                monogram=name[:3].upper(),
+                colour=colour,
+                width=0.12,
+                background=BG_DARK,
+                zorder=10,
+            )
         fig.text(0.5, 0.70, self.score, color=TEXT_MAIN, ha="center", va="center", **display(96))
-        fig.text(MARGIN + 0.07, 0.625, self.hname, color=TEXT_MAIN, ha="center", fontsize=18, fontweight="bold")
-        fig.text(1 - MARGIN - 0.07, 0.625, self.aname, color=TEXT_MAIN, ha="center", fontsize=18, fontweight="bold")
+        fig.text(
+            MARGIN + 0.07,
+            0.625,
+            self.hname,
+            color=TEXT_MAIN,
+            ha="center",
+            fontsize=18,
+            fontweight="bold",
+        )
+        fig.text(
+            1 - MARGIN - 0.07,
+            0.625,
+            self.aname,
+            color=TEXT_MAIN,
+            ha="center",
+            fontsize=18,
+            fontweight="bold",
+        )
         # The xG race, large.
         ax = fig.add_axes([MARGIN + 0.02, 0.27, 1 - 2 * MARGIN - 0.04, 0.30])
         ax.set_facecolor((0, 0, 0, 0))
@@ -115,17 +173,28 @@ class Story:
         for tid, colour in ((self.hid, self.hc), (self.aid, self.ac)):
             own = shots[shots["team_id"] == tid].sort_values("minute")
             minutes = np.concatenate([[0], pd.to_numeric(own["minute"]).to_numpy(), [end]])
-            cum = np.concatenate([[0], pd.to_numeric(own["xG"], errors="coerce").fillna(0).cumsum().to_numpy()])
+            cum = np.concatenate(
+                [[0], pd.to_numeric(own["xG"], errors="coerce").fillna(0).cumsum().to_numpy()]
+            )
             cum = np.append(cum, cum[-1])
             ax.step(minutes, cum, where="post", color=colour, lw=4)
             goals = own[_truthy(own.get("is_goal", pd.Series(False, index=own.index)))]
             for _, g in goals.iterrows():
-                y = float(pd.to_numeric(own.loc[:g.name, "xG"], errors="coerce").fillna(0).sum())
-                ax.scatter([g["minute"]], [y], s=260, color=colour, edgecolor="white", lw=2, zorder=5)
+                y = float(pd.to_numeric(own.loc[: g.name, "xG"], errors="coerce").fillna(0).sum())
+                ax.scatter(
+                    [g["minute"]], [y], s=260, color=colour, edgecolor="white", lw=2, zorder=5
+                )
                 early = float(g["minute"]) < 12  # centred, it sat on the y-axis labels
-                ax.annotate(f"{surname(str(g['player']))} {int(g['minute'])}'", (g["minute"], y),
-                            xytext=(12 if early else 0, 14), textcoords="offset points",
-                            ha="left" if early else "center", color=TEXT_MAIN, fontsize=13, fontweight="bold")
+                ax.annotate(
+                    f"{surname(str(g['player']))} {int(g['minute'])}'",
+                    (g["minute"], y),
+                    xytext=(12 if early else 0, 14),
+                    textcoords="offset points",
+                    ha="left" if early else "center",
+                    color=TEXT_MAIN,
+                    fontsize=13,
+                    fontweight="bold",
+                )
         from football_analysis.visuals.visualization_components import resolve_label_overlaps
 
         resolve_label_overlaps(ax)
@@ -133,12 +202,32 @@ class Story:
         ax.set_xlabel("Minute", color=TEXT_DIM, fontsize=13)
         ax.set_ylabel("Cumulative xG", color=TEXT_DIM, fontsize=13)
         ax.grid(axis="y", color=GRID_COL, lw=0.8)
-        xg = {str(r["team"]): float(r["xG"]) for _, r in self.xg.iterrows()} if "team" in self.xg else {}
+        xg = (
+            {str(r["team"]): float(r["xG"]) for _, r in self.xg.iterrows()}
+            if "team" in self.xg
+            else {}
+        )
         xp = extras.get("expected_points", {})
         ctl = extras.get("game_control", {})
         self.stat(fig, MARGIN, 0.19, "Expected goals", xg.get(self.hname, 0), xg.get(self.aname, 0))
-        self.stat(fig, MARGIN + 0.31, 0.19, "Expected points", xp.get("home_xpts", 0), xp.get("away_xpts", 0), "{:.1f}")
-        self.stat(fig, MARGIN + 0.62, 0.19, "Time as likelier winner", ctl.get("home", 0), ctl.get("away", 0), "{:.0f}%")
+        self.stat(
+            fig,
+            MARGIN + 0.31,
+            0.19,
+            "Expected points",
+            xp.get("home_xpts", 0),
+            xp.get("away_xpts", 0),
+            "{:.1f}",
+        )
+        self.stat(
+            fig,
+            MARGIN + 0.62,
+            0.19,
+            "Time as likelier winner",
+            ctl.get("home", 0),
+            ctl.get("away", 0),
+            "{:.0f}%",
+        )
         return self.save(fig, "story_01_cover.png")
 
     # -- shared drawing helpers ------------------------------------------
@@ -161,16 +250,39 @@ class Story:
             y = y0 + h - (i + 0.5) * step
             top = max(hv, av, 1e-9)
             half = w / 2 - 0.12
-            fig.text(x0 + w / 2, y + step * 0.24, label.upper(), ha="center", va="center", color=TEXT_DIM,
-                     fontsize=11, fontweight="bold")
+            fig.text(
+                x0 + w / 2,
+                y + step * 0.24,
+                label.upper(),
+                ha="center",
+                va="center",
+                color=TEXT_DIM,
+                fontsize=11,
+                fontweight="bold",
+            )
             for value, colour, sign in ((hv, self.hc, -1), (av, self.ac, 1)):
                 length = half * value / top
                 start = x0 + w / 2 + sign * 0.012
                 left = start - length if sign < 0 else start
-                fig.add_artist(plt.Rectangle((left, y - step * 0.20), length, step * 0.28,
-                                             transform=fig.transFigure, color=colour, alpha=0.9))
-                fig.text(start + sign * (length + 0.012), y - step * 0.06, fmt.format(value), color=colour,
-                         ha="right" if sign < 0 else "left", va="center", **display(22))
+                fig.add_artist(
+                    plt.Rectangle(
+                        (left, y - step * 0.20),
+                        length,
+                        step * 0.28,
+                        transform=fig.transFigure,
+                        color=colour,
+                        alpha=0.9,
+                    )
+                )
+                fig.text(
+                    start + sign * (length + 0.012),
+                    y - step * 0.06,
+                    fmt.format(value),
+                    color=colour,
+                    ha="right" if sign < 0 else "left",
+                    va="center",
+                    **display(22),
+                )
 
     def half_pitch(self, fig, rect, x_from=60):
         ax = fig.add_axes(rect)
@@ -197,28 +309,57 @@ class Story:
             own = self.e[mask & (self.e["team_id"] == tid)]
             counts[tid] = len(own)
             y = pd.to_numeric(own["y"], errors="coerce")
-            lanes[tid] = pd.Series(np.where(y < 33.3, "right", np.where(y > 66.7, "left", "centre"))).value_counts()
+            lanes[tid] = pd.Series(
+                np.where(y < 33.3, "right", np.where(y > 66.7, "left", "centre"))
+            ).value_counts()
         leader = self.hid if counts[self.hid] >= counts[self.aid] else self.aid
         lname = self.hname if leader == self.hid else self.aname
         top_lane = lanes[leader].idxmax() if len(lanes[leader]) else "centre"
         share = lanes[leader].max() / max(counts[leader], 1)
-        fig = self.page(2, "How they attacked",
-                        f"{lname} got into the box {counts[leader]} times, {share:.0%} of them down the {top_lane}")
+        fig = self.page(
+            2,
+            "How they attacked",
+            f"{lname} got into the box {counts[leader]} times, {share:.0%} of them down the {top_lane}",
+        )
         # Row 1: box entries on the attacking third; the ones that led to a shot lit up.
-        for i, (tid, name, colour) in enumerate(((self.hid, self.hname, self.hc), (self.aid, self.aname, self.ac))):
+        for i, (tid, name, colour) in enumerate(
+            ((self.hid, self.hname, self.hc), (self.aid, self.aname, self.ac))
+        ):
             x0 = MARGIN + i * 0.46
             ax = self.half_pitch(fig, [x0, 0.54, 0.42, 0.25])
             own = self.e[mask & (self.e["team_id"] == tid)]
-            led = (possession_ids_for(annotated, self.e, own.index).isin(shot_ids) if len(own)
-                   else pd.Series(dtype=bool))
+            led = (
+                possession_ids_for(annotated, self.e, own.index).isin(shot_ids)
+                if len(own)
+                else pd.Series(dtype=bool)
+            )
             for (_, r), hit in zip(own.iterrows(), led):
-                ax.annotate("", xy=(r["end_x"], r["end_y"]), xytext=(r["x"], r["y"]),
-                            arrowprops=dict(arrowstyle="-|>", color="white" if hit else colour,
-                                            lw=2.4 if hit else 1.6, alpha=0.95 if hit else 0.65))
-            fig.text(x0, 0.80, f"{name.upper()}  ·  {counts[tid]} ENTRIES  ·  {int(led.sum())} → SHOT",
-                     color=colour, fontsize=12, fontweight="bold")
-        fig.text(MARGIN, 0.515, "Box entries · white arrows: a shot followed in the same possession",
-                 color=TEXT_DIM, fontsize=11)
+                ax.annotate(
+                    "",
+                    xy=(r["end_x"], r["end_y"]),
+                    xytext=(r["x"], r["y"]),
+                    arrowprops=dict(
+                        arrowstyle="-|>",
+                        color="white" if hit else colour,
+                        lw=2.4 if hit else 1.6,
+                        alpha=0.95 if hit else 0.65,
+                    ),
+                )
+            fig.text(
+                x0,
+                0.80,
+                f"{name.upper()}  ·  {counts[tid]} ENTRIES  ·  {int(led.sum())} → SHOT",
+                color=colour,
+                fontsize=12,
+                fontweight="bold",
+            )
+        fig.text(
+            MARGIN,
+            0.515,
+            "Box entries · white arrows: a shot followed in the same possession",
+            color=TEXT_DIM,
+            fontsize=11,
+        )
         # Row 2 left: the attacking funnel.
         self.section(fig, MARGIN, 0.47, "From possession to shot")
         # The same funnel, stage for stage, as the possession-funnel board and
@@ -230,16 +371,31 @@ class Story:
         _actions, observed = possession_observations(self.e)
         home_stages = stage_counts(observed, self.hid)
         away_stages = stage_counts(observed, self.aid)
-        labels = ("Possessions", "Reached final third", "Touched the ball in the box", "Shot from there")
+        labels = (
+            "Possessions",
+            "Reached final third",
+            "Touched the ball in the box",
+            "Shot from there",
+        )
         rows = [(label, int(home_stages[i]), int(away_stages[i])) for i, label in enumerate(labels)]
         self.mirror_bars(fig, (MARGIN, 0.265, 0.43, 0.195), rows)
         # Row 2 right: where the chances came from.
         self.section(fig, 0.53, 0.47, "Where the xG came from")
         ax = fig.add_axes([0.62, 0.30, 0.32, 0.15])
         self.clean(ax)
-        shades = {"Open play": 1.0, "Counter": 0.78, "Corner": 0.58, "Free kick": 0.45, "Throw-in": 0.34,
-                  "Penalty": 0.25}
-        team_xg = {str(r["team"]): float(r["xG"]) for _, r in self.xg.iterrows()} if "team" in self.xg else {}
+        shades = {
+            "Open play": 1.0,
+            "Counter": 0.78,
+            "Corner": 0.58,
+            "Free kick": 0.45,
+            "Throw-in": 0.34,
+            "Penalty": 0.25,
+        }
+        team_xg = (
+            {str(r["team"]): float(r["xG"]) for _, r in self.xg.iterrows()}
+            if "team" in self.xg
+            else {}
+        )
         for j, (key, colour) in enumerate((("home", self.hc), ("away", self.ac))):
             left = 0.0
             sit = extras[key]["xg_by_situation"]
@@ -247,10 +403,27 @@ class Story:
                 v = sit[label]["xG"]
                 if v <= 0:
                     continue
-                ax.barh(1 - j, v, left=left, color=colour, alpha=alpha, height=0.6, edgecolor=BG_DARK, lw=1.5)
+                ax.barh(
+                    1 - j,
+                    v,
+                    left=left,
+                    color=colour,
+                    alpha=alpha,
+                    height=0.6,
+                    edgecolor=BG_DARK,
+                    lw=1.5,
+                )
                 if v >= 0.4:  # narrow segments stay unlabelled rather than crowd each other
-                    ax.text(left + v / 2, 1 - j, label.split()[0], ha="center", va="center", fontsize=9.5,
-                            color="#111111" if _light(colour) else "white", fontweight="bold")
+                    ax.text(
+                        left + v / 2,
+                        1 - j,
+                        label.split()[0],
+                        ha="center",
+                        va="center",
+                        fontsize=9.5,
+                        color="#111111" if _light(colour) else "white",
+                        fontweight="bold",
+                    )
                 left += v
             # The total is the side's xG as every other page states it: the
             # situation parts summed to 1.39 beside a 1.38 on the cover.
@@ -263,22 +436,40 @@ class Story:
         # Row 3: the numbers behind it.
         tm = team_advanced_metrics(self.e, {"home_id": self.hid, "away_id": self.aid})
         self.section(fig, MARGIN, 0.225, "The numbers behind it")
-        self.mirror_bars(fig, (MARGIN, 0.09, 1 - 2 * MARGIN, 0.13), [
-            ("Progressive passes", tm["home"]["progressive_passes"], tm["away"]["progressive_passes"]),
-            ("Deep completions", tm["home"]["deep_completions"], tm["away"]["deep_completions"]),
-        ])
+        self.mirror_bars(
+            fig,
+            (MARGIN, 0.09, 1 - 2 * MARGIN, 0.13),
+            [
+                (
+                    "Progressive passes",
+                    tm["home"]["progressive_passes"],
+                    tm["away"]["progressive_passes"],
+                ),
+                (
+                    "Deep completions",
+                    tm["home"]["deep_completions"],
+                    tm["away"]["deep_completions"],
+                ),
+            ],
+        )
         return self.save(fig, "story_02_attack.png")
 
     # -- slide 3: the press ----------------------------------------------
     def press(self, extras: dict) -> Path:
-        from football_analysis.metrics.match_metrics import build_possessions, high_regain_events, team_advanced_metrics
+        from football_analysis.metrics.match_metrics import (
+            build_possessions,
+            high_regain_events,
+            team_advanced_metrics,
+        )
 
         def overall(rows):
             p, a = sum(r["passes"] for r in rows), sum(r["actions"] for r in rows)
             return p / a if a else float("nan")
 
         h, a = extras["home"]["ppda_timeline"], extras["away"]["ppda_timeline"]
-        fig = self.page(3, "Without the ball", _press_headline(self.hname, self.aname, overall(h), overall(a)))
+        fig = self.page(
+            3, "Without the ball", _press_headline(self.hname, self.aname, overall(h), overall(a))
+        )
         # Row 1: pressing through the match.
         self.section(fig, MARGIN, 0.80, "Pressing through the match  ·  higher = more pressing")
         ax = fig.add_axes([MARGIN + 0.05, 0.605, 1 - 2 * MARGIN - 0.07, 0.175])
@@ -295,7 +486,9 @@ class Story:
         # Row 2: where each side won the ball high, by what followed.
         annotated, possessions = build_possessions(self.e)
         by_id = possessions.set_index("possession_id")
-        for i, (tid, name, colour) in enumerate(((self.hid, self.hname, self.hc), (self.aid, self.aname, self.ac))):
+        for i, (tid, name, colour) in enumerate(
+            ((self.hid, self.hname, self.hc), (self.aid, self.aname, self.ac))
+        ):
             x0 = MARGIN + i * 0.46
             pitch = self.half_pitch(fig, [x0, 0.30, 0.42, 0.235], x_from=55)
             regains = high_regain_events(self.e, tid).dropna(subset=["x", "y"])
@@ -305,27 +498,67 @@ class Story:
                 box = pid.map(by_id["box_entries"]).fillna(0).to_numpy()
             else:
                 shots = box = np.array([])
-            xs_, ys_ = pd.to_numeric(regains["x"]).to_numpy(), pd.to_numeric(regains["y"]).to_numpy()
-            groups = ((shots > 0, "*", 520, "white", colour, 1.0),
-                      ((shots == 0) & (box > 0), "s", 170, colour, "white", 0.95),
-                      ((shots == 0) & (box == 0), "o", 120, colour, "white", 0.55))
+            xs_, ys_ = (
+                pd.to_numeric(regains["x"]).to_numpy(),
+                pd.to_numeric(regains["y"]).to_numpy(),
+            )
+            groups = (
+                (shots > 0, "*", 520, "white", colour, 1.0),
+                ((shots == 0) & (box > 0), "s", 170, colour, "white", 0.95),
+                ((shots == 0) & (box == 0), "o", 120, colour, "white", 0.55),
+            )
             for sel, marker, size, face, edge, alpha in groups:
                 if len(sel) and sel.any():
-                    pitch.scatter(xs_[sel], ys_[sel], s=size, marker=marker, color=face, edgecolor=edge,
-                                  lw=1.4, alpha=alpha, zorder=4)
-            fig.text(x0, 0.548, f"{name.upper()}  ·  {len(regains)} HIGH REGAINS  ·  {int((shots > 0).sum())} → SHOT",
-                     color=colour, fontsize=12, fontweight="bold")
-        fig.text(MARGIN, 0.278, "Star: a shot followed  ·  square: reached the box  ·  dot: nothing came of it",
-                 color=TEXT_DIM, fontsize=11)
+                    pitch.scatter(
+                        xs_[sel],
+                        ys_[sel],
+                        s=size,
+                        marker=marker,
+                        color=face,
+                        edgecolor=edge,
+                        lw=1.4,
+                        alpha=alpha,
+                        zorder=4,
+                    )
+            fig.text(
+                x0,
+                0.548,
+                f"{name.upper()}  ·  {len(regains)} HIGH REGAINS  ·  {int((shots > 0).sum())} → SHOT",
+                color=colour,
+                fontsize=12,
+                fontweight="bold",
+            )
+        fig.text(
+            MARGIN,
+            0.278,
+            "Star: a shot followed  ·  square: reached the box  ·  dot: nothing came of it",
+            color=TEXT_DIM,
+            fontsize=11,
+        )
         # Row 3: winning it back, and paying for losing it.
         tm = team_advanced_metrics(self.e, {"home_id": self.hid, "away_id": self.aid})
         self.section(fig, MARGIN, 0.24, "Winning it back, and paying for losing it")
-        self.mirror_bars(fig, (MARGIN, 0.085, 1 - 2 * MARGIN, 0.15), [
-            ("Counter-press regains", tm["home"]["counterpress_regains"], tm["away"]["counterpress_regains"]),
-            ("Dangerous counters conceded", tm["home"]["rest_defence_dangerous_counters"],
-             tm["away"]["rest_defence_dangerous_counters"]),
-            ("Tactical fouls", extras["home"]["tactical_fouls"], extras["away"]["tactical_fouls"]),
-        ])
+        self.mirror_bars(
+            fig,
+            (MARGIN, 0.085, 1 - 2 * MARGIN, 0.15),
+            [
+                (
+                    "Counter-press regains",
+                    tm["home"]["counterpress_regains"],
+                    tm["away"]["counterpress_regains"],
+                ),
+                (
+                    "Dangerous counters conceded",
+                    tm["home"]["rest_defence_dangerous_counters"],
+                    tm["away"]["rest_defence_dangerous_counters"],
+                ),
+                (
+                    "Tactical fouls",
+                    extras["home"]["tactical_fouls"],
+                    extras["away"]["tactical_fouls"],
+                ),
+            ],
+        )
         return self.save(fig, "story_03_press.png")
 
     def players(self, players: pd.DataFrame | None) -> Path:
@@ -333,8 +566,11 @@ class Story:
 
         table = player_vaep(self.e, players) if load_model() is not None else pd.DataFrame()
         top = table.iloc[0] if len(table) else None
-        headline = (f"{surname(str(top['player']))} added the most value: {top['vaep']:+.2f} goals on VAEP"
-                    if top is not None else "The players who shaped it")
+        headline = (
+            f"{surname(str(top['player']))} added the most value: {top['vaep']:+.2f} goals on VAEP"
+            if top is not None
+            else "The players who shaped it"
+        )
         fig = self.page(4, "The players", headline)
         from football_analysis.metrics.vaep import action_values
         from football_analysis.visuals.vaep_visuals import draw_split_bars, draw_value_map
@@ -345,21 +581,56 @@ class Story:
         # work, discs sized by the value they added.
         ax = fig.add_axes([MARGIN - 0.02, 0.33, 1 - 2 * MARGIN + 0.04, 0.42])
         placed: list = []
-        for i, (tid, name, colour) in enumerate(((self.hid, self.hname, self.hc), (self.aid, self.aname, self.ac))):
-            spots.append((draw_value_map(ax, values, tid, colour, label_top=5, size_scale=2400,
-                                         fontsize=12, flip=bool(i), draw_pitch=(i == 0),
-                                         placed=placed), colour))
+        for i, (tid, name, colour) in enumerate(
+            ((self.hid, self.hname, self.hc), (self.aid, self.aname, self.ac))
+        ):
+            spots.append(
+                (
+                    draw_value_map(
+                        ax,
+                        values,
+                        tid,
+                        colour,
+                        label_top=5,
+                        size_scale=2400,
+                        fontsize=12,
+                        flip=bool(i),
+                        draw_pitch=(i == 0),
+                        placed=placed,
+                    ),
+                    colour,
+                )
+            )
             team_total = values[values["team_id"] == tid]["vaep"].sum() if len(values) else 0.0
-            label = (f"{name.upper()}  {team_total:+.2f}  →" if i == 0
-                     else f"←  {name.upper()}  {team_total:+.2f}")
-            fig.text(MARGIN if i == 0 else 1 - MARGIN, 0.775, label, color=colour, fontsize=19,
-                     fontweight="bold", ha="left" if i == 0 else "right")
+            label = (
+                f"{name.upper()}  {team_total:+.2f}  →"
+                if i == 0
+                else f"←  {name.upper()}  {team_total:+.2f}"
+            )
+            fig.text(
+                MARGIN if i == 0 else 1 - MARGIN,
+                0.775,
+                label,
+                color=colour,
+                fontsize=19,
+                fontweight="bold",
+                ha="left" if i == 0 else "right",
+            )
         bars = fig.add_axes([MARGIN + 0.12, 0.155, 0.62, 0.12])
         draw_split_bars(bars, spots, n=5, fontsize=12)
-        fig.text(MARGIN, 0.128, _wrap("Disc: a player at the average spot of their actions, sized by the value "
-                                      "they added (VAEP: how much each action raised the chance of scoring and "
-                                      "lowered the chance of conceding). Bars: attack solid, defence faded.", 96),
-                 color=TEXT_DIM, fontsize=11, va="top")
+        fig.text(
+            MARGIN,
+            0.128,
+            _wrap(
+                "Disc: a player at the average spot of their actions, sized by the value "
+                "they added (VAEP: how much each action raised the chance of scoring and "
+                "lowered the chance of conceding). Bars: attack solid, defence faded.",
+                96,
+            ),
+            color=TEXT_DIM,
+            fontsize=11,
+            va="top",
+        )
         return self.save(fig, "story_04_players.png")
 
     def takeaways(self, lines: list[str], extras: dict, table: pd.DataFrame) -> Path:
@@ -367,17 +638,32 @@ class Story:
         xp, ctl = extras.get("expected_points", {}), extras.get("game_control", {})
         grey = "#7A7488"
         minis = [
-            ("Chances replayed", [(f"{self.hname} win", xp.get("home_win", 0), self.hc),
-                                  ("Draw", xp.get("draw", 0), grey),
-                                  (f"{self.aname} win", xp.get("away_win", 0), self.ac)]),
-            ("Likelier winner, share of the match", [(self.hname, ctl.get("home", 0) / 100, self.hc),
-                                                     ("Level", ctl.get("level", 0) / 100, grey),
-                                                     (self.aname, ctl.get("away", 0) / 100, self.ac)]),
+            (
+                "Chances replayed",
+                [
+                    (f"{self.hname} win", xp.get("home_win", 0), self.hc),
+                    ("Draw", xp.get("draw", 0), grey),
+                    (f"{self.aname} win", xp.get("away_win", 0), self.ac),
+                ],
+            ),
+            (
+                "Likelier winner, share of the match",
+                [
+                    (self.hname, ctl.get("home", 0) / 100, self.hc),
+                    ("Level", ctl.get("level", 0) / 100, grey),
+                    (self.aname, ctl.get("away", 0) / 100, self.ac),
+                ],
+            ),
         ]
         sp = (extras["home"]["set_pieces"], extras["away"]["set_pieces"])
         total_sp = max(sp[0]["set_piece_xg"] + sp[1]["set_piece_xg"], 0.01)
-        set_piece_mini = ("Set-piece xG", [(self.hname, sp[0]["set_piece_xg"] / total_sp, self.hc),
-                                           (self.aname, sp[1]["set_piece_xg"] / total_sp, self.ac)])
+        set_piece_mini = (
+            "Set-piece xG",
+            [
+                (self.hname, sp[0]["set_piece_xg"] / total_sp, self.hc),
+                (self.aname, sp[1]["set_piece_xg"] / total_sp, self.ac),
+            ],
+        )
 
         def chart_for(line: str):
             """The chart that illustrates this point. Charts used to be dealt out
@@ -394,29 +680,69 @@ class Story:
 
         for i, line in enumerate(lines[:3]):
             y = 0.80 - i * 0.205
-            fig.add_artist(FancyBboxPatch((MARGIN, y - 0.18), 1 - 2 * MARGIN, 0.19,
-                                          boxstyle="round,pad=0,rounding_size=0.015", transform=fig.transFigure,
-                                          facecolor=(1, 1, 1, 0.045), edgecolor=(1, 1, 1, 0.12), lw=1))
-            fig.text(MARGIN + 0.025, y - 0.012, f"{i + 1}", color=self.hc if i % 2 == 0 else self.ac, va="top",
-                     **display(58))
+            fig.add_artist(
+                FancyBboxPatch(
+                    (MARGIN, y - 0.18),
+                    1 - 2 * MARGIN,
+                    0.19,
+                    boxstyle="round,pad=0,rounding_size=0.015",
+                    transform=fig.transFigure,
+                    facecolor=(1, 1, 1, 0.045),
+                    edgecolor=(1, 1, 1, 0.12),
+                    lw=1,
+                )
+            )
+            fig.text(
+                MARGIN + 0.025,
+                y - 0.012,
+                f"{i + 1}",
+                color=self.hc if i % 2 == 0 else self.ac,
+                va="top",
+                **display(58),
+            )
             fig.text(MARGIN + 0.10, y - 0.016, line, color=TEXT_MAIN, va="top", fontsize=16.5)
             mx, mw, my = MARGIN + 0.10, 1 - 2 * MARGIN - 0.13, y - 0.148
             chart = chart_for(line)
             if chart != "vaep":
                 title, parts = chart
-                fig.text(mx, my + 0.036, title.upper(), color=TEXT_DIM, fontsize=10, fontweight="bold")
+                fig.text(
+                    mx, my + 0.036, title.upper(), color=TEXT_DIM, fontsize=10, fontweight="bold"
+                )
                 left = mx
                 for label, share, colour in parts:
                     width = mw * max(share, 0)
-                    fig.add_artist(plt.Rectangle((left, my), width, 0.026, transform=fig.transFigure,
-                                                 color=colour, alpha=0.95))
+                    fig.add_artist(
+                        plt.Rectangle(
+                            (left, my),
+                            width,
+                            0.026,
+                            transform=fig.transFigure,
+                            color=colour,
+                            alpha=0.95,
+                        )
+                    )
                     if share >= 0.14:
-                        fig.text(left + width / 2, my + 0.013, f"{label} {share:.0%}", ha="center", va="center",
-                                 fontsize=10, fontweight="bold", color="#111111" if _light(colour) else "white")
+                        fig.text(
+                            left + width / 2,
+                            my + 0.013,
+                            f"{label} {share:.0%}",
+                            ha="center",
+                            va="center",
+                            fontsize=10,
+                            fontweight="bold",
+                            color="#111111" if _light(colour) else "white",
+                        )
                     left += width
             elif len(table):
                 top = table.head(3)
-                fig.text(mx, my + 0.068, "MOST VALUE ADDED (VAEP)", color=TEXT_DIM, fontsize=10, fontweight="bold")
+                fig.text(
+                    mx,
+                    my + 0.068,
+                    "MOST VALUE ADDED (VAEP)",
+                    color=TEXT_DIM,
+                    fontsize=10,
+                    fontweight="bold",
+                )
                 peak = max(float(top["vaep"].max()), 0.1)
                 slot = mw / 3
                 for j, r in enumerate(top.itertuples()):
@@ -424,15 +750,49 @@ class Story:
                     bx = mx + j * slot
                     width = (slot - 0.15) * max(r.vaep, 0) / peak
                     # Name above its own bar, so long surnames never run into the bar.
-                    fig.text(bx, my + 0.04, surname(str(r.player)), color=TEXT_MAIN, va="center", fontsize=11,
-                             fontweight="bold")
-                    fig.add_artist(plt.Rectangle((bx, my), width, 0.026, transform=fig.transFigure,
-                                                 color=colour, alpha=0.95))
-                    fig.text(bx + width + 0.008, my + 0.013, f"{r.vaep:+.2f}", color=_readable_on_dark(colour),
-                             va="center", fontsize=11, fontweight="bold")
-        for x, tid, name, colour in ((0.36, self.hid, self.hname, self.hc), (0.64, self.aid, self.aname, self.ac)):
-            crests.place_crest(fig, x, 0.13, int(tid), monogram=name[:3].upper(), colour=colour,
-                               width=0.085, background=BG_DARK, zorder=10)
+                    fig.text(
+                        bx,
+                        my + 0.04,
+                        surname(str(r.player)),
+                        color=TEXT_MAIN,
+                        va="center",
+                        fontsize=11,
+                        fontweight="bold",
+                    )
+                    fig.add_artist(
+                        plt.Rectangle(
+                            (bx, my),
+                            width,
+                            0.026,
+                            transform=fig.transFigure,
+                            color=colour,
+                            alpha=0.95,
+                        )
+                    )
+                    fig.text(
+                        bx + width + 0.008,
+                        my + 0.013,
+                        f"{r.vaep:+.2f}",
+                        color=_readable_on_dark(colour),
+                        va="center",
+                        fontsize=11,
+                        fontweight="bold",
+                    )
+        for x, tid, name, colour in (
+            (0.36, self.hid, self.hname, self.hc),
+            (0.64, self.aid, self.aname, self.ac),
+        ):
+            crests.place_crest(
+                fig,
+                x,
+                0.13,
+                int(tid),
+                monogram=name[:3].upper(),
+                colour=colour,
+                width=0.085,
+                background=BG_DARK,
+                zorder=10,
+            )
         fig.text(0.5, 0.13, self.score, color=TEXT_MAIN, ha="center", va="center", **display(46))
         return self.save(fig, "story_05_takeaways.png")
 
@@ -469,7 +829,11 @@ def _takeaway_lines(story: Story, extras: dict, table: pd.DataFrame) -> list[str
     xp = extras.get("expected_points", {})
     lines = []
     hg, ag = (int(v) for v in str(story.score).replace("—", "-").replace("–", "-").split("-")[:2])
-    xg = {str(r["team"]): float(r["xG"]) for _, r in story.xg.iterrows()} if "team" in story.xg else {}
+    xg = (
+        {str(r["team"]): float(r["xG"]) for _, r in story.xg.iterrows()}
+        if "team" in story.xg
+        else {}
+    )
     if story.hname in xg and story.aname in xg:
         # The article uses team xG for "who had the better chances"; use the same measure.
         hm, am, unit = xg[story.hname], xg[story.aname], "xG"
@@ -486,30 +850,51 @@ def _takeaway_lines(story: Story, extras: dict, table: pd.DataFrame) -> list[str
     elif winner and winner == favoured:
         lines.append(f"{winner} deserved it: the chances were worth {hi:.2f} {unit} to {lo:.2f}.")
     elif winner:
-        lines.append(f"{winner} won it against the run of the chances: {favoured} had the better of them, "
-                     f"{hi:.2f} {unit} to {lo:.2f}.")
+        lines.append(
+            f"{winner} won it against the run of the chances: {favoured} had the better of them, "
+            f"{hi:.2f} {unit} to {lo:.2f}."
+        )
     else:
-        lines.append(f"A draw, with {favoured} creating the better chances "
-                     f"({hi:.2f} {unit} to {lo:.2f}).")
+        lines.append(
+            f"A draw, with {favoured} creating the better chances ({hi:.2f} {unit} to {lo:.2f})."
+        )
     for key, name in (("home", story.hname), ("away", story.aname)):
         sp = extras[key]["set_pieces"]
         if sp["set_piece_goals"]:
-            lines.append(f"{name} scored {sp['set_piece_goals']} from dead balls; set pieces were worth "
-                         f"{sp['set_piece_xg']:.2f} xG to them.")
+            lines.append(
+                f"{name} scored {sp['set_piece_goals']} from dead balls; set pieces were worth "
+                f"{sp['set_piece_xg']:.2f} xG to them."
+            )
             break
     if len(table):
         r = table.iloc[0]
-        lines.append(f"{surname(str(r['player']))} was the most valuable player on the pitch "
-                     f"({r['vaep']:+.2f} goals added on VAEP).")
+        lines.append(
+            f"{surname(str(r['player']))} was the most valuable player on the pitch "
+            f"({r['vaep']:+.2f} goals added on VAEP)."
+        )
     ctl = extras.get("game_control", {})
     if len(lines) < 3 and ctl:
         side = story.hname if ctl.get("home", 0) >= ctl.get("away", 0) else story.aname
-        lines.append(f"{side} were the likelier winner for {max(ctl['home'], ctl['away']):.0f}% of the match.")
+        lines.append(
+            f"{side} were the likelier winner for {max(ctl['home'], ctl['away']):.0f}% of the match."
+        )
     return [_wrap(t, 58) for t in lines]
 
 
-def build_story_posters(events, xg, players, info, out_dir, *, home_color, away_color, score,
-                        competition, date, headline) -> list[Path]:
+def build_story_posters(
+    events,
+    xg,
+    players,
+    info,
+    out_dir,
+    *,
+    home_color,
+    away_color,
+    score,
+    competition,
+    date,
+    headline,
+) -> list[Path]:
     from football_analysis.metrics.match_extras import match_extras
     from football_analysis.metrics.vaep import load_model, player_vaep
 

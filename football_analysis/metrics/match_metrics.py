@@ -1159,7 +1159,9 @@ def team_advanced_metrics(events: pd.DataFrame, info: dict[str, Any]) -> dict[st
                     annotated,
                     events,
                     box_entry_mask(team_events)[box_entry_mask(team_events)].index,
-                ).isin(set(possessions.loc[possessions["shots"].fillna(0) > 0, "possession_id"])).sum()
+                )
+                .isin(set(possessions.loc[possessions["shots"].fillna(0) > 0, "possession_id"]))
+                .sum()
             )
             if "possession_id" in annotated.columns and not possessions.empty
             else 0,
