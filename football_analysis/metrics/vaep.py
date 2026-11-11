@@ -222,8 +222,9 @@ def player_vaep(events: pd.DataFrame, players: pd.DataFrame | None = None) -> pd
     table["minutes"] = table["player"].astype(str).map(minutes)
     table["vaep_per90"] = np.where(table["minutes"].fillna(0) >= 30,
                                    table["vaep"] / table["minutes"].clip(lower=1) * 90, np.nan)
-    for col in ("offensive", "defensive", "vaep", "vaep_per90"):
-        table[col] = table[col].round(3)
+    # Kept at full precision: rounding here and again when printed turned
+    # 0.7649 into 0.765 and then "+0.77", beside "+0.76" on the value map,
+    # which rounds the same sum once. Every page rounds once, when it prints.
     return table.sort_values("vaep", ascending=False)[columns].reset_index(drop=True)
 
 

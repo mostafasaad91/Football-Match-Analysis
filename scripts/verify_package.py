@@ -98,7 +98,13 @@ def verify(folder: Path) -> Report:
     xg_of = {}
     for _, r in xg.iterrows():
         xg_of[str(r["team"])] = float(r["xG"])
-        rep.check(f"xG {r['team']}", f"{float(r['xG']):.2f}" in body, f"{float(r['xG']):.2f}")
+        v = float(r["xG"])
+        # An article need not quote every side's total; what it must never do
+        # is quote a near-miss of it (1.08 for a side on 1.07).
+        twins = [f"{v + d:.2f}" for d in (-0.01, 0.01)]
+        quoted_twin = [t for t in twins if re.search(rf"(?<![\d.]){re.escape(t)} expected goals", body)
+                       and f"{v:.2f}" not in body]
+        rep.check(f"xG {r['team']}", not quoted_twin, f"data {v:.2f}, article {quoted_twin}")
 
     # ---- Shots as the shot maps draw them (events) --------------------------
     shots = events[_truthy(events["is_shot"])]
@@ -193,6 +199,7 @@ def verify(folder: Path) -> Report:
                     if q:
                         rep.check(f"board {file} = article", (q[1], q[2] or "0") == (m[1], m[2]),
                                   f"board {m[1]}/{m[2]}, article {q[1]}/{q[2] or 0}")
+        _check_posters(rep, boards, body, events, xg, info, name_of)
 
     # ---- Claims that can contradict the data ---------------------------------
     hx, ax = xg_of.get(H, 0.0), xg_of.get(A, 0.0)
@@ -269,6 +276,84 @@ def verify(folder: Path) -> Report:
     except Exception as error:  # noqa: BLE001
         rep.check("PDF readable", False, repr(error))
     return rep
+
+
+def _after(texts: list[str], label: str, count: int = 2) -> list[str]:
+    """The ``count`` texts that follow ``label`` on a board, or []."""
+    for i, t in enumerate(texts):
+        if t.strip().upper() == label:
+            return [x.strip() for x in texts[i + 1:i + 1 + count]]
+    return []
+
+
+def _check_posters(rep: Report, boards: dict, body: str, events, xg, info, name_of) -> None:
+    """Story slides, the cover and the square poster against the data and the article."""
+    from football_analysis.metrics.match_metrics import (
+        box_entry_mask,
+        build_possessions,
+        high_regain_events,
+        possession_ids_for,
+    )
+
+    H, A = info["home_name"], info["away_name"]
+    xg_row = {str(r["team"]): r for _, r in xg.iterrows()}
+    want_xg = [f"{float(xg_row[n]['xG']):.2f}" for n in (H, A) if n in xg_row]
+    for file in ("story_01_cover.png", "story_02_attack.png", "cover_art.png", "match_summary_square.png"):
+        texts = boards.get(file)
+        if not texts or len(want_xg) != 2:
+            continue
+        got = _after(texts, "EXPECTED GOALS")
+        if file == "story_02_attack.png":
+            got = [t for t in texts if re.fullmatch(r"\d+\.\d{2}", t.strip())][:2]
+        if len(got) == 2:
+            rep.check(f"{file} xG", got == want_xg, f"poster {got}, data {want_xg}")
+    for file in ("cover_art.png", "match_summary_square.png"):
+        texts = boards.get(file) or []
+        got = _after(texts, "SHOTS")
+        if len(got) == 2 and all(g.isdigit() for g in got):
+            want = [str(int(xg_row[n]["shots"])) for n in (H, A) if n in xg_row]
+            rep.check(f"{file} shots", got == want, f"poster {got}, data {want}")
+        got = _after(texts, "BIG CHANCES")
+        if len(got) == 2 and all(g.isdigit() for g in got) and "big_chances" in xg.columns:
+            want = [str(int(xg_row[n]["big_chances"])) for n in (H, A) if n in xg_row]
+            rep.check(f"{file} big chances", got == want, f"poster {got}, data {want}")
+    # Box entries and high regains on the story slides, as the boards count them.
+    annotated, possessions = build_possessions(events)
+    by_id = possessions.set_index("possession_id") if not possessions.empty else None
+    shot_ids = set(possessions.loc[possessions["shots"].fillna(0) > 0, "possession_id"]) if by_id is not None else set()
+    for tid, name in name_of.items():
+        own = events[events["team_id"].eq(tid)]
+        entries = own[box_entry_mask(own)]
+        # Entries carry the events' index; annotated is re-indexed after its
+        # sort, so map through the shared helper rather than .loc.
+        led = int(possession_ids_for(annotated, events, entries.index).isin(shot_ids).sum()) if len(entries) else 0
+        joined = " ".join(boards.get("story_02_attack.png", []))
+        m = re.search(rf"{re.escape(name.upper())}\s+·\s+(\d+) ENTRIES\s+·\s+(\d+) → SHOT", joined)
+        if m:
+            rep.check(f"story_02 entries {name}", (int(m[1]), int(m[2])) == (len(entries), led),
+                      f"slide {m[1]}/{m[2]}, data {len(entries)}/{led}")
+        frame = high_regain_events(events, tid).dropna(subset=["x", "y"])
+        hled = int((annotated.loc[frame.index, "possession_id"].map(by_id["shots"]).fillna(0) > 0).sum()) \
+            if by_id is not None and len(frame) else 0
+        joined = " ".join(boards.get("story_03_press.png", []))
+        m = re.search(rf"{re.escape(name.upper())}\s+·\s+(\d+) HIGH REGAINS\s+·\s+(\d+) → SHOT", joined)
+        if m:
+            rep.check(f"story_03 high regains {name}", (int(m[1]), int(m[2])) == (len(frame), hled),
+                      f"slide {m[1]}/{m[2]}, data {len(frame)}/{hled}")
+    # One VAEP figure per player everywhere it is printed.
+    seen: dict[str, set[str]] = {}
+    for t in boards.get("story_04_players.png", []):
+        m = re.fullmatch(r"(.+)\n([+-]\d+\.\d{2})", t.strip())
+        if m:
+            seen.setdefault(m[1].strip(), set()).add(m[2])
+    five = boards.get("story_05_takeaways.png", [])
+    for i, t in enumerate(five[:-1]):
+        if re.fullmatch(r"[+-]\d+\.\d{2}", five[i + 1].strip()) and not re.search(r"\d", t):
+            seen.setdefault(t.strip(), set()).add(five[i + 1].strip())
+    for m in re.finditer(r"([A-ZÀ-ÿ][\w'À-ÿ.\- ]+?) \(([+-]\d+\.\d{2})\)", body):
+        seen.setdefault(m[1].strip().split()[-1], set()).add(m[2])
+    for player, values in seen.items():
+        rep.check(f"VAEP {player} one value everywhere", len(values) == 1, f"{sorted(values)}")
 
 
 def packages(root: Path) -> list[Path]:
