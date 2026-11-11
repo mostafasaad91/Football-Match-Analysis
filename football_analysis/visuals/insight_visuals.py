@@ -647,10 +647,10 @@ class Charts:
             ax.axhline(data[y].median(), color=MUTED, ls=":", lw=1)
             from football_analysis.visuals.scatter_labels import label_players
 
+            # label_players is a measured solver (avoids points and leader
+            # crossings); a vertical-only nudger after it moved its labels into
+            # new overlaps and off the axes, so its placement is final.
             label_players(ax, data, x, y, color=FG, background=BG, fontsize=9.5, short=True)
-            from football_analysis.visuals.visualization_components import resolve_label_overlaps
-
-            resolve_label_overlaps(ax)
         ax.legend(
             facecolor=BG,
             labelcolor=FG,

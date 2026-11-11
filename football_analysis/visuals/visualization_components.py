@@ -658,6 +658,10 @@ def resolve_label_overlaps(ax, *, step: float = 7.0, tries: int = 10) -> None:
                 else:
                     continue
                 break
+            else:
+                # No free slot within ``tries``: keep the original placement
+                # rather than the last (furthest) offset tried.
+                label.xyann = (x0, y0)
         placed.append(label.get_window_extent(renderer))
 
 
