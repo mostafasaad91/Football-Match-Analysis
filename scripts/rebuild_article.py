@@ -3,7 +3,7 @@
 The boards are left as they are; only the writing is regenerated, so a fix to
 the prose reaches every built match in minutes rather than the hours a full
 rebuild takes. The team and player frames are recomputed from the saved
-events, exactly as generate_match_package does, so the article reads the same
+events by prepare_match_frames, the step generate_match_package uses, so the article reads the same
 numbers the boards were drawn from.
 
     python scripts/rebuild_article.py <package dir> [<package dir> ...]
@@ -27,17 +27,24 @@ import pandas as pd  # noqa: E402
 
 
 def rebuild(folder: Path) -> None:
-    from football_analysis.metrics.expected_threat import rescore
+    from football_analysis.metrics.prepare import prepare_match_frames
     from football_analysis.prose.match_article import build_match_article
     from football_analysis.visuals import visual_redesign_full as full
 
     info = json.loads((folder / "match_info.json").read_text(encoding="utf-8"))
-    events = rescore(pd.read_csv(folder / "events.csv", low_memory=False))
-    players = pd.read_csv(folder / "players.csv")
-    xg = full.shot_counts_from_events(events, pd.read_csv(folder / "xg.csv"), info)
-    team_metrics, player_metrics = full.advanced_metrics_frames(events, info)
+    prepared = prepare_match_frames(
+        pd.read_csv(folder / "events.csv", low_memory=False),
+        pd.read_csv(folder / "players.csv"),
+        pd.read_csv(folder / "xg.csv"),
+        pd.read_csv(folder / "team_advanced_metrics.csv"),
+        pd.read_csv(folder / "player_sequence_metrics.csv"),
+        info,
+    )
+    events, players, xg = prepared.events, prepared.players, prepared.xg
+    team_metrics, player_metrics = prepared.team_metrics, prepared.player_metrics
     full.configure_match(info, folder)
     full.base.theme()
+    events.to_csv(folder / "events.csv", index=False, encoding="utf-8-sig")
     xg.to_csv(folder / "xg.csv", index=False, encoding="utf-8-sig")
     team_metrics.to_csv(folder / "team_advanced_metrics.csv", index=False, encoding="utf-8-sig")
     player_metrics.to_csv(folder / "player_sequence_metrics.csv", index=False, encoding="utf-8-sig")

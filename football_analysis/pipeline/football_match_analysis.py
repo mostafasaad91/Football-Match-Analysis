@@ -12293,7 +12293,19 @@ def main():
     try:
         from football_analysis.pipeline.match_store import DEFAULT_DB, save_match, save_snapshot
 
-        stored_id = save_match(info, team_advanced_frame, player_sequence_frame, url=MATCH_URL)
+        from football_analysis.metrics.prepare import prepare_match_frames
+
+        # The history holds the same prepared (learned-xT) frames the package
+        # publishes, not the scrape's hand-grid ones.
+        prepared = prepare_match_frames(
+            events,
+            players,
+            pd.DataFrame(xg_data).T.reset_index().rename(columns={"index": "team"}),
+            team_advanced_frame,
+            player_sequence_frame,
+            info,
+        )
+        stored_id = save_match(info, prepared.team_metrics, prepared.player_metrics, url=MATCH_URL)
         # Keep the provider payload verbatim so a metric added next month can be
         # computed across every stored match without fetching a page again.
         save_snapshot(stored_id, md)
