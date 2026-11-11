@@ -1494,8 +1494,8 @@ DEAD_BALL_SITUATIONS = ("corner", "free_kick")
 def _shot_situation_at(events: pd.DataFrame, position: int, lookback: int) -> str:
     """Situation of the shot at ``position`` (positional, events in play order).
 
-    The shot row is read first, then the shooting side's own events among the
-    ``lookback`` rows just before it. Opponent events are ignored: their corner
+    The shot row is read first, then the shooting side's own last
+    ``lookback`` events before it. Opponent events are ignored: their corner
     a moment before a counter-attack is not this side's set piece. A free kick
     from the taker's own half restarts play, so it neither counts as a source
     nor lets the feed's bare ``SetPiece`` marker call the shot a dead ball.
@@ -1505,9 +1505,12 @@ def _shot_situation_at(events: pd.DataFrame, position: int, lookback: int) -> st
     if own != "open_play":
         return own
 
-    prior = events.iloc[max(position - lookback, 0) : position]
+    prior = events.iloc[:position]
     if "team_id" in prior.columns:
         prior = prior[prior["team_id"] == row.get("team_id")]
+    # The shooter's own last few events: an opponent touch in between (a
+    # misplaced clearance, an error) does not break the chain.
+    prior = prior.tail(lookback)
 
     tokens: set[str] = set()
     deep_restart = False
