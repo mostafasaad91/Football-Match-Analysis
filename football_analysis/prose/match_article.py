@@ -1535,11 +1535,21 @@ def _combined_title(m: _Match, themes: list) -> tuple[str, str] | None:
     if m.winner:
         if a_side == m.winner:
             w_side, w_word, w_have, l_side, l_word, l_have = (
-                a_side, a_word, a_have, b_side, b_word, b_have,
+                a_side,
+                a_word,
+                a_have,
+                b_side,
+                b_word,
+                b_have,
             )
         else:
             w_side, w_word, w_have, l_side, l_word, l_have = (
-                b_side, b_word, b_have, a_side, a_word, a_have,
+                b_side,
+                b_word,
+                b_have,
+                a_side,
+                a_word,
+                a_have,
             )
         options = [
             f"{l_word} for {l_side}, {w_word} for {w_side}: How {w_side} Won {score}",
@@ -2463,7 +2473,11 @@ def render_pdf(article: Article, path: Path | str) -> Path:
     if dark:
         # Midnight pages take the gradient's navy end so the boards sit on the
         # page they were drawn for; the black theme keeps true black.
-        page_hex = "#000000" if theme in {"black", "amoled"} else ("#000000" if theme == "glow" else "#030616")
+        page_hex = (
+            "#000000"
+            if theme in {"black", "amoled"}
+            else ("#000000" if theme == "glow" else "#030616")
+        )
         page, ink, body_ink, text_ink, grey, teal = (
             HexColor(page_hex),
             HexColor("#FFFFFF"),
@@ -2503,10 +2517,22 @@ def render_pdf(article: Article, path: Path | str) -> Path:
             "body", fontName=regular, fontSize=11, leading=13.75, spaceAfter=10, textColor=text_ink
         ),
         "quote": ParagraphStyle(
-            "quote", fontName=bold, fontSize=13, leading=17, leftIndent=0.35 * inch, spaceAfter=10, textColor=ink
+            "quote",
+            fontName=bold,
+            fontSize=13,
+            leading=17,
+            leftIndent=0.35 * inch,
+            spaceAfter=10,
+            textColor=ink,
         ),
         "caption": ParagraphStyle(
-            "caption", fontName=bold, fontSize=11.5, leading=14, textColor=ink, spaceBefore=10, spaceAfter=6
+            "caption",
+            fontName=bold,
+            fontSize=11.5,
+            leading=14,
+            textColor=ink,
+            spaceBefore=10,
+            spaceAfter=6,
         ),
         "note": ParagraphStyle(
             "note", fontName=regular, fontSize=10.5, leading=13.5, textColor=body_ink, spaceAfter=12
@@ -2539,7 +2565,11 @@ def render_pdf(article: Article, path: Path | str) -> Path:
     story = []
     if cover_source is None and article.cover is not None and Path(article.cover).exists():
         story.append(picture(Path(article.cover), 6.4))
-    story += [para(article.strap, "strap"), para(article.title, "title"), para(article.standfirst, "stand")]
+    story += [
+        para(article.strap, "strap"),
+        para(article.title, "title"),
+        para(article.standfirst, "stand"),
+    ]
 
     for section in article.sections:
         story.append(para(section.heading, "h2"))

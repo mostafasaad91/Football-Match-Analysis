@@ -69,8 +69,11 @@ def _draw(fig, image: np.ndarray, x: float, y: float, width: float, zorder: floa
             from PIL import Image as _Image
 
             scale = max(2, int(np.ceil(target_px / image.shape[1])))
-            image = np.asarray(_Image.fromarray(image).resize(
-                (image.shape[1] * scale, image.shape[0] * scale), _Image.LANCZOS))
+            image = np.asarray(
+                _Image.fromarray(image).resize(
+                    (image.shape[1] * scale, image.shape[0] * scale), _Image.LANCZOS
+                )
+            )
         except Exception:
             pass
     ax.imshow(image, interpolation="antialiased", aspect="auto")

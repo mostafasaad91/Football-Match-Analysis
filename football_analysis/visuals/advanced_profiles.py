@@ -806,7 +806,11 @@ def compact_profiles(charts, players, events):
                 # done the same thing. A keeper's "3 of 27 saves" was a rank
                 # among outfielders, and a 19-minute substitute was "1 of 27"
                 # in a 30-minute pool he is not in, on one pass of two.
-                under = "keeper · not ranked" if p.role_group == "Goalkeeper" else "under 30 min · not ranked"
+                under = (
+                    "keeper · not ranked"
+                    if p.role_group == "Goalkeeper"
+                    else "under 30 min · not ranked"
+                )
             else:
                 ahead = int(round((100 - score) / 100 * max(len(basis), 1)))
                 under = (
@@ -1314,7 +1318,11 @@ def compact_profiles(charts, players, events):
                     )
                     # Rates read as whole percentages, as on the ring: the
                     # table printed "Completion % 75.00".
-                    if key in {"pass_pct", "progressive_pass_pct", "takeon_success_pct"} and pd.notna(value):
+                    if key in {
+                        "pass_pct",
+                        "progressive_pass_pct",
+                        "takeon_success_pct",
+                    } and pd.notna(value):
                         shown = f"{float(value):.0f}%"
                 panel.text(0, y, caption, color=MUTED, size=10, va="center")
                 panel.text(1, y, shown, color=FG, size=11, weight="bold", ha="right", va="center")

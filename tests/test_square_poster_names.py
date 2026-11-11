@@ -56,5 +56,9 @@ def test_long_names_do_not_run_under_the_score(tmp_path, monkeypatch):
 
     score = boxes["3–1"]
     home, away = boxes[info["home_name"]], boxes[info["away_name"]]
-    assert home.x1 < score.x0, f"home name ends at {home.x1:.0f}px, score starts at {score.x0:.0f}px"
-    assert away.x0 > score.x1, f"away name starts at {away.x0:.0f}px, score ends at {score.x1:.0f}px"
+    assert home.x1 < score.x0, (
+        f"home name ends at {home.x1:.0f}px, score starts at {score.x0:.0f}px"
+    )
+    assert away.x0 > score.x1, (
+        f"away name starts at {away.x0:.0f}px, score ends at {score.x1:.0f}px"
+    )

@@ -524,9 +524,18 @@ class Poster:
             Line2D([], [], marker=m, ls="none", color=c, markersize=7, label=k)
             for m, c, k in zip(["o", "s"], self.colors.values(), keys)
         ]
-        ax.legend(handles=handles, loc="lower right", bbox_to_anchor=(1.0, 1.0), ncol=2,
-                  frameon=False, fontsize=8, labelcolor=TEXT_MAIN, handletextpad=0.3,
-                  columnspacing=1.0, borderaxespad=0.2)
+        ax.legend(
+            handles=handles,
+            loc="lower right",
+            bbox_to_anchor=(1.0, 1.0),
+            ncol=2,
+            frameon=False,
+            fontsize=8,
+            labelcolor=TEXT_MAIN,
+            handletextpad=0.3,
+            columnspacing=1.0,
+            borderaxespad=0.2,
+        )
 
     def _heat(self, ax, heat, tid):
         """Touch density under the marks, in the team's own colour.
@@ -995,11 +1004,26 @@ class Poster:
         for k, (tid, values) in enumerate(zip(self.names, series)):
             xs = np.arange(4) + (k - 0.5) * width
             for index, (x, value) in enumerate(zip(xs, values)):
-                ax.bar(x, value, width=width * 0.92, color=self.colors[tid],
-                       alpha=0.95 if index in (0, 3) else 0.7, edgecolor=BG_DARK, zorder=3)
-                ax.text(x, value + ceiling * 0.025, f"{value:.2f}" if index < 3 else f"{value:.0f}",
-                        color=self.colors[tid], size=11 if big else 9, weight="bold",
-                        ha="center", va="bottom", zorder=4)
+                ax.bar(
+                    x,
+                    value,
+                    width=width * 0.92,
+                    color=self.colors[tid],
+                    alpha=0.95 if index in (0, 3) else 0.7,
+                    edgecolor=BG_DARK,
+                    zorder=3,
+                )
+                ax.text(
+                    x,
+                    value + ceiling * 0.025,
+                    f"{value:.2f}" if index < 3 else f"{value:.0f}",
+                    color=self.colors[tid],
+                    size=11 if big else 9,
+                    weight="bold",
+                    ha="center",
+                    va="bottom",
+                    zorder=4,
+                )
         ax.set_xticks(range(4), ["Created", "On frame", "Struck", "Scored"], size=12 if big else 9)
         ax.set_xlim(-0.6, 3.6)
         ax.set_ylim(0, ceiling * 1.22)
@@ -1208,31 +1232,65 @@ def build_match_posters(
         for _, pen in missed.iterrows():
             at = float(pen["minute"]) + float(pen.get("second", 0) or 0) / 60
             height = float(total[g["minute"].le(pen["minute"])].iloc[-1])
-            ax.scatter([at], [height], marker="X", s=110, color=b.colors[tid],
-                       edgecolor="white", linewidth=1.0, zorder=5)
-            ax.annotate(f"{int(pen['minute'])}′ pen missed", (at, height), xytext=(0, -15),
-                        textcoords="offset points", ha="center", color=b.muted, size=9,
-                        bbox=dict(facecolor=BG_DARK, edgecolor="none", alpha=0.85, pad=1.0),
-                        zorder=6)
+            ax.scatter(
+                [at],
+                [height],
+                marker="X",
+                s=110,
+                color=b.colors[tid],
+                edgecolor="white",
+                linewidth=1.0,
+                zorder=5,
+            )
+            ax.annotate(
+                f"{int(pen['minute'])}′ pen missed",
+                (at, height),
+                xytext=(0, -15),
+                textcoords="offset points",
+                ha="center",
+                color=b.muted,
+                size=9,
+                bbox=dict(facecolor=BG_DARK, edgecolor="none", alpha=0.85, pad=1.0),
+                zorder=6,
+            )
     # The closing totals sit in a key at the top left, where the curves have
     # not yet climbed, instead of at the right edge where the late goals are.
     for row, tid in enumerate(tids):
         g = shots[shots.team_id.eq(tid)]
-        ax.text(0.02, 0.96 - row * 0.11, f"{b.names[tid]}  {numeric(g, 'xG').sum():.2f}",
-                transform=ax.transAxes, color=b.colors[tid], size=11, weight="bold", va="top")
+        ax.text(
+            0.02,
+            0.96 - row * 0.11,
+            f"{b.names[tid]}  {numeric(g, 'xG').sum():.2f}",
+            transform=ax.transAxes,
+            color=b.colors[tid],
+            size=11,
+            weight="bold",
+            va="top",
+        )
     cards = events[events.get("type", pd.Series("", index=events.index)).astype(str).eq("Card")]
     q = cards.get("qualifier_names", pd.Series("", index=cards.index)).astype(str)
     reds = cards[q.str.contains("SecondYellow") | q.str.contains(r"['\"]Red['\"]", regex=True)]
     for _, red in reds.iterrows():
         at = float(red["minute"]) + float(red.get("second", 0) or 0) / 60
         ax.axvline(at, color="#EF4444", lw=1.4, ls=(0, (4, 3)), alpha=0.9, zorder=2)
-        ax.text(at, 0.98, f" {_short_name(red.get('player'))} sent off", color="#EF4444",
-                transform=ax.get_xaxis_transform(), size=9, weight="bold", va="top",
-                ha="left" if at < 0.7 * end_minute else "right")
+        ax.text(
+            at,
+            0.98,
+            f" {_short_name(red.get('player'))} sent off",
+            color="#EF4444",
+            transform=ax.get_xaxis_transform(),
+            size=9,
+            weight="bold",
+            va="top",
+            ha="left" if at < 0.7 * end_minute else "right",
+        )
     ax.set_xlim(0, max(end_minute, 1))
-    ax.set_ylim(0, max(float(numeric(shots, "xG").groupby(shots.team_id).sum().max() or 0.5), 0.5) * 1.32)
+    ax.set_ylim(
+        0, max(float(numeric(shots, "xG").groupby(shots.team_id).sum().max() or 0.5), 0.5) * 1.32
+    )
     ax.set_xlabel("Elapsed minute", size=11)
     ax.set_ylabel("Cumulative xG", size=11)
+
     def inside_box_share(tid):
         own = shots[shots.team_id.eq(tid)]
         if own.empty:
@@ -1545,6 +1603,7 @@ def build_match_posters(
             else None
         )
         keeper_names.append(_short_name(top_keeper) or b.names[tid])
+
     def keeper_total(tid, key, digits=0):
         keeper = people[
             people.team_id.eq(tid) & people.role.astype(str).str.upper().isin(["GK", "GOALKEEPER"])
@@ -1558,7 +1617,9 @@ def build_match_posters(
     quals = events.get("qualifier_names", pd.Series("", index=events.index)).astype(str)
 
     def errors(tid, token):
-        return str(int((kinds.eq("Error") & events.team_id.eq(tid) & quals.str.contains(token)).sum()))
+        return str(
+            int((kinds.eq("Error") & events.team_id.eq(tid) & quals.str.contains(token)).sum())
+        )
 
     # Goals prevented and errors were in the article and the event log but on
     # no board: Verbruggen's +1.70 at City and the Alisson-Jacquet error at

@@ -404,18 +404,29 @@ def test_a_free_kick_from_own_half_does_not_make_a_set_piece_goal():
     from football_analysis.reports.match_report import classify_goal_type
 
     def row(team, kind, x, qualifiers, **extra):
-        return {"team_id": team, "type": kind, "x": x, "y": 50.0,
-                "qualifier_names": str(qualifiers), "is_shot": False,
-                "is_goal": False, "is_penalty": False, "is_own_goal": False, **extra}
+        return {
+            "team_id": team,
+            "type": kind,
+            "x": x,
+            "y": 50.0,
+            "qualifier_names": str(qualifiers),
+            "is_shot": False,
+            "is_goal": False,
+            "is_penalty": False,
+            "is_own_goal": False,
+            **extra,
+        }
 
     def goal_after(free_kick_x):
-        return pd.DataFrame([
-            row(211, "Pass", free_kick_x, ["Longball", "FreekickTaken"]),
-            row(211, "Pass", 88.0, ["Longball", "Cross"]),
-            row(211, "BallTouch", 91.0, []),
-            row(167, "Error", 10.0, ["LeadingToGoal"]),
-            row(211, "Goal", 93.0, ["BoxCentre", "SetPiece"], is_shot=True, is_goal=True),
-        ])
+        return pd.DataFrame(
+            [
+                row(211, "Pass", free_kick_x, ["Longball", "FreekickTaken"]),
+                row(211, "Pass", 88.0, ["Longball", "Cross"]),
+                row(211, "BallTouch", 91.0, []),
+                row(167, "Error", 10.0, ["LeadingToGoal"]),
+                row(211, "Goal", 93.0, ["BoxCentre", "SetPiece"], is_shot=True, is_goal=True),
+            ]
+        )
 
     deep = goal_after(44.6)
     assert classify_goal_type(deep.iloc[-1], deep) == ("Open Play", "Open Play")

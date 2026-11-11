@@ -145,7 +145,9 @@ def build_square_poster(events, xg, team_metrics, info, out_dir, allow_download=
         size = 40.0
         while size > 18:
             box = label.get_window_extent(renderer)
-            clear = box.x1 <= score_box.x0 - gap if align == "left" else box.x0 >= score_box.x1 + gap
+            clear = (
+                box.x1 <= score_box.x0 - gap if align == "left" else box.x0 >= score_box.x1 + gap
+            )
             if clear:
                 break
             size -= 2

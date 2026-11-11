@@ -96,8 +96,10 @@ IS_GLOW_THEME = _THEME == "glow"
 # The page runs under the whole board (panels veiled, not filled) on every
 # dark identity except the original pure black.
 CONTINUOUS_PAGE = not IS_LIGHT_THEME and not IS_BLACK_THEME
-THEME_NAME = "light" if IS_LIGHT_THEME else (
-    "black" if IS_BLACK_THEME else ("glow" if IS_GLOW_THEME else "midnight")
+THEME_NAME = (
+    "light"
+    if IS_LIGHT_THEME
+    else ("black" if IS_BLACK_THEME else ("glow" if IS_GLOW_THEME else "midnight"))
 )
 
 # Team colour mode.
@@ -212,16 +214,21 @@ else:
 # Page gradient: (start, end) along the top-left to bottom-right diagonal, or
 # None for a flat page. Only the Midnight theme has one.
 PAGE_GRADIENT: tuple[str, str] | None = (
-    None if (IS_LIGHT_THEME or IS_BLACK_THEME)
+    None
+    if (IS_LIGHT_THEME or IS_BLACK_THEME)
     else (("#000000", "#000000") if IS_GLOW_THEME else ("#030616", "#14060F"))
 )
 # Soft radial glows laid over the page gradient: (colour, centre x, centre y,
 # radius, strength), in page fractions with y measured from the top. Kept in
 # the corners and the top band, so the pitch and the data sit on dark ground.
 PAGE_GLOWS: tuple[tuple[str, float, float, float, float], ...] = (
-    (("#00D1BC", 0.0, 0.0, 0.55, 0.42), ("#D21CF0", 1.0, 0.0, 0.52, 0.38),
-     ("#4B2BD6", 0.5, 1.18, 0.45, 0.10))
-    if IS_GLOW_THEME else ()
+    (
+        ("#00D1BC", 0.0, 0.0, 0.55, 0.42),
+        ("#D21CF0", 1.0, 0.0, 0.52, 0.38),
+        ("#4B2BD6", 0.5, 1.18, 0.45, 0.10),
+    )
+    if IS_GLOW_THEME
+    else ()
 )
 # Prototype hook: MATCH_ANALYSIS_GLOWS="#left,#right" recolours the two corner
 # glows, so candidate palettes can be compared without editing this file.
@@ -468,8 +475,12 @@ def _install_page_gradient() -> None:
         return _np.clip(image, 0, 1)
 
     def is_page(face) -> bool:
-        return (face is not None and len(face) == 4 and face[3] > 0
-                and all(abs(a - b) < 0.004 for a, b in zip(face[:3], page_rgb)))
+        return (
+            face is not None
+            and len(face) == 4
+            and face[3] > 0
+            and all(abs(a - b) < 0.004 for a, b in zip(face[:3], page_rgb))
+        )
 
     def clear_page_fills(fig) -> None:
         for ax in fig.axes:
@@ -571,8 +582,13 @@ def _install_page_gradient() -> None:
                     rect = (0, 0, 1, 1)
             ax = self.add_axes(rect, zorder=-1000)
             ax.set_in_layout(False)
-            ax.imshow(page_image(rect), aspect="auto", extent=(0, 1, 0, 1),
-                      origin="upper", interpolation="bicubic")
+            ax.imshow(
+                page_image(rect),
+                aspect="auto",
+                extent=(0, 1, 0, 1),
+                origin="upper",
+                interpolation="bicubic",
+            )
             ax.set_axis_off()
             ax._is_page_gradient = True
             self._has_page_gradient = True
@@ -636,13 +652,21 @@ def resolve_label_overlaps(ax, *, step: float = 7.0, tries: int = 10) -> None:
         renderer = fig.canvas.get_renderer()
     except Exception:
         return
-    labels = [t for t in ax.texts if isinstance(t, Annotation) and t.get_visible() and t.get_text().strip()
-              and t.anncoords in ("offset points", "axes fraction")]
+    labels = [
+        t
+        for t in ax.texts
+        if isinstance(t, Annotation)
+        and t.get_visible()
+        and t.get_text().strip()
+        and t.anncoords in ("offset points", "axes fraction")
+    ]
     placed = []
 
     def clash(box):
-        return any(min(box.x1, b.x1) > max(box.x0, b.x0) + 1 and min(box.y1, b.y1) > max(box.y0, b.y0) + 1
-                   for b in placed)
+        return any(
+            min(box.x1, b.x1) > max(box.x0, b.x0) + 1 and min(box.y1, b.y1) > max(box.y0, b.y0) + 1
+            for b in placed
+        )
 
     for label in labels:
         box = label.get_window_extent(renderer)

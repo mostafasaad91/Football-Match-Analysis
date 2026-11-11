@@ -32,12 +32,22 @@ GRID_PATH = PROJECT_ROOT / "data" / "models" / "xt_grid.json"
 NX, NY = 16, 12  # cells along the pitch length and across it
 
 # Set-piece deliveries are restarts, not open-play moves the surface describes.
-_RESTART_QUALIFIERS = ("CornerTaken", "FreekickTaken", "ThrowIn", "GoalKick", "IndirectFreekickTaken")
+_RESTART_QUALIFIERS = (
+    "CornerTaken",
+    "FreekickTaken",
+    "ThrowIn",
+    "GoalKick",
+    "IndirectFreekickTaken",
+)
 
 
 def _cells(x: pd.Series, y: pd.Series) -> tuple[np.ndarray, np.ndarray]:
-    cx = np.clip((pd.to_numeric(x, errors="coerce").fillna(0).to_numpy() / 100.0 * NX).astype(int), 0, NX - 1)
-    cy = np.clip((pd.to_numeric(y, errors="coerce").fillna(0).to_numpy() / 100.0 * NY).astype(int), 0, NY - 1)
+    cx = np.clip(
+        (pd.to_numeric(x, errors="coerce").fillna(0).to_numpy() / 100.0 * NX).astype(int), 0, NX - 1
+    )
+    cy = np.clip(
+        (pd.to_numeric(y, errors="coerce").fillna(0).to_numpy() / 100.0 * NY).astype(int), 0, NY - 1
+    )
     return cx, cy
 
 
@@ -80,11 +90,21 @@ def fit_grid(frames: Iterable[pd.DataFrame], iterations: int = 200) -> np.ndarra
         shots = _shots(events)
         sx, sy = _cells(shots["x"], shots["y"])
         np.add.at(shots_n, (sx, sy), 1)
-        np.add.at(goals_n, (sx, sy), _truthy(shots.get("is_goal", pd.Series(False, index=shots.index))).to_numpy())
+        np.add.at(
+            goals_n,
+            (sx, sy),
+            _truthy(shots.get("is_goal", pd.Series(False, index=shots.index))).to_numpy(),
+        )
         passes = _open_play_passes(events)
         px, py = _cells(passes["x"], passes["y"])
         np.add.at(moves_n, (px, py), 1)
-        ok = passes.get("outcome", pd.Series("", index=passes.index)).astype(str).str.lower().eq("successful").to_numpy()
+        ok = (
+            passes.get("outcome", pd.Series("", index=passes.index))
+            .astype(str)
+            .str.lower()
+            .eq("successful")
+            .to_numpy()
+        )
         ex, ey = _cells(passes["end_x"], passes["end_y"])
         np.add.at(trans, (px[ok] * NY + py[ok], ex[ok] * NY + ey[ok]), 1)
 
@@ -106,12 +126,18 @@ def fit_grid(frames: Iterable[pd.DataFrame], iterations: int = 200) -> np.ndarra
 
 def save_grid(grid: np.ndarray, matches: int, path: Path = GRID_PATH) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({
-        "model": "xT value iteration (Singh), open-play passes and non-penalty shots",
-        "shape": [NX, NY],
-        "matches": int(matches),
-        "grid": [[round(float(v), 6) for v in row] for row in grid],
-    }, indent=1), encoding="utf-8")
+    path.write_text(
+        json.dumps(
+            {
+                "model": "xT value iteration (Singh), open-play passes and non-penalty shots",
+                "shape": [NX, NY],
+                "matches": int(matches),
+                "grid": [[round(float(v), 6) for v in row] for row in grid],
+            },
+            indent=1,
+        ),
+        encoding="utf-8",
+    )
     return path
 
 
@@ -140,7 +166,12 @@ def action_xt(events: pd.DataFrame, grid: np.ndarray | None = None) -> pd.Series
     if grid is None or events.empty or not {"x", "y", "end_x", "end_y"}.issubset(events.columns):
         return out
     is_pass = _truthy(events.get("is_pass", pd.Series(False, index=events.index)))
-    ok = events.get("outcome", pd.Series("", index=events.index)).astype(str).str.lower().eq("successful")
+    ok = (
+        events.get("outcome", pd.Series("", index=events.index))
+        .astype(str)
+        .str.lower()
+        .eq("successful")
+    )
     mask = is_pass & ok & events[["x", "y", "end_x", "end_y"]].notna().all(axis=1)
     if not mask.any():
         return out

@@ -49,12 +49,18 @@ def _shots(events: pd.DataFrame) -> pd.DataFrame:
 
 
 def _ok(events: pd.DataFrame) -> pd.Series:
-    return events.get("outcome", pd.Series("", index=events.index)).astype(str).str.lower().eq("successful")
+    return (
+        events.get("outcome", pd.Series("", index=events.index))
+        .astype(str)
+        .str.lower()
+        .eq("successful")
+    )
 
 
 def _clock(events: pd.DataFrame) -> pd.Series:
-    return (pd.to_numeric(events["minute"], errors="coerce").fillna(0) * 60
-            + pd.to_numeric(events.get("second", 0), errors="coerce").fillna(0))
+    return pd.to_numeric(events["minute"], errors="coerce").fillna(0) * 60 + pd.to_numeric(
+        events.get("second", 0), errors="coerce"
+    ).fillna(0)
 
 
 # ── Expected points ────────────────────────────────────────────────────
@@ -79,8 +85,11 @@ def expected_points(events: pd.DataFrame, home_id: Any, away_id: Any) -> dict[st
     away_win = float(np.triu(joint, 1).sum())
     draw = float(np.trace(joint))
     return {
-        "home_win": round(home_win, 3), "draw": round(draw, 3), "away_win": round(away_win, 3),
-        "home_xpts": round(3 * home_win + draw, 2), "away_xpts": round(3 * away_win + draw, 2),
+        "home_win": round(home_win, 3),
+        "draw": round(draw, 3),
+        "away_win": round(away_win, 3),
+        "home_xpts": round(3 * home_win + draw, 2),
+        "away_xpts": round(3 * away_win + draw, 2),
     }
 
 
@@ -95,16 +104,26 @@ def xg_by_situation(events: pd.DataFrame, team_id: Any) -> dict[str, dict[str, f
     q = _q(shots)
     pen = _truthy(shots.get("is_penalty"), shots.index) | q.str.contains("Penalty", regex=False)
     label = np.select(
-        [pen, q.str.contains("FastBreak", regex=False), q.str.contains("FromCorner", regex=False),
-         q.str.contains("ThrowinSetPiece", regex=False),
-         q.str.contains("DirectFreekick", regex=False) | q.str.contains("SetPiece", regex=False)],
-        ["Penalty", "Counter", "Corner", "Throw-in", "Free kick"], default="Open play")
+        [
+            pen,
+            q.str.contains("FastBreak", regex=False),
+            q.str.contains("FromCorner", regex=False),
+            q.str.contains("ThrowinSetPiece", regex=False),
+            q.str.contains("DirectFreekick", regex=False) | q.str.contains("SetPiece", regex=False),
+        ],
+        ["Penalty", "Counter", "Corner", "Throw-in", "Free kick"],
+        default="Open play",
+    )
     xg = pd.to_numeric(shots.get("xG"), errors="coerce").fillna(0.0)
     goals = _truthy(shots.get("is_goal"), shots.index)
     out = {}
     for name in SITUATIONS:
         m = label == name
-        out[name] = {"shots": int(m.sum()), "xG": round(float(xg[m].sum()), 2), "goals": int(goals[m].sum())}
+        out[name] = {
+            "shots": int(m.sum()),
+            "xG": round(float(xg[m].sum()), 2),
+            "goals": int(goals[m].sum()),
+        }
     return out
 
 
@@ -112,7 +131,9 @@ def xg_by_situation(events: pd.DataFrame, team_id: Any) -> dict[str, dict[str, f
 _DEF_ACTIONS = {"Tackle", "Interception", "Challenge", "Foul", "BlockedPass"}
 
 
-def ppda_timeline(events: pd.DataFrame, team_id: Any, opponent_id: Any, step: int = 15) -> list[dict]:
+def ppda_timeline(
+    events: pd.DataFrame, team_id: Any, opponent_id: Any, step: int = 15
+) -> list[dict]:
     """PPDA per ``step`` minutes, by the same definition as the match figure.
 
     Each window is counted with ``calculate_ppda`` -- the function the article
@@ -135,8 +156,15 @@ def ppda_timeline(events: pd.DataFrame, team_id: Any, opponent_id: Any, step: in
         window = (minute >= start) & (minute < stop)
         counted = calculate_ppda(events[window], team_id, opponent_id)
         passes, actions = int(counted["passes_allowed"]), int(counted["defensive_actions"])
-        rows.append({"start": start, "end": min(stop, end), "passes": passes,
-                     "actions": actions, "ppda": round(passes / actions, 1) if actions else None})
+        rows.append(
+            {
+                "start": start,
+                "end": min(stop, end),
+                "passes": passes,
+                "actions": actions,
+                "ppda": round(passes / actions, 1) if actions else None,
+            }
+        )
     return rows
 
 
@@ -151,8 +179,11 @@ def game_control(events: pd.DataFrame, home_id: Any, away_id: Any) -> dict[str, 
     home = curve["home_win"] > curve["away_win"] + 0.02
     away = curve["away_win"] > curve["home_win"] + 0.02
     n = len(curve)
-    return {"home": round(100 * home.sum() / n, 1), "away": round(100 * away.sum() / n, 1),
-            "level": round(100 * (n - home.sum() - away.sum()) / n, 1)}
+    return {
+        "home": round(100 * home.sum() / n, 1),
+        "away": round(100 * away.sum() / n, 1),
+        "level": round(100 * (n - home.sum() - away.sum()) / n, 1),
+    }
 
 
 # ── Dead balls ─────────────────────────────────────────────────────────
@@ -174,8 +205,13 @@ def set_piece_summary(events: pd.DataFrame, team_id: Any) -> dict[str, float]:
         "set_piece_shots": sum(situations[s]["shots"] for s in dead),
         "set_piece_xg": round(sum(situations[s]["xG"] for s in dead), 2),
         "set_piece_goals": sum(situations[s]["goals"] for s in dead),
-        "long_throws": int((_has(own, "ThrowIn") & (pd.to_numeric(own.get("pass_length"), errors="coerce") >= 25)
-                            & (pd.to_numeric(own.get("end_x"), errors="coerce") >= 83)).sum()),
+        "long_throws": int(
+            (
+                _has(own, "ThrowIn")
+                & (pd.to_numeric(own.get("pass_length"), errors="coerce") >= 25)
+                & (pd.to_numeric(own.get("end_x"), errors="coerce") >= 83)
+            ).sum()
+        ),
     }
 
 
@@ -184,9 +220,19 @@ def cutbacks(events: pd.DataFrame, team_id: Any) -> pd.DataFrame:
     """Low balls pulled back from near the byline into the area around the penalty spot."""
     own = events[(events["team_id"] == team_id) & _truthy(events.get("is_pass"), events.index)]
     x, y = pd.to_numeric(own["x"], errors="coerce"), pd.to_numeric(own["y"], errors="coerce")
-    ex, ey = pd.to_numeric(own["end_x"], errors="coerce"), pd.to_numeric(own["end_y"], errors="coerce")
+    ex, ey = (
+        pd.to_numeric(own["end_x"], errors="coerce"),
+        pd.to_numeric(own["end_y"], errors="coerce"),
+    )
     high = _has(own, "Chipped") | _has(own, "HeadPass")
-    mask = (x >= 88) & ((y <= 37) | (y >= 63)) & ex.between(78, 94) & ey.between(33, 67) & (ex < x) & ~high
+    mask = (
+        (x >= 88)
+        & ((y <= 37) | (y >= 63))
+        & ex.between(78, 94)
+        & ey.between(33, 67)
+        & (ex < x)
+        & ~high
+    )
     cols = ["minute", "player", "x", "y", "end_x", "end_y", "outcome"]
     return own.loc[mask, [c for c in cols if c in own.columns]]
 
@@ -197,8 +243,12 @@ def through_balls(events: pd.DataFrame, team_id: Any) -> pd.DataFrame:
     if own.empty:
         return pd.DataFrame(columns=["player", "attempted", "completed"])
     own = own.assign(_ok=_ok(own).astype(int))
-    return (own.groupby("player").agg(attempted=("_ok", "size"), completed=("_ok", "sum"))
-            .reset_index().sort_values(["completed", "attempted"], ascending=False))
+    return (
+        own.groupby("player")
+        .agg(attempted=("_ok", "size"), completed=("_ok", "sum"))
+        .reset_index()
+        .sort_values(["completed", "attempted"], ascending=False)
+    )
 
 
 # ── Goalkeepers ────────────────────────────────────────────────────────
@@ -224,9 +274,12 @@ def shot_profile(events: pd.DataFrame, team_id: Any) -> dict[str, float]:
     first = _has(shots, "FirstTouch")
     big = _truthy(shots.get("big_chance"), shots.index) | _has(shots, "BigChance")
     return {
-        "headers": int(head.sum()), "header_xg": round(float(xg[head].sum()), 2),
-        "first_time": int(first.sum()), "first_time_xg": round(float(xg[first].sum()), 2),
-        "big_chances": int(big.sum()), "big_chances_scored": int((big & goal).sum()),
+        "headers": int(head.sum()),
+        "header_xg": round(float(xg[head].sum()), 2),
+        "first_time": int(first.sum()),
+        "first_time_xg": round(float(xg[first].sum()), 2),
+        "big_chances": int(big.sum()),
+        "big_chances_scored": int((big & goal).sum()),
         "big_chances_missed": int((big & ~goal).sum()),
     }
 
@@ -244,7 +297,9 @@ def tactical_fouls(events: pd.DataFrame, team_id: Any, window: float = 6.0) -> i
         if row["type"] == "Foul" and str(row.get("outcome", "")).lower() != "successful":
             if clock - last_loss <= window:
                 count += 1
-        elif str(row.get("outcome", "")).lower() == "unsuccessful" and float(row.get("x") or 0) >= 50:
+        elif (
+            str(row.get("outcome", "")).lower() == "unsuccessful" and float(row.get("x") or 0) >= 50
+        ):
             last_loss = clock
     return count
 
@@ -253,23 +308,29 @@ def offsides(events: pd.DataFrame, team_id: Any) -> dict[str, int]:
     own = events[events["team_id"] == team_id]
     # OffsideProvoked is logged on the defending side that sprang the trap;
     # OffsidePass on the side whose pass found a player offside.
-    return {"trap_sprung": int(own["type"].eq("OffsideProvoked").sum()),
-            "caught": int(own["type"].eq("OffsidePass").sum())}
+    return {
+        "trap_sprung": int(own["type"].eq("OffsideProvoked").sum()),
+        "caught": int(own["type"].eq("OffsidePass").sum()),
+    }
 
 
 # ── One fixture ────────────────────────────────────────────────────────
 def match_extras(events: pd.DataFrame, info: dict[str, Any]) -> dict[str, Any]:
     home, away = info.get("home_id"), info.get("away_id")
     sides = {"home": (home, away), "away": (away, home)}
-    out: dict[str, Any] = {"expected_points": expected_points(events, home, away),
-                           "game_control": game_control(events, home, away)}
+    out: dict[str, Any] = {
+        "expected_points": expected_points(events, home, away),
+        "game_control": game_control(events, home, away),
+    }
     for side, (tid, oid) in sides.items():
         out[side] = {
             "xg_by_situation": xg_by_situation(events, tid),
             "ppda_timeline": ppda_timeline(events, tid, oid),
             "set_pieces": set_piece_summary(events, tid),
             "cutbacks": int(len(cutbacks(events, tid))),
-            "cutbacks_completed": int(_ok(cutbacks(events, tid)).sum()) if len(cutbacks(events, tid)) else 0,
+            "cutbacks_completed": int(_ok(cutbacks(events, tid)).sum())
+            if len(cutbacks(events, tid))
+            else 0,
             "through_balls": through_balls(events, tid).to_dict("records"),
             "keeper": keeper_actions(events, tid),
             "shots": shot_profile(events, tid),

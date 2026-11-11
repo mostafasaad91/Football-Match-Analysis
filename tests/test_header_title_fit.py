@@ -30,6 +30,8 @@ def test_long_title_does_not_run_into_the_context_label(tmp_path):
     title = "Nottingham Forest won the ball 66 times, on average 43 m from their goal"
     full.base.amoled_header(fig, title, "Defensive activity", active_team="Nottingham Forest")
     fig.canvas.draw()
-    clashes = [p for p in text_overlaps(fig, min_share=0.05) if any(s.startswith(title[:20]) for s in p)]
+    clashes = [
+        p for p in text_overlaps(fig, min_share=0.05) if any(s.startswith(title[:20]) for s in p)
+    ]
     plt.close(fig)
     assert not clashes, clashes

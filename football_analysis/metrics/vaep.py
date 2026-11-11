@@ -32,10 +32,28 @@ MODEL_PATH = PROJECT_ROOT / "data" / "models" / "vaep_model.joblib"
 LOOKAHEAD = 10  # actions
 SHOT_TYPES = {"Goal", "SavedShot", "MissedShots", "ShotOnPost"}
 ACTION_TYPES = [
-    "Pass", "TakeOn", "Shot", "Tackle", "Interception", "Clearance", "BallRecovery",
-    "Aerial", "BlockedPass", "Dispossessed", "BallTouch", "Challenge", "Foul",
-    "KeeperPickup", "Save", "Claim", "Punch", "KeeperSweeper", "OffsidePass", "Error",
-    "CornerAwarded", "Other",
+    "Pass",
+    "TakeOn",
+    "Shot",
+    "Tackle",
+    "Interception",
+    "Clearance",
+    "BallRecovery",
+    "Aerial",
+    "BlockedPass",
+    "Dispossessed",
+    "BallTouch",
+    "Challenge",
+    "Foul",
+    "KeeperPickup",
+    "Save",
+    "Claim",
+    "Punch",
+    "KeeperSweeper",
+    "OffsidePass",
+    "Error",
+    "CornerAwarded",
+    "Other",
 ]
 _ON_BALL = set(ACTION_TYPES) | SHOT_TYPES
 _SET_PIECE = ("CornerTaken", "FreekickTaken", "ThrowIn", "GoalKick", "IndirectFreekickTaken")
@@ -58,8 +76,9 @@ def actions(events: pd.DataFrame) -> pd.DataFrame:
         work = work[~_truthy(work["is_penalty_shootout"])]
     period = work.get("period_code", pd.Series("", index=work.index)).astype(str).str.lower()
     work["_period"] = period.map({"1h": 1, "2h": 2, "et1": 3, "et2": 4}).fillna(1).astype(int)
-    work["_t"] = (pd.to_numeric(work["minute"], errors="coerce").fillna(0) * 60
-                  + pd.to_numeric(work.get("second", 0), errors="coerce").fillna(0))
+    work["_t"] = pd.to_numeric(work["minute"], errors="coerce").fillna(0) * 60 + pd.to_numeric(
+        work.get("second", 0), errors="coerce"
+    ).fillna(0)
     work = work.sort_values(["_period", "_t", "_row"], kind="stable").reset_index()
     work.rename(columns={"index": "event_index"}, inplace=True)
     for col in ("x", "y", "end_x", "end_y"):
@@ -67,14 +86,24 @@ def actions(events: pd.DataFrame) -> pd.DataFrame:
     work["end_x"] = work["end_x"].fillna(work["x"])
     work["end_y"] = work["end_y"].fillna(work["y"])
     work[["x", "y", "end_x", "end_y"]] = work[["x", "y", "end_x", "end_y"]].fillna(50.0)
-    work["_type"] = np.where(work["type"].isin(SHOT_TYPES), "Shot",
-                             np.where(work["type"].isin(ACTION_TYPES), work["type"], "Other"))
-    work["_ok"] = (work.get("outcome", pd.Series("", index=work.index)).astype(str).str.lower()
-                   .eq("successful") | work["type"].eq("Goal")).astype(int)
+    work["_type"] = np.where(
+        work["type"].isin(SHOT_TYPES),
+        "Shot",
+        np.where(work["type"].isin(ACTION_TYPES), work["type"], "Other"),
+    )
+    work["_ok"] = (
+        work.get("outcome", pd.Series("", index=work.index))
+        .astype(str)
+        .str.lower()
+        .eq("successful")
+        | work["type"].eq("Goal")
+    ).astype(int)
     work["_team"] = pd.to_numeric(work["team_id"], errors="coerce").fillna(-1).astype(int)
     q = work.get("qualifier_names", pd.Series("", index=work.index)).astype(str)
-    work["_head"] = (q.str.contains("Head", regex=False)
-                     | _truthy(work.get("is_header", pd.Series(False, index=work.index)))).astype(int)
+    work["_head"] = (
+        q.str.contains("Head", regex=False)
+        | _truthy(work.get("is_header", pd.Series(False, index=work.index)))
+    ).astype(int)
     work["_set_piece"] = np.zeros(len(work), dtype=int)
     for name in _SET_PIECE:
         work["_set_piece"] |= q.str.contains(name, regex=False).astype(int)
@@ -175,8 +204,18 @@ def action_values(events: pd.DataFrame, model=None) -> pd.DataFrame:
     """One row per on-ball action: offensive, defensive and total VAEP."""
     model = load_model() if model is None else model
     acts = actions(events)
-    columns = ["event_index", "player", "team_id", "type", "minute", "x", "y",
-               "offensive", "defensive", "vaep"]
+    columns = [
+        "event_index",
+        "player",
+        "team_id",
+        "type",
+        "minute",
+        "x",
+        "y",
+        "offensive",
+        "defensive",
+        "vaep",
+    ]
     if model is None or acts.empty:
         return pd.DataFrame(columns=columns)
     X = features(acts)[model["columns"]]
@@ -208,20 +247,40 @@ def action_values(events: pd.DataFrame, model=None) -> pd.DataFrame:
 def player_vaep(events: pd.DataFrame, players: pd.DataFrame | None = None) -> pd.DataFrame:
     """Per-player VAEP totals, with a per-90 rate when minutes are known."""
     values = action_values(events)
-    columns = ["player", "team_id", "actions", "offensive", "defensive", "vaep", "minutes", "vaep_per90"]
+    columns = [
+        "player",
+        "team_id",
+        "actions",
+        "offensive",
+        "defensive",
+        "vaep",
+        "minutes",
+        "vaep_per90",
+    ]
     if values.empty:
         return pd.DataFrame(columns=columns)
-    table = (values.dropna(subset=["player"])
-             .groupby(["player", "team_id"], as_index=False)
-             .agg(actions=("vaep", "size"), offensive=("offensive", "sum"),
-                  defensive=("defensive", "sum"), vaep=("vaep", "sum")))
+    table = (
+        values.dropna(subset=["player"])
+        .groupby(["player", "team_id"], as_index=False)
+        .agg(
+            actions=("vaep", "size"),
+            offensive=("offensive", "sum"),
+            defensive=("defensive", "sum"),
+            vaep=("vaep", "sum"),
+        )
+    )
     minutes = {}
     if players is not None and not players.empty and "minutes" in players.columns:
         name_col = "name" if "name" in players.columns else "player"
-        minutes = dict(zip(players[name_col].astype(str), pd.to_numeric(players["minutes"], errors="coerce")))
+        minutes = dict(
+            zip(players[name_col].astype(str), pd.to_numeric(players["minutes"], errors="coerce"))
+        )
     table["minutes"] = table["player"].astype(str).map(minutes)
-    table["vaep_per90"] = np.where(table["minutes"].fillna(0) >= 30,
-                                   table["vaep"] / table["minutes"].clip(lower=1) * 90, np.nan)
+    table["vaep_per90"] = np.where(
+        table["minutes"].fillna(0) >= 30,
+        table["vaep"] / table["minutes"].clip(lower=1) * 90,
+        np.nan,
+    )
     # Kept at full precision: rounding here and again when printed turned
     # 0.7649 into 0.765 and then "+0.77", beside "+0.76" on the value map,
     # which rounds the same sum once. Every page rounds once, when it prints.
@@ -251,20 +310,32 @@ def fit(frames, model_path: Path = MODEL_PATH) -> dict:
     report = {}
     models = {}
     for name, y in (("scores", y_s), ("concedes", y_c)):
-        clf = HistGradientBoostingClassifier(max_iter=300, learning_rate=0.06, max_leaf_nodes=48,
-                                             l2_regularization=1.0, categorical_features=categorical,
-                                             random_state=7)
+        clf = HistGradientBoostingClassifier(
+            max_iter=300,
+            learning_rate=0.06,
+            max_leaf_nodes=48,
+            l2_regularization=1.0,
+            categorical_features=categorical,
+            random_state=7,
+        )
         clf.fit(X[~test], y[~test])
         p = clf.predict_proba(X[test])[:, 1]
-        report[name] = {"auc": round(float(roc_auc_score(y[test], p)), 4),
-                        "brier": round(float(brier_score_loss(y[test], p)), 5),
-                        "base_rate": round(float(y.mean()), 4)}
+        report[name] = {
+            "auc": round(float(roc_auc_score(y[test], p)), 4),
+            "brier": round(float(brier_score_loss(y[test], p)), 5),
+            "base_rate": round(float(y.mean()), 4),
+        }
         clf.fit(X, y)  # final model on everything
         models[name] = clf
-    bundle = {"scores": models["scores"], "concedes": models["concedes"],
-              "columns": list(X.columns), "lookahead": LOOKAHEAD,
-              "matches": int(g.max() + 1) if len(g) else 0, "actions": int(len(X)),
-              "validation": report}
+    bundle = {
+        "scores": models["scores"],
+        "concedes": models["concedes"],
+        "columns": list(X.columns),
+        "lookahead": LOOKAHEAD,
+        "matches": int(g.max() + 1) if len(g) else 0,
+        "actions": int(len(X)),
+        "validation": report,
+    }
     model_path.parent.mkdir(parents=True, exist_ok=True)
     joblib.dump(bundle, model_path, compress=3)
     _MODEL_MEMO.clear()

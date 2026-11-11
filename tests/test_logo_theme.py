@@ -17,7 +17,9 @@ def _fresh_memo():
     yield
     crests._LOGO_MEMO.clear()
     if saved:
-        crests._LOGO_MEMO.update(saved) if isinstance(saved, dict) else crests._LOGO_MEMO.extend(saved)
+        crests._LOGO_MEMO.update(saved) if isinstance(saved, dict) else crests._LOGO_MEMO.extend(
+            saved
+        )
 
 
 def test_the_badge_follows_the_theme_in_one_process(monkeypatch):

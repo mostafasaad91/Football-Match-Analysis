@@ -93,7 +93,13 @@ def render_light_package(match_dir: Path | str, *, timeout: int = 1800) -> Path 
     for attempt in (1, 2):
         try:
             completed = subprocess.run(
-                [sys.executable, "-m", "football_analysis.render.render_light", str(base), "--child"],
+                [
+                    sys.executable,
+                    "-m",
+                    "football_analysis.render.render_light",
+                    str(base),
+                    "--child",
+                ],
                 env=environment,
                 timeout=timeout,
                 capture_output=True,

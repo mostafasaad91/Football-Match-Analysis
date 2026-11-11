@@ -142,8 +142,13 @@ def team_extra(events: pd.DataFrame, info: dict) -> pd.DataFrame:
             # CornerAwarded is logged twice per corner: Successful on the side
             # that won it, Unsuccessful on the side that conceded it. Counting
             # both gave every match equal corners (11 each instead of 7 and 4).
-            "corners": int((types.eq("CornerAwarded") & mine
-                            & events["outcome"].astype(str).str.lower().eq("successful")).sum()),
+            "corners": int(
+                (
+                    types.eq("CornerAwarded")
+                    & mine
+                    & events["outcome"].astype(str).str.lower().eq("successful")
+                ).sum()
+            ),
             "aerials": int(aerial_rows.sum()),
             "aerials_won": int((aerial_rows & won_row).sum()),
             "ground_duels": int(own_take_ons.sum() + their_take_ons.sum()),

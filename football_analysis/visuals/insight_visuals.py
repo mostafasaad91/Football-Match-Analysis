@@ -60,8 +60,19 @@ def bench_contributions(a, names):
     negative xG axis -- half-time changes have no "before" inside the period,
     so every one of them was skipped.
     """
-    cols = ["team_id", "player", "replaced", "minute", "minutes", "shots", "xG",
-            "goals", "assists", "xA", "key_passes"]
+    cols = [
+        "team_id",
+        "player",
+        "replaced",
+        "minute",
+        "minutes",
+        "shots",
+        "xG",
+        "goals",
+        "assists",
+        "xA",
+        "key_passes",
+    ]
     if a is None or a.empty or "type" not in a:
         return pd.DataFrame(columns=cols)
     on = a[a.type.eq("SubstitutionOn")].sort_values("_clock_seconds")
@@ -80,21 +91,33 @@ def bench_contributions(a, names):
         if len(same):
             used_off.add(same.index[0])
             replaced = str(same.iloc[0].player)
-        later_off = off[off.team_id.eq(tid) & off.player.astype(str).eq(name)
-                        & off._clock_seconds.gt(sub._clock_seconds)]
+        later_off = off[
+            off.team_id.eq(tid)
+            & off.player.astype(str).eq(name)
+            & off._clock_seconds.gt(sub._clock_seconds)
+        ]
         left = float(later_off.minute.iloc[0]) if len(later_off) else end
         mine = shots[shots.team_id.eq(tid) & shots.player.astype(str).eq(name)]
         fed = shots[shots.team_id.eq(tid) & assist.eq(name)]
-        rows.append(dict(
-            team_id=tid, player=name, replaced=replaced, minute=float(sub.minute),
-            minutes=max(left - float(sub.minute), 0.0), shots=len(mine),
-            xG=float(numeric(mine, "xG").sum()), goals=int(flags(mine, "is_goal").sum()),
-            assists=int(goals.team_id.eq(tid).mul(assist.reindex(goals.index).eq(name)).sum()),
-            xA=float(numeric(fed, "xG").sum()),
-            key_passes=int(flags(a[a.team_id.eq(tid) & a.player.astype(str).eq(name)],
-                                 "is_key_pass").sum()),
-            surname=_short_name(name), out_surname=_short_name(replaced),
-        ))
+        rows.append(
+            dict(
+                team_id=tid,
+                player=name,
+                replaced=replaced,
+                minute=float(sub.minute),
+                minutes=max(left - float(sub.minute), 0.0),
+                shots=len(mine),
+                xG=float(numeric(mine, "xG").sum()),
+                goals=int(flags(mine, "is_goal").sum()),
+                assists=int(goals.team_id.eq(tid).mul(assist.reindex(goals.index).eq(name)).sum()),
+                xA=float(numeric(fed, "xG").sum()),
+                key_passes=int(
+                    flags(a[a.team_id.eq(tid) & a.player.astype(str).eq(name)], "is_key_pass").sum()
+                ),
+                surname=_short_name(name),
+                out_surname=_short_name(replaced),
+            )
+        )
     return pd.DataFrame(rows) if rows else pd.DataFrame(columns=cols)
 
 
@@ -150,8 +173,11 @@ def _bench_impact_board(charts, a, bench):
             x = min(max(minute, lo + half), hi - half)
             span = (x - half - 1, x + half + 1)
             slot = next(
-                (k for k in [(1, 0), (-1, 0), (1, 1), (-1, 1)]
-                 if all(span[1] < a or span[0] > b for a, b in slots[k])),
+                (
+                    k
+                    for k in [(1, 0), (-1, 0), (1, 1), (-1, 1)]
+                    if all(span[1] < a or span[0] > b for a, b in slots[k])
+                ),
                 (1, 1),
             )
             slots[slot].append(span)
@@ -159,21 +185,56 @@ def _bench_impact_board(charts, a, bench):
             y = sign * (0.42 + 0.42 * level)
             line.plot([minute, minute], [0, y - sign * 0.06], color=color, lw=1.1, zorder=2)
             line.scatter([minute], [0], s=46, color=color, edgecolor=BG, zorder=4)
-            line.text(x, y, "\n".join(rows_), color=FG, size=8.2, ha="center",
-                      va="bottom" if sign > 0 else "top", linespacing=1.25, zorder=5)
+            line.text(
+                x,
+                y,
+                "\n".join(rows_),
+                color=FG,
+                size=8.2,
+                ha="center",
+                va="bottom" if sign > 0 else "top",
+                linespacing=1.25,
+                zorder=5,
+            )
         # Goals and sendings-off sit on the line itself, named just under it, so
         # they never contend with the substitution labels for the same space.
         for _, g in goals[goals.team_id.eq(tid)].iterrows():
-            line.scatter([g.minute], [0], marker="*", s=260, color="#FACC15",
-                         edgecolor=BG, linewidth=0.8, zorder=6)
-            line.text(g.minute, 0.12, _short_name(g.player), color="#FACC15", size=7.5,
-                      ha="center", va="bottom", weight="bold", zorder=6,
-                      bbox=dict(facecolor=BG, edgecolor="none", pad=0.6))
+            line.scatter(
+                [g.minute],
+                [0],
+                marker="*",
+                s=260,
+                color="#FACC15",
+                edgecolor=BG,
+                linewidth=0.8,
+                zorder=6,
+            )
+            line.text(
+                g.minute,
+                0.12,
+                _short_name(g.player),
+                color="#FACC15",
+                size=7.5,
+                ha="center",
+                va="bottom",
+                weight="bold",
+                zorder=6,
+                bbox=dict(facecolor=BG, edgecolor="none", pad=0.6),
+            )
         for _, r in reds[reds.team_id.eq(tid)].iterrows():
             line.scatter([r.minute], [0], marker="s", s=70, color=RED_CARD, zorder=6)
-            line.text(r.minute, -0.13, f"{_short_name(r.player)} sent off {r.minute:.0f}'",
-                      color=RED_CARD, size=7.5, ha="center", va="top", weight="bold", zorder=6,
-                      bbox=dict(facecolor=BG, edgecolor="none", pad=0.6))
+            line.text(
+                r.minute,
+                -0.13,
+                f"{_short_name(r.player)} sent off {r.minute:.0f}'",
+                color=RED_CARD,
+                size=7.5,
+                ha="center",
+                va="top",
+                weight="bold",
+                zorder=6,
+                bbox=dict(facecolor=BG, edgecolor="none", pad=0.6),
+            )
 
         table = fig.add_axes([0.655, top - 0.255, 0.30, 0.255], facecolor=BG)
         table.axis("off")
@@ -183,12 +244,20 @@ def _bench_impact_board(charts, a, bench):
         for j, (_, s) in enumerate(mine.iterrows()):
             y = 0.80 - j * (0.78 / max(len(mine), 5))
             decisive = s.goals or s.assists
-            table.text(0, y, f"{s.surname}", color=color if decisive else FG, size=9,
-                       weight="bold" if decisive else "normal", va="top")
+            table.text(
+                0,
+                y,
+                f"{s.surname}",
+                color=color if decisive else FG,
+                size=9,
+                weight="bold" if decisive else "normal",
+                va="top",
+            )
             table.text(0.36, y, f"{s.minutes:.0f} min", color=MUTED, size=8.5, va="top")
             stat = f"{s.goals}G {s.assists}A · {s.xG:.2f} xG · {s.xA:.2f} xA"
-            table.text(1.0, y, stat, color=FG if decisive else MUTED, size=8.5, ha="right",
-                       va="top")
+            table.text(
+                1.0, y, stat, color=FG if decisive else MUTED, size=8.5, ha="right", va="top"
+            )
         tot = mine[["goals", "assists", "xG", "xA"]].sum() if len(mine) else None
         if tot is not None:
             summaries.append(
@@ -250,21 +319,39 @@ def _duration_board(charts, p):
         rows[tid] = []
         for _, lo, hi in bands:
             g = own[own.duration.gt(lo) & own.duration.le(hi)] if lo else own[own.duration.le(hi)]
-            rows[tid].append((len(g), float(g.positive_xT.fillna(0).sum()) / total,
-                              int(g.shots.fillna(0).sum())))
+            rows[tid].append(
+                (len(g), float(g.positive_xT.fillna(0).sum()) / total, int(g.shots.fillna(0).sum()))
+            )
     for i, (label, _, _) in enumerate(bands):
         y = len(bands) - i
         ax.text(0, y, label, ha="center", va="center", color=FG, size=11, weight="bold")
         for (tid, _), sign in zip(charts.names.items(), (-1, 1)):
             n, share, shots = rows[tid][i]
             w = 0.40 * share
-            ax.barh(y, sign * w, left=sign * 0.13, height=0.56, color=charts.colors[tid], alpha=0.92)
+            ax.barh(
+                y, sign * w, left=sign * 0.13, height=0.56, color=charts.colors[tid], alpha=0.92
+            )
             edge = sign * (0.13 + w + 0.012)
             ha = "left" if sign > 0 else "right"
-            ax.text(edge, y + 0.10, f"{100 * share:.0f}% of threat", ha=ha, va="center", color=FG,
-                    size=11, weight="bold")
-            ax.text(edge, y - 0.22, f"{counted(n, 'possession')} \u00b7 {counted(shots, 'shot')}",
-                    ha=ha, va="center", color=MUTED, size=8.5)
+            ax.text(
+                edge,
+                y + 0.10,
+                f"{100 * share:.0f}% of threat",
+                ha=ha,
+                va="center",
+                color=FG,
+                size=11,
+                weight="bold",
+            )
+            ax.text(
+                edge,
+                y - 0.22,
+                f"{counted(n, 'possession')} \u00b7 {counted(shots, 'shot')}",
+                ha=ha,
+                va="center",
+                color=MUTED,
+                size=8.5,
+            )
     ax.set_xlim(-0.68, 0.68)
     ax.set_ylim(0.35, len(bands) + 0.9)
     _team_heads(ax, charts, len(bands) + 0.65)
@@ -298,14 +385,31 @@ def _funnel_board(charts, p):
         for (tid, _), sign in zip(charts.names.items(), (-1, 1)):
             n = counts[tid][i]
             w = 0.40 * n / top
-            ax.barh(y, sign * w, left=sign * 0.11, height=0.56, color=charts.colors[tid], alpha=0.92)
-            ax.text(sign * (0.11 + w + 0.012), y, str(n), va="center",
-                    ha="left" if sign > 0 else "right", color=FG, size=12, weight="bold")
+            ax.barh(
+                y, sign * w, left=sign * 0.11, height=0.56, color=charts.colors[tid], alpha=0.92
+            )
+            ax.text(
+                sign * (0.11 + w + 0.012),
+                y,
+                str(n),
+                va="center",
+                ha="left" if sign > 0 else "right",
+                color=FG,
+                size=12,
+                weight="bold",
+            )
             if i:
                 prev = counts[tid][i - 1]
                 rate = 100 * n / prev if prev else 0
-                ax.text(sign * 0.31, y + 0.5, f"↓ {rate:.0f}%", ha="center", va="center",
-                        color=charts.colors[tid], size=10)
+                ax.text(
+                    sign * 0.31,
+                    y + 0.5,
+                    f"↓ {rate:.0f}%",
+                    ha="center",
+                    va="center",
+                    color=charts.colors[tid],
+                    size=10,
+                )
     ax.set_xlim(-0.64, 0.64)
     ax.set_ylim(0.4, len(stages) + 0.9)
     _team_heads(ax, charts, len(stages) + 0.65)
@@ -363,14 +467,30 @@ def _regain_speed_board(charts, regains):
             value, colour = curves[tid][t], charts.colors[tid]
             ax.scatter([t], [value], color=colour, s=60, zorder=5, edgecolor=BG)
             above = rank == 0
-            ax.annotate(f"{value:.0f}%", (t, value), xytext=(8, 9 if above else -9),
-                        textcoords="offset points", va="bottom" if above else "top",
-                        color=colour, size=10, weight="bold", zorder=6,
-                        bbox=dict(boxstyle="round,pad=0.15", fc=BG, ec="none", alpha=0.9))
+            ax.annotate(
+                f"{value:.0f}%",
+                (t, value),
+                xytext=(8, 9 if above else -9),
+                textcoords="offset points",
+                va="bottom" if above else "top",
+                color=colour,
+                size=10,
+                weight="bold",
+                zorder=6,
+                bbox=dict(boxstyle="round,pad=0.15", fc=BG, ec="none", alpha=0.9),
+            )
     for t in (5, 12):
         ax.axvline(t, color=MUTED, lw=0.9, ls=(0, (3, 3)))
-        ax.text(t, 1.0, f"{t} s", transform=ax.get_xaxis_transform(), color=MUTED, ha="center",
-                va="bottom", size=9)
+        ax.text(
+            t,
+            1.0,
+            f"{t} s",
+            transform=ax.get_xaxis_transform(),
+            color=MUTED,
+            ha="center",
+            va="bottom",
+            size=9,
+        )
     ax.set_xlim(0, 30)
     ax.set_ylim(0, max(50, ax.get_ylim()[1]))
     ax.set_xlabel("Seconds after winning the ball")
@@ -380,9 +500,17 @@ def _regain_speed_board(charts, regains):
         y = 0.70 - row * 0.30
         fig.text(0.75, y, name.upper(), color=charts.colors[tid], size=13, weight="bold")
         fig.text(0.75, y - 0.04, f"{counted(len(times), 'ball')} won", color=MUTED, size=10)
-        fig.text(0.75, y - 0.112, str(int(times.le(12).sum())), color=FG, va="center", **display(30))
-        fig.text(0.795, y - 0.112, "reached the final third\nwithin 12 seconds", color=MUTED,
-                 size=9.5, va="center")
+        fig.text(
+            0.75, y - 0.112, str(int(times.le(12).sum())), color=FG, va="center", **display(30)
+        )
+        fig.text(
+            0.795,
+            y - 0.112,
+            "reached the final third\nwithin 12 seconds",
+            color=MUTED,
+            size=9.5,
+            va="center",
+        )
         fig.text(0.75, y - 0.17, f"{int(times.isna().sum())} never got there", color=MUTED, size=10)
     charts.save(
         fig,
@@ -423,18 +551,40 @@ def _loss_cost_board(charts, loss):
         ]
         for mask, size, marker in tiers:
             h = g[mask]
-            ax.scatter(h.x * 1.05, h.y * 0.68, s=size, marker=marker, color=colour,
-                       edgecolor=FG, lw=0.6, zorder=3)
-        for lo, hi, zone in ((0, 33.3, "Own third"), (33.3, 66.7, "Middle"), (66.7, 101, "Final third")):
+            ax.scatter(
+                h.x * 1.05,
+                h.y * 0.68,
+                s=size,
+                marker=marker,
+                color=colour,
+                edgecolor=FG,
+                lw=0.6,
+                zorder=3,
+            )
+        for lo, hi, zone in (
+            (0, 33.3, "Own third"),
+            (33.3, 66.7, "Middle"),
+            (66.7, 101, "Final third"),
+        ):
             part = g[(g.x >= lo) & (g.x < hi)]
             punished = int(part.shot_within_12.sum())
             centre = (lo + min(hi, 100)) / 2 * 1.05
             ax.text(centre, -4.5, f"{zone}: {len(part)} lost", ha="center", color=FG, size=9.5)
-            ax.text(centre, -10, f"{punished} led to a shot", ha="center", size=9,
-                    color=colour if punished else MUTED, weight="bold" if punished else "normal")
+            ax.text(
+                centre,
+                -10,
+                f"{punished} led to a shot",
+                ha="center",
+                size=9,
+                color=colour if punished else MUTED,
+                weight="bold" if punished else "normal",
+            )
         ax.set_title(
             f"{name} · {len(g)} losses · {int(g.shot_within_12.sum())} punished with a shot",
-            color=colour, size=11.5, weight="bold", loc="left",
+            color=colour,
+            size=11.5,
+            weight="bold",
+            loc="left",
         )
         summaries.append(
             f"{name}: {len(g)} open-play losses; {int(g.third_within_12.sum())} followed by final-third "
@@ -442,9 +592,12 @@ def _loss_cost_board(charts, loss):
             f"by a shot within 12 seconds, totaling {g.xG_conceded.sum():.2f} xG."
         )
     fig.text(
-        0.5, 0.15,
+        0.5,
+        0.15,
         "● opponent reached the final third     ■ the box     ★ a shot     grey: nothing followed",
-        ha="center", color=MUTED, size=9.5,
+        ha="center",
+        color=MUTED,
+        size=9.5,
     )
     charts.save(
         fig,
@@ -537,8 +690,13 @@ class Charts:
         # were the only pages without the signature every other page carries.
         fig.text(0.055, 0.055, textwrap.fill(method, 125), color=MUTED, size=9, va="bottom")
         fig.text(
-            0.945, 0.055, "FULL VISUAL REDESIGN · REAL MATCH DATA",
-            color=MUTED, size=8, ha="right", va="bottom",
+            0.945,
+            0.055,
+            "FULL VISUAL REDESIGN · REAL MATCH DATA",
+            color=MUTED,
+            size=8,
+            ha="right",
+            va="bottom",
         )
         path = self.out / filename
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -747,7 +905,6 @@ def role_group(role):
     return "Unknown"
 
 
-
 def _history_rows(directory, match, events=None):
     """One row per side of a stored fixture for the history boards."""
     from football_analysis.reports.match_report import compute_ppda_both
@@ -785,19 +942,34 @@ def _mark_today(ax, charts, hist, today, x, y):
         g = hist[hist.team.eq(name)]
         if len(g):
             ax.scatter(
-                g[x], g[y], color=charts.colors[tid], s=40, alpha=0.75,
+                g[x],
+                g[y],
+                color=charts.colors[tid],
+                s=40,
+                alpha=0.75,
                 label=f"{name} · other matches",
             )
         t = today[today.team.eq(name)] if len(today) else today
         if len(t):
             ax.scatter(
-                t[x], t[y], color=charts.colors[tid], s=150, edgecolor=FG, linewidth=1.4,
-                zorder=5, label=f"{name} · this match",
+                t[x],
+                t[y],
+                color=charts.colors[tid],
+                s=150,
+                edgecolor=FG,
+                linewidth=1.4,
+                zorder=5,
+                label=f"{name} · this match",
             )
             ax.annotate(
-                "this match", (float(t[x].iloc[0]), float(t[y].iloc[0])),
-                xytext=(8, 8), textcoords="offset points", color=FG, size=8,
+                "this match",
+                (float(t[x].iloc[0]), float(t[y].iloc[0])),
+                xytext=(8, 8),
+                textcoords="offset points",
+                color=FG,
+                size=8,
             )
+
 
 from football_analysis.visuals.advanced_profiles import compact_profiles
 
@@ -1127,7 +1299,14 @@ def build_insight_visuals(events, players, info, out):
             )
             ax = axes[0]
             ax.scatter(valid.ppda, valid.risk, color=MUTED, alpha=0.55, s=30)
-            _mark_today(ax, charts, valid, today.dropna(subset=["ppda", "risk"]) if len(today) else today, "ppda", "risk")
+            _mark_today(
+                ax,
+                charts,
+                valid,
+                today.dropna(subset=["ppda", "risk"]) if len(today) else today,
+                "ppda",
+                "risk",
+            )
             ax.set_xlabel("PPDA (lower = fewer opponent passes per action)")
             ax.set_ylabel("Dangerous counters / advanced losses (%)")
             ax.legend(facecolor=BG, labelcolor=FG)
