@@ -98,21 +98,29 @@ SITUATIONS = ("Open play", "Counter", "Corner", "Free kick", "Throw-in", "Penalt
 
 
 def xg_by_situation(events: pd.DataFrame, team_id: Any) -> dict[str, dict[str, float]]:
-    """Shots and xG by the situation WhoScored attaches to each attempt."""
+    """Shots and xG by how each attempt began.
+
+    The situation is ``match_metrics.shot_situation`` -- the same rule the
+    set-piece board and the match facts use. "Counter" is the one extra cut: an
+    open-play (or throw-in) possession the feed tags as a fast break.
+    """
+    from football_analysis.metrics.match_metrics import shot_situation
+
+    names = {
+        "open_play": "Open play",
+        "corner": "Corner",
+        "free_kick": "Free kick",
+        "throw_in": "Throw-in",
+        "penalty": "Penalty",
+    }
     shots = _shots(events)
     shots = shots[shots["team_id"] == team_id]
-    q = _q(shots)
-    pen = _truthy(shots.get("is_penalty"), shots.index) | q.str.contains("Penalty", regex=False)
-    label = np.select(
-        [
-            pen,
-            q.str.contains("FastBreak", regex=False),
-            q.str.contains("FromCorner", regex=False),
-            q.str.contains("ThrowinSetPiece", regex=False),
-            q.str.contains("DirectFreekick", regex=False) | q.str.contains("SetPiece", regex=False),
-        ],
-        ["Penalty", "Counter", "Corner", "Throw-in", "Free kick"],
-        default="Open play",
+    situation = shot_situation(events).reindex(shots.index).fillna("open_play")
+    fast = _q(shots).str.contains("FastBreak", regex=False)
+    label = np.where(
+        fast & situation.isin(["open_play", "throw_in"]),
+        "Counter",
+        situation.map(names),
     )
     xg = pd.to_numeric(shots.get("xG"), errors="coerce").fillna(0.0)
     goals = _truthy(shots.get("is_goal"), shots.index)
@@ -188,7 +196,7 @@ def game_control(events: pd.DataFrame, home_id: Any, away_id: Any) -> dict[str, 
 
 # ── Dead balls ─────────────────────────────────────────────────────────
 def set_piece_summary(events: pd.DataFrame, team_id: Any) -> dict[str, float]:
-    """Corners taken, how many brought a shot within ten seconds, and set-piece xG."""
+    """Corners taken, how many brought a shot within ten seconds, and dead-ball shots, xG and goals (corners and free kicks; penalties are in ``xg_by_situation``)."""
     own = events[events["team_id"] == team_id]
     corners = own[_has(own, "CornerTaken")]
     shots = _shots(events)
@@ -197,14 +205,15 @@ def set_piece_summary(events: pd.DataFrame, team_id: Any) -> dict[str, float]:
     corner_shot = 0
     for t in _clock(corners):
         corner_shot += int(((shot_team == team_id) & (shots_t >= t) & (shots_t <= t + 10)).any())
-    situations = xg_by_situation(events, team_id)
-    dead = ("Corner", "Free kick", "Throw-in")
+    from football_analysis.metrics.match_metrics import dead_ball_totals
+
+    dead = dead_ball_totals(events, team_id)
     return {
         "corners": int(len(corners)),
         "corners_to_shot": corner_shot,
-        "set_piece_shots": sum(situations[s]["shots"] for s in dead),
-        "set_piece_xg": round(sum(situations[s]["xG"] for s in dead), 2),
-        "set_piece_goals": sum(situations[s]["goals"] for s in dead),
+        "set_piece_shots": dead["shots"],
+        "set_piece_xg": dead["xG"],
+        "set_piece_goals": dead["goals"],
         "long_throws": int(
             (
                 _has(own, "ThrowIn")

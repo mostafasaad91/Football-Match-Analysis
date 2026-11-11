@@ -583,6 +583,7 @@ def _fill_from_events(side: Side, events: pd.DataFrame, sides: dict[str, Side]) 
     side.lane_right = int((end_y < THIRD).sum())
 
     shots = own[_truthy(own["is_shot"])] if "is_shot" in own.columns else own.iloc[0:0]
+    # Corners and free kicks; a penalty is its own claim and is left out.
     set_piece = shots[[is_set_piece_shot(events, idx) for idx in shots.index]]
     side.set_piece_shots = len(set_piece)
     side.set_piece_xg = float(pd.to_numeric(set_piece.get("xG"), errors="coerce").sum() or 0.0)
@@ -889,7 +890,7 @@ def _fill_timeline(facts: MatchFacts, events: pd.DataFrame, sides: dict[str, Sid
                 "big_chance": str(row.get("big_chance")).lower() == "true",
                 "header": str(row.get("is_header")).lower() == "true",
                 "penalty": str(row.get("is_penalty")).lower() == "true",
-                "set_piece": is_set_piece_shot(events, row.name),
+                "set_piece": is_set_piece_shot(events, row.name, include_penalties=True),
                 # NaN is truthy, so `row.get("body_part") or ""` never fired on a
                 # missing value and str(nan) reached the page: "0.00 expected
                 # goals, nan".

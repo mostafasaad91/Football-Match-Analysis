@@ -1439,7 +1439,7 @@ SET_PIECE_SOURCES = {
     "penalty": ("penalty",),
     "corner": ("fromcorner", "cornertaken"),
     "free_kick": ("freekicktaken", "directfreekick", "fromfreekick"),
-    "throw_in": ("throwin", "fromthrowin"),
+    "throw_in": ("throwin", "fromthrowin", "throwinsetpiece"),
 }
 
 
@@ -1480,84 +1480,108 @@ def is_deep_free_kick(row: Any) -> bool:
     return bool(pd.notna(x) and float(x) < DEEP_RESTART_MAX_X)
 
 
-def shot_origin(events: pd.DataFrame, index: Any, lookback: int = SET_PIECE_LOOKBACK_EVENTS) -> str:
-    """Classify a shot's origin, looking back over the events that produced it.
+SHOT_SITUATIONS = ("open_play", "corner", "free_kick", "throw_in", "penalty")
 
-    This feed does not tag the shot itself. A header from a corner carries only
-    ``BoxCentre`` and ``Head``; the ``CornerTaken`` / ``FromCorner`` tokens sit
-    on the delivery a couple of events earlier. Reading the shot row alone
-    reports every set-piece goal as open play, so the preceding events are
-    folded in.
+# What "dead ball" means everywhere a number or a sentence says it: a corner or
+# a free kick. A penalty is a dead ball too but is a different claim (almost a
+# goal on its own), so it is reported beside this and added only on request.
+# A throw-in is a restart, not a dead ball: nothing is rehearsed and the
+# defence is not set. Board, article, poster story and report narrative all
+# read these two tuples -- do not re-derive the set from qualifier strings.
+DEAD_BALL_SITUATIONS = ("corner", "free_kick")
+
+
+def _shot_situation_at(events: pd.DataFrame, position: int, lookback: int) -> str:
+    """Situation of the shot at ``position`` (positional, events in play order).
+
+    The shot row is read first, then the shooting side's own last
+    ``lookback`` events before it. Opponent events are ignored: their corner
+    a moment before a counter-attack is not this side's set piece. A free kick
+    from the taker's own half restarts play, so it neither counts as a source
+    nor lets the feed's bare ``SetPiece`` marker call the shot a dead ball.
     """
-    own = shot_set_piece_source(events.loc[index])
+    row = events.iloc[position]
+    own = shot_set_piece_source(row)
     if own != "open_play":
         return own
 
-    positions = events.index.get_indexer([index])
-    if len(positions) == 0 or positions[0] < 0:
-        return "open_play"
-    position = int(positions[0])
-    window = events.iloc[max(position - lookback, 0) : position + 1]
+    prior = events.iloc[:position]
+    if "team_id" in prior.columns:
+        prior = prior[prior["team_id"] == row.get("team_id")]
+    # The shooter's own last few events: an opponent touch in between (a
+    # misplaced clearance, an error) does not break the chain.
+    prior = prior.tail(lookback)
 
     tokens: set[str] = set()
-    for _, row in window.iterrows():
-        if is_deep_free_kick(row):
+    deep_restart = False
+    for _, prev in prior.iterrows():
+        if is_deep_free_kick(prev):
+            deep_restart = True
             continue
-        tokens |= _qualifier_tokens(row.get("qualifier_names"))
+        tokens |= _qualifier_tokens(prev.get("qualifier_names"))
     if "penalty" in tokens:
         return "penalty"
     for source, markers in SET_PIECE_SOURCES.items():
         if tokens.intersection(markers):
             return source
+    if "setpiece" in _qualifier_tokens(row.get("qualifier_names")) and not deep_restart:
+        # A restart began the move without saying which; a free kick is the
+        # commonest and the one the feed means when it says nothing more.
+        return "free_kick"
     return "open_play"
 
 
-def is_set_piece_shot(events: pd.DataFrame, index: Any) -> bool:
-    """Whether a shot came from a dead ball, reading the move as well as the shot.
+def shot_situation(events: pd.DataFrame, lookback: int = SET_PIECE_LOOKBACK_EVENTS) -> pd.Series:
+    """How each shot began: one of ``SHOT_SITUATIONS``, indexed like ``events``.
 
-    The feed's bare ``SetPiece`` marker on a shot says a restart began the
-    move without saying which or where. It is trusted unless the restart the
-    shooting side took inside the lookback was a free kick from its own half.
+    The only place a shot is sorted into open play / corner / free kick /
+    throw-in / penalty. Shoot-out kicks are left out. Every set-piece figure in
+    a package (board, article, story, report) derives from this.
     """
-    if shot_origin(events, index) != "open_play":
-        return True
-    row = events.loc[index]
-    if "setpiece" not in _qualifier_tokens(row.get("qualifier_names")):
-        return False
+    if events is None or events.empty:
+        return pd.Series(dtype=object)
+    ordered = events
+    if {"minute", "second"} <= set(events.columns):
+        ordered = events.sort_values(["minute", "second"], kind="stable")
+    is_shot = _bool_series(ordered, "is_shot") & ~_bool_series(ordered, "is_penalty_shootout")
+    labels: dict[Any, str] = {}
+    for position in np.flatnonzero(is_shot.to_numpy()):
+        labels[ordered.index[position]] = _shot_situation_at(ordered, int(position), lookback)
+    return pd.Series(labels, dtype=object)
+
+
+def shot_origin(events: pd.DataFrame, index: Any, lookback: int = SET_PIECE_LOOKBACK_EVENTS) -> str:
+    """Situation of the single shot at ``index`` (see ``shot_situation``)."""
     positions = events.index.get_indexer([index])
     if len(positions) == 0 or positions[0] < 0:
-        return True
-    prior = events.iloc[: int(positions[0])]
-    if "team_id" in prior.columns:
-        prior = prior[prior["team_id"] == row.get("team_id")]
-    return not any(
-        is_deep_free_kick(prev) for _, prev in prior.tail(SET_PIECE_LOOKBACK_EVENTS).iterrows()
-    )
+        return "open_play"
+    return _shot_situation_at(events, int(positions[0]), lookback)
+
+
+def is_set_piece_shot(events: pd.DataFrame, index: Any, include_penalties: bool = False) -> bool:
+    """Whether the shot at ``index`` came from a dead ball (see ``DEAD_BALL_SITUATIONS``)."""
+    situation = shot_origin(events, index)
+    return situation in DEAD_BALL_SITUATIONS or (include_penalties and situation == "penalty")
 
 
 def set_piece_breakdown(events: pd.DataFrame, team_id: Any) -> dict[str, dict[str, float]]:
     """Return shots, goals and xG for one team split by how the shot originated."""
     empty = {"shots": 0, "goals": 0, "xG": 0.0, "xG_per_shot": 0.0}
-    result = {
-        key: dict(empty) for key in ("open_play", "corner", "free_kick", "throw_in", "penalty")
-    }
+    result = {key: dict(empty) for key in SHOT_SITUATIONS}
     if events is None or events.empty:
         return result
 
-    ordered = events.sort_values(["minute", "second"], kind="stable")
-    is_team_shot = (
-        _bool_series(ordered, "is_shot")
-        & (ordered.get("team_id") == team_id)
-        & ~_bool_series(ordered, "is_penalty_shootout")
-    )
-    if not bool(is_team_shot.any()):
+    situations = shot_situation(events)
+    if situations.empty:
         return result
-
+    ordered = events.loc[situations.index]
+    mine = (ordered.get("team_id") == team_id).to_numpy()
     xg = _numeric_series(ordered, "xG", 0.0).fillna(0.0).clip(lower=0.0)
-    own_goal = _bool_series(ordered, "is_own_goal")
-    goal = _bool_series(ordered, "is_goal") & ~own_goal
-    for idx in ordered.index[is_team_shot]:
-        bucket = result[shot_origin(ordered, idx)]
+    goal = _bool_series(ordered, "is_goal") & ~_bool_series(ordered, "is_own_goal")
+    for idx, keep in zip(ordered.index, mine):
+        if not keep:
+            continue
+        bucket = result[situations.at[idx]]
         bucket["shots"] += 1
         bucket["goals"] += int(bool(goal.at[idx]))
         bucket["xG"] += float(xg.at[idx])
@@ -1565,6 +1589,23 @@ def set_piece_breakdown(events: pd.DataFrame, team_id: Any) -> dict[str, dict[st
         bucket["xG"] = round(bucket["xG"], 2)
         bucket["xG_per_shot"] = round(bucket["xG"] / max(bucket["shots"], 1), 3)
     return result
+
+
+def dead_ball_totals(
+    events: pd.DataFrame, team_id: Any, include_penalties: bool = False
+) -> dict[str, float]:
+    """Shots, goals and xG one team got from a dead ball.
+
+    The one definition behind every "from a dead ball" figure: corners and free
+    kicks, plus penalties only when ``include_penalties`` is set.
+    """
+    breakdown = set_piece_breakdown(events, team_id)
+    keys = DEAD_BALL_SITUATIONS + (("penalty",) if include_penalties else ())
+    return {
+        "shots": sum(breakdown[k]["shots"] for k in keys),
+        "goals": sum(breakdown[k]["goals"] for k in keys),
+        "xG": round(sum(breakdown[k]["xG"] for k in keys), 2),
+    }
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -3366,6 +3407,10 @@ __all__ = [
     "shot_origin",
     "shot_set_piece_source",
     "is_set_piece_shot",
+    "shot_situation",
+    "dead_ball_totals",
+    "DEAD_BALL_SITUATIONS",
+    "SHOT_SITUATIONS",
     "is_deep_free_kick",
     "xg_momentum",
     "defensive_line_height",
