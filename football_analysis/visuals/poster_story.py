@@ -24,6 +24,7 @@ from matplotlib.patches import FancyBboxPatch
 import numpy as np
 import pandas as pd
 
+from football_analysis.metrics import printed
 from football_analysis.metrics.frame_values import surname
 from football_analysis.visuals import crests
 from football_analysis.visuals.typography import display
@@ -151,6 +152,7 @@ class Story:
 
     def save(self, fig, name: str) -> Path:
         path = self.out / name
+        printed.attach(name)
         fig.savefig(path, dpi=DPI, facecolor=BG_DARK)
         plt.close(fig)
         return path
@@ -884,7 +886,11 @@ def _recorded(story, side: str, metric: str):
     facts = getattr(story, "facts", None)
     if not facts:
         return None
-    return ((facts.get("sides") or {}).get(side) or {}).get(metric)
+    value = ((facts.get("sides") or {}).get(side) or {}).get(metric)
+    if value is not None:
+        # Held for the slide being drawn; Story.save names it (printed_metrics.json).
+        printed.pend(metric, side, value)
+    return value
 
 
 def _team_xg(story) -> dict[str, float]:
@@ -1011,6 +1017,7 @@ def build_story_posters(
     from football_analysis.metrics.facts import load_facts
     from football_analysis.metrics.match_extras import match_extras
 
+    printed.discard_pending()
     extras = match_extras(events, info)
     # generate_match_package writes facts.json before the posters are built; an
     # older package has none and the slides compute their numbers as before.
@@ -1034,4 +1041,5 @@ def build_story_posters(
         story.players(players, table),
         story.takeaways(_takeaway_lines(story, extras, table), extras, table),
     ]
+    printed.flush(out_dir)
     return paths

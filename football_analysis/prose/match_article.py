@@ -2778,6 +2778,11 @@ def build_match_article(
 
         write_markdown(article, Path(out_dir))
         docx = render_docx(article, target, article.home, article.away)
+        # What the article printed, beside facts.json (printed_metrics.json). A
+        # rebuild of the writing alone merges into the boards' entries.
+        from football_analysis.metrics import printed
+
+        printed.flush(out_dir)
         # The package PDF is the same article, so the two cannot differ.
         #
         # build_pdf has already written the old board-by-board report at this
