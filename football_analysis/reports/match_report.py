@@ -30,6 +30,7 @@ import matplotlib.patheffects as pe
 from matplotlib.backends.backend_pdf import PdfPages
 from matplotlib.colors import LinearSegmentedColormap
 from football_analysis.metrics.match_metrics import (
+    LABEL_STATS_XT,
     defensive_blocks_count,
     fouls_committed_mask,
     is_deep_free_kick,
@@ -4049,7 +4050,7 @@ def _draw_team_stats_compare_page(pdf, info, events, ppda):
         # under one name -- this one, the possession-level "Sequence xT" on the
         # posters and the per-player credits that overlap across team-mates --
         # and 11.79 beside 20.35 for the same side read as an error.
-        ("Pass xT", _xt_for(home_id), _xt_for(away_id)),
+        (LABEL_STATS_XT, _xt_for(home_id), _xt_for(away_id)),
         (
             "Passes attempted",
             _count(home_id, lambda d: d.get("is_pass", False) == True),  # noqa: E712

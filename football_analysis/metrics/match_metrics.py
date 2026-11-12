@@ -1608,6 +1608,56 @@ def dead_ball_totals(
     }
 
 
+# Labels for counts that used to share English. "Won the ball" meant two
+# different numbers (61 ball-winning actions on the defensive board, 78 possessions
+# started by a regain on the statistics page); each now has one fixed phrase.
+LABEL_BALL_WINNING = "ball-winning actions"
+LABEL_POSSESSIONS_WON_BACK = "possessions won back"
+# The statistics-board xT is the positive value of passes and carries; the
+# package's xT total (xg.csv) is the net sum and "Sequence xT" is per possession.
+LABEL_STATS_XT = "Positive pass & carry xT"
+
+PITCH_LENGTH_M = 105.0
+BALL_WON_ACTIONS = ("Tackle", "Interception", "BallRecovery")
+
+
+def ball_won_events(events: pd.DataFrame, team_id: Any) -> pd.DataFrame:
+    """One team's ball-winning actions: tackles won, interceptions, recoveries."""
+    own = events[events["team_id"].eq(team_id)].dropna(subset=["x", "y"])
+    won = own[own["type"].astype(str).isin(BALL_WON_ACTIONS)]
+    lost_tackle = won["type"].astype(str).eq("Tackle") & won["outcome"].astype(str).str.lower().ne(
+        "successful"
+    )
+    return won[~lost_tackle]
+
+
+def defensive_height_m(events: pd.DataFrame, team_id: Any, kind: str = "won") -> float:
+    """Average distance in metres from a team's own goal at which it won the ball.
+
+    The one definition behind every "N m from their goal" figure: the board and
+    the prose both read it. ``kind="won"`` is tackles won, interceptions and
+    recoveries. The 0-100 pitch scale is converted at ``PITCH_LENGTH_M``; that
+    scale is never printed as metres.
+    """
+    if kind != "won":
+        raise ValueError(f"unknown kind {kind!r}")
+    won = ball_won_events(events, team_id)
+    if won.empty:
+        return 0.0
+    return float(pd.to_numeric(won["x"], errors="coerce").mean() * PITCH_LENGTH_M / 100.0)
+
+
+def corners_taken(events: pd.DataFrame, team_id: Any) -> int:
+    """Corners one team took: events carrying the ``CornerTaken`` qualifier.
+
+    The one corner count. CornerAwarded is logged for both sides, and not every
+    award is a corner kick, so it is not used for the figure.
+    """
+    own = events[events["team_id"] == team_id]
+    qualifiers = own.get("qualifier_names", pd.Series("", index=own.index)).astype(str)
+    return int(qualifiers.str.contains("CornerTaken", regex=False).sum())
+
+
 # ═════════════════════════════════════════════════════════════════════════════
 # Momentum, line height and compactness — all sampled in equal time windows
 # ═════════════════════════════════════════════════════════════════════════════
