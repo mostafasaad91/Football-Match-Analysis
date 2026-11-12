@@ -18,6 +18,11 @@ class MetricSpec:
     # facts.json keeps every number unrounded; this is the one place that says
     # how many digits a page shows, so two pages cannot round differently.
     format: str = ""
+    # The facts id this key is another spelling of (the older per-player and
+    # table keys for what facts.json carries as xg / xgot). An alias shares its
+    # target's label on purpose; any other shared label is a second measure
+    # wearing the same name.
+    alias_of: str = ""
 
 
 SPECS = [
@@ -59,6 +64,7 @@ SPECS = [
         "Expected goals",
         "goals",
         "Chance quality before the shot; provider or versioned local model.",
+        alias_of="xg",
     ),
     MetricSpec(
         "xGoT",
@@ -66,6 +72,7 @@ SPECS = [
         "goals",
         "Chance of an on-target shot beating the keeper, from the pre-shot xG, where it crossed the line and the body part; fitted to Opta's xGOT. Excludes shot velocity and keeper position.",
         "fitted",
+        alias_of="xgot",
     ),
     MetricSpec(
         "field_tilt",

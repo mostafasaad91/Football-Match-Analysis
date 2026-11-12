@@ -359,9 +359,11 @@ def run_one(url: str, round_name: str, dark_only: bool) -> tuple[bool, str]:
 def verify_round(shelf_dir: Path, since: float) -> None:
     """Cross-check every package this round wrote: article, PDF and boards.
 
-    The same check as scripts/verify_package.py. A package that fails is
-    reported by name with what disagrees, so a wrong number is caught the day
-    it is built rather than after it has been posted.
+    Two checks: scripts/verify_structural.py (what each artefact printed
+    against facts.json, by metric id) and the older scripts/verify_package.py
+    (regex over the article). A package that fails is reported by name with
+    what disagrees, so a wrong number is caught the day it is built rather
+    than after it has been posted.
     """
     built = [
         p.parent for p in shelf_dir.glob("*/match_info.json") if p.stat().st_mtime >= since - 1
@@ -387,6 +389,26 @@ def verify_round(shelf_dir: Path, since: float) -> None:
             ]
             print(
                 "  " + "\n  ".join(lines or [f"verifier did not run: {done.stderr.strip()[-200:]}"])
+            )
+            structural = subprocess.run(
+                [sys.executable, "scripts/verify_structural.py", str(folder)],
+                cwd=ROOT,
+                env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+            )
+            lines = [
+                "structural " + ln
+                for ln in structural.stdout.splitlines()
+                if ln.startswith(("OK", "FAIL", "LEGACY", "       x"))
+            ]
+            print(
+                "  "
+                + "\n  ".join(
+                    lines or [f"structural check did not run: {structural.stderr.strip()[-200:]}"]
+                )
             )
 
 

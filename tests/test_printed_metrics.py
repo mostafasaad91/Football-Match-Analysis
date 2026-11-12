@@ -96,6 +96,7 @@ def built(tmp_path_factory):
     return target
 
 
+@pytest.mark.slow
 def test_a_package_leaves_printed_metrics_beside_facts_json(built):
     assert (built / "facts.json").exists()
     rows = _load(built)
@@ -121,6 +122,7 @@ def test_a_package_leaves_printed_metrics_beside_facts_json(built):
     assert "match_article.md" in artefacts
 
 
+@pytest.mark.slow
 def test_every_recorded_value_is_the_facts_json_value(built):
     facts = _facts(built)
     rows = _load(built)
@@ -143,6 +145,7 @@ def test_every_recorded_value_is_the_facts_json_value(built):
     assert {("xg", "home"), ("xg", "away"), ("ppda", "home"), ("box_entries", "away")} <= article
 
 
+@pytest.mark.slow
 def test_the_record_follows_a_changed_facts_json(built, tmp_path):
     """Tamper facts.json, draw everything again: the record carries the new numbers."""
     from football_analysis.metrics.match_facts import load_match
