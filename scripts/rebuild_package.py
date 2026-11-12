@@ -3,8 +3,9 @@
 No scraping: the events, squad and shot summary saved in the folder are the
 input, so a rebuild does not depend on the network or on WhoScored answering.
 The dark package is drawn first and the light copy follows in its own process,
-exactly as a fresh build does. Each rebuilt package is then cross-checked
-with scripts/verify_package.py.
+exactly as a fresh build does. Each rebuilt package is then checked twice:
+scripts/verify_structural.py (what each artefact printed against facts.json, by
+metric id) and the older scripts/verify_package.py (regex over the article).
 
     python scripts/rebuild_package.py <package dir> [...]
     python scripts/rebuild_package.py --list file.txt
@@ -96,6 +97,25 @@ def main(argv: list[str]) -> int:
             errors="replace",
         )
         problems = [ln.strip() for ln in check.stdout.splitlines() if ln.strip().startswith("✗")]
+        structural = subprocess.run(
+            [sys.executable, "scripts/verify_structural.py", "--strict", str(folder)],
+            cwd=ROOT,
+            env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        problems += [
+            "structural " + ln.strip()
+            for ln in structural.stdout.splitlines()
+            if ln.strip().startswith("x ")
+        ]
+        if structural.returncode and not any(p.startswith("structural") for p in problems):
+            problems.append(
+                "structural check did not run: "
+                + (structural.stdout + structural.stderr).strip()[-200:]
+            )
         status = "ok     " if not problems else "CHECK  "
         print(f"{status} {took:5.1f} min  {folder}", flush=True)
         for p in problems:
