@@ -34,6 +34,7 @@ from football_analysis.metrics.match_metrics import (
     defensive_blocks_count,
     fouls_committed_mask,
     is_deep_free_kick,
+    positive_pass_xt,
     team_advanced_metrics,
 )
 
@@ -4016,18 +4017,8 @@ def _draw_team_stats_compare_page(pdf, info, events, ppda):
         return round(float(events.loc[events["team_id"] == team_id, "xG"].fillna(0).sum()), 2)
 
     def _xt_for(team_id):
-        # Match the xT map's "total xT": threat CREATED by positive successful
-        # passes only (not the raw net of every event's xT delta), so the two
-        # visuals agree.
-        if events is None or events.empty or "xT" not in events.columns:
-            return 0.0
-        d = events[events["team_id"] == team_id]
-        if "is_pass" in d.columns:
-            d = d[(d["is_pass"].fillna(False) == True)]  # noqa: E712
-            if "outcome" in d.columns:
-                d = d[d["outcome"] == "Successful"]
-        xt = d["xT"].fillna(0)
-        return round(float(xt[xt > 0].sum()), 2)
+        # The one definition lives in match_metrics.positive_pass_xt.
+        return round(positive_pass_xt(events, team_id), 2)
 
     def _big_chances_for(team_id):
         if events is None or events.empty or "big_chance" not in events.columns:

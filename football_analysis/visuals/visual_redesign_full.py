@@ -7965,19 +7965,23 @@ def generate_match_package(
         json.dumps(match_info, indent=2, ensure_ascii=False, default=str),
         encoding="utf-8",
     )
+    # The match's facts record: every per-match number at full precision, from
+    # the same prepared frames the boards read. Nothing reads it yet; a failure
+    # here is reported but must not cost the package its boards.
+    try:
+        from football_analysis.metrics.facts import write_facts
+
+        write_facts(prepared, OUT)
+    except Exception as exc:
+        print(f"  ! facts.json was not written: {exc!r}")
     # A fingerprint of the raw events. WhoScored revises events after a match,
     # so a rebuild can publish different numbers from the same fixture (a PPDA
     # of 5.40 became 5.68 between two builds of Arsenal v Hull). The staging
     # folder starts as a copy of the previous package, so the old fingerprint
     # is still here to compare against before it is replaced.
-    _key = [
-        c
-        for c in ("event_id", "minute", "second", "team_id", "type", "outcome", "x", "y")
-        if c in events.columns
-    ]
-    _digest = hashlib.sha1(
-        pd.util.hash_pandas_object(events[_key].astype(str), index=False).values.tobytes()
-    ).hexdigest()
+    from football_analysis.metrics.facts import events_sha1
+
+    _digest = events_sha1(events)
     _fp_path = OUT / "events_fingerprint.json"
     try:
         _old = json.loads(_fp_path.read_text(encoding="utf-8"))
