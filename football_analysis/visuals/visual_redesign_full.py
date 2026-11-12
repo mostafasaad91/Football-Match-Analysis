@@ -55,6 +55,9 @@ from football_analysis.visuals.visualization_components import (
 from football_analysis.visuals import visual_redesign_preview as base
 from football_analysis.visuals.typography import display
 from football_analysis.metrics.match_metrics import (
+    LABEL_BALL_WINNING,
+    ball_won_events,
+    defensive_height_m,
     advanced_metrics_frames,
     defensive_line_height,
     duel_map,
@@ -3275,13 +3278,7 @@ def defensive_activity(events, team_id, number):
     from matplotlib.colors import to_rgb
 
     own = events[events["team_id"].eq(team_id)].dropna(subset=["x", "y"])
-    won = own[own["type"].astype(str).isin(["Tackle", "Interception", "BallRecovery"])]
-    won = won[
-        ~(
-            won["type"].astype(str).eq("Tackle")
-            & won["outcome"].astype(str).str.lower().ne("successful")
-        )
-    ]
+    won = ball_won_events(events, team_id)
     opponent_id = AWAY_ID if team_id == HOME_ID else HOME_ID
     stopped = pd.concat(
         [
@@ -3295,10 +3292,10 @@ def defensive_activity(events, team_id, number):
     )
     colour = _team_mark_color(team_id)
     fig = plt.figure(figsize=(14, 10), facecolor=BG)
-    won_height = float(np.mean(attack_xy(won["x"], won["y"])[1])) if len(won) else 0.0
+    won_height = defensive_height_m(events, team_id)
     base.amoled_header(
         fig,
-        f"{TEAM_NAME[team_id]} won the ball {len(won)} times, on average {won_height:.0f} m from their goal",
+        f"{TEAM_NAME[team_id]} made {len(won)} {LABEL_BALL_WINNING}, on average {won_height:.0f} m from their goal",
         "Defensive activity · left: ball won · right: attack only stopped · shading = where most happened",
         active_team=TEAM_NAME[team_id],
     )

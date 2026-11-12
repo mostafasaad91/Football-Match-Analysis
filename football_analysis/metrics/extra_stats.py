@@ -19,6 +19,7 @@ import pandas as pd
 from football_analysis.metrics.match_metrics import (
     _outcome_is_successful,
     cross_mask,
+    corners_taken,
     defensive_blocks_count,
     fouls_committed_mask,
     live_event_mask,
@@ -139,16 +140,7 @@ def team_extra(events: pd.DataFrame, info: dict) -> pd.DataFrame:
             "fouls_won": int((fouls & events["team_id"].eq(opponent_id)).sum()),
             "yellow_cards": int((cards["yellow"] & mine).sum()),
             "red_cards": int((cards["red"] & mine).sum()),
-            # CornerAwarded is logged twice per corner: Successful on the side
-            # that won it, Unsuccessful on the side that conceded it. Counting
-            # both gave every match equal corners (11 each instead of 7 and 4).
-            "corners": int(
-                (
-                    types.eq("CornerAwarded")
-                    & mine
-                    & events["outcome"].astype(str).str.lower().eq("successful")
-                ).sum()
-            ),
+            "corners": corners_taken(events, team_id),
             "aerials": int(aerial_rows.sum()),
             "aerials_won": int((aerial_rows & won_row).sum()),
             "ground_duels": int(own_take_ons.sum() + their_take_ons.sum()),

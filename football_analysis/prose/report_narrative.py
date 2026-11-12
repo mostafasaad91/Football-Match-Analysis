@@ -634,9 +634,9 @@ def _defensive_activity(v: Visual, f: MatchFacts) -> list[str]:
         reverse=True,
     )[:2]
     out = [
-        f"{s.name} made {s.def_actions} defensive actions at an average height of "
-        f"{n1(s.def_action_avg_x)} up the pitch: {s.def_actions_high} in the attacking third, "
-        f"{s.def_actions_mid} in the middle and {s.def_actions_low} in its own. That distribution "
+        f"{s.name} made {s.def_actions} defensive actions: {s.def_actions_high} in the attacking third, "
+        f"{s.def_actions_mid} in the middle and {s.def_actions_low} in its own, and won the ball "
+        f"on average {s.ball_won_height_m:.0f} m from its own goal. That distribution "
         f"describes a "
         + (
             "high press"
@@ -968,8 +968,9 @@ def _set_pieces(v: Visual, f: MatchFacts) -> list[str]:
 @writes("defensive_shape", "How each side tried to get through that shape is the point of {next}.")
 def _defensive_shape(v: Visual, f: MatchFacts) -> list[str]:
     return [
-        f"Average height of defensive actions: {f.home.name} {n1(f.home.def_action_avg_x)}, "
-        f"{f.away.name} {n1(f.away.def_action_avg_x)}. Distribution by third — "
+        f"Average distance from their own goal at which the ball was won: {f.home.name} "
+        f"{f.home.ball_won_height_m:.0f} m, {f.away.name} {f.away.ball_won_height_m:.0f} m. "
+        f"Defensive actions by third — "
         f"{f.home.name} {f.home.def_actions_high} attacking / {f.home.def_actions_mid} middle / "
         f"{f.home.def_actions_low} defensive; {f.away.name} {f.away.def_actions_high} / "
         f"{f.away.def_actions_mid} / {f.away.def_actions_low}.",
