@@ -1658,6 +1658,24 @@ def corners_taken(events: pd.DataFrame, team_id: Any) -> int:
     return int(qualifiers.str.contains("CornerTaken", regex=False).sum())
 
 
+def positive_pass_xt(events: pd.DataFrame, team_id: Any) -> float:
+    """Threat one team created: the positive xT of its successful passes.
+
+    The statistics board's xT row (``LABEL_STATS_XT``), unrounded. It matches
+    the xT map's "total xT" -- positive successful passes only, not the raw net
+    of every event's xT change, which is the package total in xg.csv.
+    """
+    if events is None or events.empty or "xT" not in events.columns:
+        return 0.0
+    d = events[events["team_id"] == team_id]
+    if "is_pass" in d.columns:
+        d = d[(d["is_pass"].fillna(False) == True)]  # noqa: E712
+        if "outcome" in d.columns:
+            d = d[d["outcome"] == "Successful"]
+    xt = d["xT"].fillna(0)
+    return float(xt[xt > 0].sum())
+
+
 # ═════════════════════════════════════════════════════════════════════════════
 # Momentum, line height and compactness — all sampled in equal time windows
 # ═════════════════════════════════════════════════════════════════════════════
