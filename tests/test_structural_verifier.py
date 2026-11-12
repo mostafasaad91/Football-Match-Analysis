@@ -278,8 +278,9 @@ def test_a_bad_side_and_a_metric_facts_does_not_have_are_caught(package):
 def test_two_ids_sharing_one_label_are_caught(package, monkeypatch):
     from dataclasses import replace
 
-    twin = replace(SIDE_SPECS[1], key="shots_twin")
-    monkeypatch.setattr(structural, "SIDE_SPECS", [*SIDE_SPECS, twin])
+    twin = replace(SIDE_SPECS[1], key="shots_twin", alias_of="")
+    # check_package scans the whole registry, so the twin goes in there.
+    monkeypatch.setattr(structural, "SPECS", [*structural.SPECS, twin])
     found = [p for p in structural.check_package(package) if p.code == "label_duplicate"]
     assert found
     assert "shots_twin" in found[0].detail
@@ -287,6 +288,21 @@ def test_two_ids_sharing_one_label_are_caught(package, monkeypatch):
 
 def test_the_real_registry_has_no_duplicate_label_among_the_ids_facts_carries():
     assert structural.label_problems(SIDE_SPECS) == []
+    # Across the whole registry too: the older per-player keys that restate a
+    # facts id are declared aliases, so they may share its label; nothing else.
+    from football_analysis.metrics.metric_registry import SPECS
+
+    assert structural.label_problems(SPECS) == []
+
+
+def test_an_undeclared_second_measure_with_the_same_label_is_caught():
+    from dataclasses import replace
+
+    from football_analysis.metrics.metric_registry import SPECS
+
+    clash = replace(SPECS[0], key="not_xg_but_named_like_it", label="Expected goals", alias_of="")
+    found = structural.label_problems([*SPECS, clash])
+    assert any("Expected goals" in p.detail for p in found)
 
 
 @pytest.mark.parametrize(

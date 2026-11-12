@@ -39,7 +39,7 @@ from typing import NamedTuple
 import pandas as pd
 
 from football_analysis.metrics.facts import FACTS_NAME, SCHEMA, events_sha1, load_facts
-from football_analysis.metrics.metric_registry import METRICS, SIDE_SPECS, format_metric
+from football_analysis.metrics.metric_registry import METRICS, SIDE_SPECS, SPECS, format_metric
 from football_analysis.metrics.printed import PRINTED_NAME
 
 SIDES = ("home", "away")
@@ -104,6 +104,8 @@ def label_problems(specs) -> list[Problem]:
     """Registered ids that share a label: two measures wearing one name."""
     by_label: dict[str, list[str]] = {}
     for spec in specs:
+        if getattr(spec, "alias_of", ""):
+            continue  # a declared alias shares its target's label on purpose
         by_label.setdefault(spec.label, []).append(spec.key)
     return [
         Problem("label_duplicate", "", "", "", f"label {label!r} is worn by {', '.join(keys)}")
@@ -319,7 +321,7 @@ def check_package(folder: Path | str) -> list[Problem]:
         return [Problem("facts_unreadable", FACTS_NAME, "", "", "not a JSON object")]
 
     found = _facts_problems(folder, facts)
-    found += label_problems(SIDE_SPECS)
+    found += label_problems(SPECS)
 
     record = folder / PRINTED_NAME
     if not record.exists():
