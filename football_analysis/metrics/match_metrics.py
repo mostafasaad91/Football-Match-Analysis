@@ -1615,7 +1615,7 @@ LABEL_BALL_WINNING = "ball-winning actions"
 LABEL_POSSESSIONS_WON_BACK = "possessions won back"
 # The statistics-board xT is the positive value of passes and carries; the
 # package's xT total (xg.csv) is the net sum and "Sequence xT" is per possession.
-LABEL_STATS_XT = "Positive pass & carry xT"
+LABEL_STATS_XT = "Positive pass xT"
 
 PITCH_LENGTH_M = 105.0
 BALL_WON_ACTIONS = ("Tackle", "Interception", "BallRecovery")
@@ -1656,6 +1656,24 @@ def corners_taken(events: pd.DataFrame, team_id: Any) -> int:
     own = events[events["team_id"] == team_id]
     qualifiers = own.get("qualifier_names", pd.Series("", index=own.index)).astype(str)
     return int(qualifiers.str.contains("CornerTaken", regex=False).sum())
+
+
+def positive_pass_xt(events: pd.DataFrame, team_id: Any) -> float:
+    """Threat one team created: the positive xT of its successful passes.
+
+    The statistics board's xT row (``LABEL_STATS_XT``), unrounded. It matches
+    the xT map's "total xT" -- positive successful passes only, not the raw net
+    of every event's xT change, which is the package total in xg.csv.
+    """
+    if events is None or events.empty or "xT" not in events.columns:
+        return 0.0
+    d = events[events["team_id"] == team_id]
+    if "is_pass" in d.columns:
+        d = d[(d["is_pass"].fillna(False) == True)]  # noqa: E712
+        if "outcome" in d.columns:
+            d = d[d["outcome"] == "Successful"]
+    xt = d["xT"].fillna(0)
+    return float(xt[xt > 0].sum())
 
 
 # ═════════════════════════════════════════════════════════════════════════════
