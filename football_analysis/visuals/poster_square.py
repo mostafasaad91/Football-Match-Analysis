@@ -55,8 +55,13 @@ def _card(fig, rect, radius=0.012):
     return ax
 
 
-def _team_figures(events, xg, team_metrics, team_id, name):
-    """The numbers one side contributes to the page."""
+def _team_figures(events, xg, team_metrics, team_id, name, recorded=None):
+    """The numbers one side contributes to the page.
+
+    ``recorded`` is the side's block of facts.json; a number it holds is read
+    from it, otherwise it is computed from the frames as before.
+    """
+    recorded = recorded or {}
     shots = events[
         events["team_id"].eq(team_id)
         & _flag(events, "is_shot")
@@ -75,16 +80,25 @@ def _team_figures(events, xg, team_metrics, team_id, name):
         return default if np.isnan(value) else value
 
     outcome = shots.get("shot_whoscored_type", pd.Series("", index=shots.index)).astype(str)
+
+    def fact(metric, computed, cast=float):
+        value = recorded.get(metric)
+        return cast(computed if value is None else value)
+
     return {
-        "xG": float(pd.to_numeric(shots["xG"], errors="coerce").fillna(0).sum()),
-        "xGoT": pick(metric, "xGoT"),
-        "shots": int(len(shots)),
-        "on_target": int(outcome.isin(["Goal", "SavedShot"]).sum()),
-        "big_chances": int(pick(xg_row, "big_chances")),
-        "box_entries": int(pick(metric, "box_entries")),
-        "line_breaking": int(pick(metric, "line_breaking_completed")),
-        "line_breaking_tried": int(pick(metric, "line_breaking_passes")),
-        "field_tilt": pick(metric, "field_tilt"),
+        "xG": fact("xg", pd.to_numeric(shots["xG"], errors="coerce").fillna(0).sum()),
+        "xGoT": fact("xgot", pick(metric, "xGoT")),
+        "shots": fact("shots", len(shots), int),
+        "on_target": fact("on_target", outcome.isin(["Goal", "SavedShot"]).sum(), int),
+        "big_chances": fact("big_chances", pick(xg_row, "big_chances"), int),
+        "box_entries": fact("box_entries", pick(metric, "box_entries"), int),
+        "line_breaking": fact(
+            "line_breaking_completed", pick(metric, "line_breaking_completed"), int
+        ),
+        "line_breaking_tried": fact(
+            "line_breaking_attempted", pick(metric, "line_breaking_passes"), int
+        ),
+        "field_tilt": fact("field_tilt", pick(metric, "field_tilt")),
     }
 
 
@@ -94,9 +108,12 @@ def build_square_poster(events, xg, team_metrics, info, out_dir, allow_download=
     home_id, away_id = info["home_id"], info["away_id"]
     home_name, away_name = info["home_name"], info["away_name"]
     colours = {home_id: v.HOME, away_id: v.AWAY}
+    from football_analysis.metrics.facts import load_facts
+
+    sides = ((load_facts(out_dir) or {}).get("sides")) or {}
     figures = {
-        home_id: _team_figures(events, xg, team_metrics, home_id, home_name),
-        away_id: _team_figures(events, xg, team_metrics, away_id, away_name),
+        home_id: _team_figures(events, xg, team_metrics, home_id, home_name, sides.get("home")),
+        away_id: _team_figures(events, xg, team_metrics, away_id, away_name, sides.get("away")),
     }
 
     fig = plt.figure(figsize=(SIZE_IN, SIZE_IN), facecolor=v.BG)
