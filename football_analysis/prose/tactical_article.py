@@ -1312,7 +1312,7 @@ def _deserved(facts, extras: dict) -> list[str]:
         # The side's own xG total, not a sum of rounded parts: that printed
         # 2.23 here beside 2.22 everywhere else.
         total = side.xg or sum(v["xG"] for v in sit.values()) or 0.0
-        dead = sum(sit[s]["xG"] for s in ("Corner", "Free kick", "Throw-in"))
+        dead = sum(sit[s]["xG"] for s in ("Corner", "Free kick"))
         if total >= 0.3 and dead / total >= 0.4:
             lines.append(
                 f"{dead:.2f} of {side.name}'s {total:.2f} expected goals came from "
@@ -1409,16 +1409,35 @@ def _visual(out: Path, token: str, slug: str | None = None) -> list[Path]:
     return []
 
 
+def _load_package(out: Path):
+    from football_analysis.metrics.match_facts import load_match
+
+    facts = load_match(out)
+    events = pd.read_csv(out / "events.csv", encoding="utf-8-sig")
+    return facts, events, _Extras(facts, events)
+
+
+def package_headline(out_dir) -> tuple[str, str]:
+    """The article's title and standfirst for a package, as the article prints them.
+
+    The single entry point for "what is this match's headline": the article,
+    the Word file, the PDF and the story cover all take it from here, so they
+    cannot open on different sentences about one match.
+    """
+    from football_analysis.prose.prose_hygiene import clean
+
+    facts, _events, x = _load_package(Path(out_dir))
+    title, standfirst = headline(facts, x)
+    return clean(title), clean(standfirst)
+
+
 def build_tactical_article(out_dir, match_info, context=None):
     """The article, or None when the package lacks what it needs."""
-    from football_analysis.metrics.match_facts import load_match
     from football_analysis.prose.match_article import Article, Section, _cover_image
     from football_analysis.prose.prose_hygiene import clean
 
     out = Path(out_dir)
-    facts = load_match(out)
-    events = pd.read_csv(out / "events.csv", encoding="utf-8-sig")
-    x = _Extras(facts, events)
+    facts, events, x = _load_package(out)
     title, standfirst = headline(facts, x)
     home, away = facts.home, facts.away
 
