@@ -240,10 +240,10 @@ SIDE_SPECS = [
         format="{:.1f}",
     ),
     MetricSpec(
-        "xt_positive_pass_carry",
-        "Positive pass & carry xT",
+        "xt_positive_pass",
+        "Positive pass xT",
         "model units",
-        "Positive xT of the movements the statistics board counts.",
+        "Sum of the positive xT of successful passes (carries are not counted); the figure the statistics board prints.",
         "local zone model",
         format="{:.1f}",
     ),

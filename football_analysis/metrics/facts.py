@@ -135,7 +135,7 @@ def _side_facts(
         "penalty_xg": set_piece_breakdown(events, team_id)["penalty"]["xG"],
         "corners_taken": corners_taken(events, team_id),
         "xt_net_sequence": _cell(row, "xT"),
-        "xt_positive_pass_carry": positive_pass_xt(events, team_id),
+        "xt_positive_pass": positive_pass_xt(events, team_id),
         "progressive_passes": adv["progressive_passes"],
         "line_breaking_completed": adv["line_breaking_completed"],
         "line_breaking_attempted": adv["line_breaking_passes"],

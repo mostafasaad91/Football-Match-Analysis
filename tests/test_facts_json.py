@@ -45,7 +45,7 @@ SIDE_IDS = (
     "penalty_xg",
     "corners_taken",
     "xt_net_sequence",
-    "xt_positive_pass_carry",
+    "xt_positive_pass",
     "progressive_passes",
     "line_breaking_completed",
     "line_breaking_attempted",
@@ -148,7 +148,7 @@ def test_values_are_the_single_definitions_own_answers(facts, frames):
         assert got["dead_ball_goals"] == dead["goals"]
         assert got["dead_ball_shots"] == dead["shots"]
         assert got["penalty_xg"] == set_piece_breakdown(events, tid)["penalty"]["xG"]
-        assert got["xt_positive_pass_carry"] == positive_pass_xt(events, tid)
+        assert got["xt_positive_pass"] == positive_pass_xt(events, tid)
 
         adv = advanced[side]
         for fact, source in (

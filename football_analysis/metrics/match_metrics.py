@@ -1615,7 +1615,7 @@ LABEL_BALL_WINNING = "ball-winning actions"
 LABEL_POSSESSIONS_WON_BACK = "possessions won back"
 # The statistics-board xT is the positive value of passes and carries; the
 # package's xT total (xg.csv) is the net sum and "Sequence xT" is per possession.
-LABEL_STATS_XT = "Positive pass & carry xT"
+LABEL_STATS_XT = "Positive pass xT"
 
 PITCH_LENGTH_M = 105.0
 BALL_WON_ACTIONS = ("Tackle", "Interception", "BallRecovery")

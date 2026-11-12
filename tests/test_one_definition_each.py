@@ -141,7 +141,7 @@ def test_match_facts_and_extra_stats_use_the_same_corner_count(sample_package_di
 
 # ── D: the statistics-board xT label ───────────────────────────────────
 def test_the_statistics_board_names_its_xt_precisely():
-    assert mm.LABEL_STATS_XT == "Positive pass & carry xT"
+    assert mm.LABEL_STATS_XT == "Positive pass xT"
     assert mm.LABEL_STATS_XT not in ("xT", "Pass xT")
     import inspect
 
