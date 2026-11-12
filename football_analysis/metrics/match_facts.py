@@ -24,6 +24,7 @@ import pandas as pd
 
 from football_analysis.metrics.match_metrics import is_set_piece_shot
 from football_analysis.metrics.facts import load_facts
+from football_analysis.metrics import printed
 
 # Pitch thirds and the box, in the 0-100 coordinates the package stores.
 THIRD = 100.0 / 3.0
@@ -367,7 +368,7 @@ def load_match(directory: str | Path) -> MatchFacts:
         _fill_from_routes(side, routes)
         _fill_from_spells(side, spells)
         _fill_players(side, players, sequences, events)
-    _fill_from_facts_json(sides, load_facts(out))
+    _fill_from_facts_json(sides, load_facts(out), out)
 
     facts = MatchFacts(
         directory=out,
@@ -416,6 +417,7 @@ _FACTS_JSON_FIELDS: dict[str, tuple[str, type]] = {
     "ball_won_height_m": ("ball_winning_height_m", float),
     "progressive_passes": ("progressive_passes", int),
 }
+ARTICLE_NAME = "match_article.md"
 _FACTS_JSON_FUNNEL = (
     "funnel_possessions",
     "funnel_final_third",
@@ -425,23 +427,35 @@ _FACTS_JSON_FUNNEL = (
 )
 
 
-def _fill_from_facts_json(sides: dict[str, Side], facts: dict | None) -> None:
+def _fill_from_facts_json(
+    sides: dict[str, Side], facts: dict | None, directory: Path | None = None
+) -> None:
     """Overwrite the Side figures that facts.json records, when it exists.
 
     A package without facts.json keeps whatever the CSV fills computed. A value
     the record holds as null is left as computed rather than turned into zero.
+
+    These are the article's numbers, so while a build of ``directory`` is
+    recording what each artefact printed, each one read here is noted for
+    ``match_article.md`` (printed_metrics.json).
     """
     if not facts:
         return
+    note = directory is not None and printed.is_active(directory)
     for key, side in sides.items():
         record = (facts.get("sides") or {}).get(key) or {}
         for attribute, (metric, cast) in _FACTS_JSON_FIELDS.items():
             value = record.get(metric)
             if value is not None:
                 setattr(side, attribute, cast(value))
+                if note:
+                    printed.record(ARTICLE_NAME, metric, key, value)
         funnel = [record.get(metric) for metric in _FACTS_JSON_FUNNEL]
         if all(value is not None for value in funnel):
             side.funnel = tuple(int(value) for value in funnel)
+            if note:
+                for metric, value in zip(_FACTS_JSON_FUNNEL, funnel):
+                    printed.record(ARTICLE_NAME, metric, key, value)
 
 
 def _fill_from_xg(side: Side, xg: pd.DataFrame) -> None:

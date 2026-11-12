@@ -29,6 +29,7 @@ from matplotlib.font_manager import FontProperties
 from matplotlib.patches import Ellipse, FancyBboxPatch, PathPatch, Polygon
 from matplotlib.textpath import TextPath
 
+from football_analysis.metrics import printed
 from football_analysis.visuals import crests
 from football_analysis.visuals.typography import display, display_family
 from football_analysis.visuals.visualization_components import (
@@ -377,7 +378,10 @@ class Cover:
         """facts.json's value of ``metric`` for the side, else ``computed``."""
         side = "home" if team_id == self.hid else "away"
         recorded = (((self.facts or {}).get("sides") or {}).get(side) or {}).get(metric)
-        return computed if recorded is None else recorded
+        if recorded is None:
+            return computed
+        printed.pend(metric, side, recorded)
+        return recorded
 
     # ── the cards ──────────────────────────────────────────────────────
     def cards(self, fig, ax, y):
@@ -606,6 +610,7 @@ class Cover:
             ha="right",
             va="center",
         )
+        printed.attach(Path(path).name)
         fig.savefig(path, dpi=DPI, facecolor=BG_DARK)
         plt.close(fig)
         return path
@@ -628,7 +633,10 @@ def build_cover_art(
             standfirst,
             facts=load_facts(out_dir),
         )
-        return cover.render(Path(out_dir) / COVER_NAME)
+        printed.discard_pending()
+        rendered = cover.render(Path(out_dir) / COVER_NAME)
+        printed.flush(out_dir)
+        return rendered
     except Exception as error:  # a cover is never worth a failed package
         print(f"  ! cover art not drawn — {type(error).__name__}: {error}")
         return None

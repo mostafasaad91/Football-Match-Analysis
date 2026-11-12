@@ -18,6 +18,7 @@ import numpy as np
 import pandas as pd
 from matplotlib.patches import FancyBboxPatch, Rectangle
 
+from football_analysis.metrics import printed
 from football_analysis.visuals import crests
 from football_analysis.visuals.typography import display
 
@@ -55,11 +56,12 @@ def _card(fig, rect, radius=0.012):
     return ax
 
 
-def _team_figures(events, xg, team_metrics, team_id, name, recorded=None):
+def _team_figures(events, xg, team_metrics, team_id, name, recorded=None, side=None):
     """The numbers one side contributes to the page.
 
-    ``recorded`` is the side's block of facts.json; a number it holds is read
-    from it, otherwise it is computed from the frames as before.
+    ``recorded`` is the side's block of facts.json (``side`` says which); a number
+    it holds is read from it, otherwise it is computed from the frames as before.
+    Each one read from it is noted for printed_metrics.json.
     """
     recorded = recorded or {}
     shots = events[
@@ -81,8 +83,10 @@ def _team_figures(events, xg, team_metrics, team_id, name, recorded=None):
 
     outcome = shots.get("shot_whoscored_type", pd.Series("", index=shots.index)).astype(str)
 
-    def fact(metric, computed, cast=float):
+    def fact(metric, computed, cast=float, printed_on_page=True):
         value = recorded.get(metric)
+        if value is not None and side and printed_on_page:
+            printed.pend(metric, side, value)
         return cast(computed if value is None else value)
 
     return {
@@ -96,7 +100,7 @@ def _team_figures(events, xg, team_metrics, team_id, name, recorded=None):
             "line_breaking_completed", pick(metric, "line_breaking_completed"), int
         ),
         "line_breaking_tried": fact(
-            "line_breaking_attempted", pick(metric, "line_breaking_passes"), int
+            "line_breaking_attempted", pick(metric, "line_breaking_passes"), int, False
         ),
         "field_tilt": fact("field_tilt", pick(metric, "field_tilt")),
     }
@@ -111,9 +115,14 @@ def build_square_poster(events, xg, team_metrics, info, out_dir, allow_download=
     from football_analysis.metrics.facts import load_facts
 
     sides = ((load_facts(out_dir) or {}).get("sides")) or {}
+    printed.discard_pending()
     figures = {
-        home_id: _team_figures(events, xg, team_metrics, home_id, home_name, sides.get("home")),
-        away_id: _team_figures(events, xg, team_metrics, away_id, away_name, sides.get("away")),
+        home_id: _team_figures(
+            events, xg, team_metrics, home_id, home_name, sides.get("home"), "home"
+        ),
+        away_id: _team_figures(
+            events, xg, team_metrics, away_id, away_name, sides.get("away"), "away"
+        ),
     }
 
     fig = plt.figure(figsize=(SIZE_IN, SIZE_IN), facecolor=v.BG)
@@ -418,6 +427,8 @@ def build_square_poster(events, xg, team_metrics, info, out_dir, allow_download=
     fig.text(0.95, 0.022, "MOSTAFA SAAD", color=v.MUTED, ha="right", **display(13))
 
     out = Path(out_dir) / FILENAME
+    printed.attach(FILENAME)
     fig.savefig(out, dpi=DPI, facecolor=v.BG)
     plt.close(fig)
+    printed.flush(out_dir)
     return out

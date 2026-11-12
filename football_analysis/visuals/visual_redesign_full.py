@@ -10,6 +10,7 @@ import math
 import os
 
 from football_analysis.metrics.frame_values import surname as _surname
+from football_analysis.metrics import printed
 import re
 import shutil
 from pathlib import Path
@@ -347,6 +348,9 @@ def configure_match(match_info: dict, output_dir: Path | str) -> None:
     MATCH_KEY = OUT.name
     TEAM_COLOR = {HOME_ID: HOME, AWAY_ID: AWAY}
     TEAM_NAME = {HOME_ID: HOME_NAME, AWAY_ID: AWAY_NAME}
+    # A new build of this folder: start the record of which facts each artefact
+    # prints (printed_metrics.json) afresh.
+    printed.begin(OUT)
 
     # Shared sample helpers draw comparison pages and headers from their own
     # module globals, so update them at the same configuration boundary.
@@ -381,7 +385,11 @@ def _fact(team_id, metric: str, computed):
     """
     side = "home" if team_id == HOME_ID else "away"
     recorded = (((FACTS or {}).get("sides") or {}).get(side) or {}).get(metric)
-    return computed if recorded is None else recorded
+    if recorded is None:
+        return computed
+    # Held for the board being drawn; save() names it (printed_metrics.json).
+    printed.pend(metric, side, recorded)
+    return recorded
 
 
 def use_package_facts() -> None:
@@ -649,6 +657,7 @@ def side_rows(
 
 
 def save(fig, filename: str) -> Path:
+    printed.attach(filename)
     if not getattr(fig, "_amoled_header_applied", False):
         candidates = []
         for item in fig.texts:
@@ -7978,7 +7987,7 @@ def generate_match_package(
     team_metrics, player_metrics = prepared.team_metrics, prepared.player_metrics
     events.to_csv(OUT / "events.csv", index=False, encoding="utf-8-sig")
     if clean:
-        for pattern in ("*.png", "*.pdf", "board_text.json"):
+        for pattern in ("*.png", "*.pdf", "board_text.json", printed.PRINTED_NAME):
             for old in OUT.glob(pattern):
                 old.unlink(missing_ok=True)
         for generated_dir in (OUT / "player_radars", OUT / "comparisons"):
@@ -8111,7 +8120,10 @@ def generate_match_package(
     paths = sorted({path.resolve() for path in paths}, key=lambda path: path.name)
     from football_analysis.visuals.visual_numbering import number_visuals
 
-    paths = number_visuals(paths, OUT, events.attrs.get("chart_contracts", {}))
+    renumbered = number_visuals(paths, OUT, events.attrs.get("chart_contracts", {}))
+    # The boards were recorded under the names they were saved with.
+    printed.rename({a.name: b.name for a, b in zip(paths, renumbered) if a.name != b.name})
+    paths = renumbered
     catalog = build_catalog(paths)
     # The article PDF is the publication. The board-by-board report used to be
     # rendered here first and then overwritten by the article: a full PDF built
@@ -8186,6 +8198,7 @@ def generate_match_package(
     article = build_match_article(
         events, xg, team_metrics, player_metrics, match_info, OUT, players
     )
+    printed.flush(OUT)
     if not pdf.exists():
         print("  ! article PDF missing — writing the board-by-board report in its place")
         pdf = build_pdf(paths, events, xg, team_metrics, player_metrics)
