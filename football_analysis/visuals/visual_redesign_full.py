@@ -315,7 +315,8 @@ def configure_match(match_info: dict, output_dir: Path | str) -> None:
     Production calls now configure the same renderer from parsed match data,
     so every fixture receives the new identity rather than the legacy path.
     """
-    global OUT, MATCH_KEY, MATCH_SCORE
+    global OUT, MATCH_KEY, MATCH_SCORE, FACTS
+    FACTS = None
     global HOME_ID, AWAY_ID, HOME_NAME, AWAY_NAME, HOME, AWAY
     global TEAM_COLOR, TEAM_NAME
 
@@ -361,6 +362,34 @@ def configure_match(match_info: dict, output_dir: Path | str) -> None:
     base.MATCH_KEY = MATCH_KEY
     base.OUT_DIR = OUT
     base.COMPARE_DIR = OUT / "comparisons"
+
+
+# The package's facts record (facts.json), set once per package build by
+# generate_match_package and cleared by configure_match, so a board never reads
+# a record left over from another match. None means "no record": every board then
+# computes its numbers from the events as before.
+FACTS: dict | None = None
+
+
+def _fact(team_id, metric: str, computed):
+    """facts.json's value of ``metric`` for the side, else ``computed``.
+
+    A board states a number the record also holds (the title's shot count, the
+    KPI's xG); it reads the record so the board, the article and the story slides
+    quote one figure. Where the record is missing, or has no value for the id (an
+    older package), the board's own count stands.
+    """
+    side = "home" if team_id == HOME_ID else "away"
+    recorded = (((FACTS or {}).get("sides") or {}).get(side) or {}).get(metric)
+    return computed if recorded is None else recorded
+
+
+def use_package_facts() -> None:
+    """Read facts.json from the configured package folder into ``FACTS``."""
+    global FACTS
+    from football_analysis.metrics.facts import load_facts
+
+    FACTS = load_facts(OUT)
 
 
 def as_bool(series: pd.Series) -> pd.Series:
@@ -972,6 +1001,9 @@ def shot_map(events, xg, team_id, number):
     shots["xG"] = pd.to_numeric(shots["xG"], errors="coerce").fillna(0).clip(lower=0)
     _n, _xg = len(shots), float(shots["xG"].sum())
     _goals = int(as_bool(shots.get("is_goal", pd.Series(False, index=shots.index))).sum())
+    _n = int(_fact(team_id, "shots", _n))
+    _xg = float(_fact(team_id, "xg", _xg))
+    _goals = int(_fact(team_id, "goals", _goals))
     fig, pitch, side = pitch_axes(
         f"{TEAM_NAME[team_id]}: {_n} {'shot' if _n == 1 else 'shots'} worth {_xg:.2f} xG, "
         f"{_goals} {'goal' if _goals == 1 else 'goals'}",
@@ -1075,13 +1107,16 @@ def shot_map(events, xg, team_id, number):
     kpi_bottom = side_kpis(
         side,
         [
-            ("Shots", f"{len(shots)}"),
-            ("xG", f"{float(xr.get('xG', 0)):.2f}"),
+            ("Shots", f"{_n}"),
+            ("xG", f"{float(_fact(team_id, 'xg', xr.get('xG', 0))):.2f}"),
             ("xG / shot", f"{float(xr.get('xG_per_shot', 0)):.3f}"),
             # Counted from the shots drawn on this board, so the card agrees with
             # the legend and with the goal-frame split under it. The provider's
             # own tally, used elsewhere, can file a block as a shot on target.
-            ("On target", f"{int(outcome.isin(['Goal', 'SavedShot']).sum())}"),
+            (
+                "On target",
+                f"{int(_fact(team_id, 'on_target', outcome.isin(['Goal', 'SavedShot']).sum()))}",
+            ),
         ],
     )
 
@@ -3292,10 +3327,11 @@ def defensive_activity(events, team_id, number):
     )
     colour = _team_mark_color(team_id)
     fig = plt.figure(figsize=(14, 10), facecolor=BG)
-    won_height = defensive_height_m(events, team_id)
+    won_height = float(_fact(team_id, "ball_winning_height_m", defensive_height_m(events, team_id)))
+    n_won = int(_fact(team_id, "ball_winning_actions", len(won)))
     base.amoled_header(
         fig,
-        f"{TEAM_NAME[team_id]} made {len(won)} {LABEL_BALL_WINNING}, on average {won_height:.0f} m from their goal",
+        f"{TEAM_NAME[team_id]} made {n_won} {LABEL_BALL_WINNING}, on average {won_height:.0f} m from their goal",
         "Defensive activity · left: ball won · right: attack only stopped · shading = where most happened",
         active_team=TEAM_NAME[team_id],
     )
@@ -3924,7 +3960,8 @@ def box_entries(events, team_id, number):
     shot_ids = set(possessions.loc[possessions["shots"].fillna(0) > 0, "possession_id"])
     led_to_shot = possession_ids_for(annotated, events, frame.index).isin(shot_ids)
     # The title states the finding; the description moved to the subtitle.
-    n_entries, n_shot = len(frame), int(led_to_shot.sum())
+    n_entries = int(_fact(team_id, "box_entries", len(frame)))
+    n_shot = int(_fact(team_id, "box_entries_to_shot", int(led_to_shot.sum())))
     fig, pitch, side = pitch_axes(
         f"{TEAM_NAME[team_id]} got into the box {n_entries} "
         f"{'time' if n_entries == 1 else 'times'} · {n_shot} led to a shot",
@@ -4022,7 +4059,8 @@ def high_regains(events, team_id, number):
         .map(_pos.set_index("possession_id")["shots"])
         .fillna(0)
     )
-    n_regains, n_shot = len(frame), int((_shots > 0).sum())
+    n_regains = int(_fact(team_id, "high_regains", len(frame)))
+    n_shot = int(_fact(team_id, "high_regains_to_shot", int((_shots > 0).sum())))
     fig, pitch, side = pitch_axes(
         f"{TEAM_NAME[team_id]} won the ball back high {n_regains} "
         f"{'time' if n_regains == 1 else 'times'} · {n_shot} led to a shot",
@@ -4119,10 +4157,11 @@ def high_regains(events, team_id, number):
     side_kpis(
         side,
         [
-            ("High regains", str(len(frame))),
+            ("High regains", str(n_regains)),
             (
                 "Led to a shot",
-                f"{int((outcome == 'shot').sum())} · {float(xg_after[outcome == 'shot'].sum()):.2f} xG",
+                f"{n_shot} · "
+                f"{float(_fact(team_id, 'high_regain_xg', xg_after[outcome == 'shot'].sum())):.2f} xG",
             ),
             ("Reached the box only", str(int((outcome == "box").sum()))),
             ("Nothing followed", str(int((outcome == "none").sum()))),
@@ -7966,12 +8005,14 @@ def generate_match_package(
         encoding="utf-8",
     )
     # The match's facts record: every per-match number at full precision, from
-    # the same prepared frames the boards read. Nothing reads it yet; a failure
-    # here is reported but must not cost the package its boards.
+    # the same prepared frames the boards read. The boards, cover, poster and article
+    # read it; a failure here is reported and they fall back to computing.
     try:
         from football_analysis.metrics.facts import write_facts
 
         write_facts(prepared, OUT)
+        # Written before any board is drawn: the boards read it.
+        use_package_facts()
     except Exception as exc:
         print(f"  ! facts.json was not written: {exc!r}")
     # A fingerprint of the raw events. WhoScored revises events after a match,

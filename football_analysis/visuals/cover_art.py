@@ -132,8 +132,10 @@ def _watermark(fig, team_id, x, y, width, alpha):
 
 
 class Cover:
-    def __init__(self, events, xg, info, home_color, away_color, headline, standfirst):
+    def __init__(self, events, xg, info, home_color, away_color, headline, standfirst, facts=None):
         self.info = info
+        # The package's facts record (facts.json); None computes from the frames.
+        self.facts = facts
         self.hid, self.aid = info.get("home_id"), info.get("away_id")
         self.hname, self.aname = str(info.get("home_name")), str(info.get("away_name"))
         self.hc, self.ac = home_color, away_color
@@ -371,6 +373,12 @@ class Cover:
             fontweight="bold",
         )
 
+    def fact(self, team_id, metric, computed):
+        """facts.json's value of ``metric`` for the side, else ``computed``."""
+        side = "home" if team_id == self.hid else "away"
+        recorded = (((self.facts or {}).get("sides") or {}).get(side) or {}).get(metric)
+        return computed if recorded is None else recorded
+
     # ── the cards ──────────────────────────────────────────────────────
     def cards(self, fig, ax, y):
         sh, sa = (
@@ -378,14 +386,23 @@ class Cover:
             self.shots[self.shots["team_id"] == self.aid],
         )
         big = lambda s: int(_truthy(s["big_chance"]).sum()) if "big_chance" in s.columns else 0  # noqa: E731
+        hid, aid = self.hid, self.aid
         items = [
             (
                 "EXPECTED GOALS",
-                f"{self.xg.get(self.hname, 0):.2f}",
-                f"{self.xg.get(self.aname, 0):.2f}",
+                f"{float(self.fact(hid, 'xg', self.xg.get(self.hname, 0))):.2f}",
+                f"{float(self.fact(aid, 'xg', self.xg.get(self.aname, 0))):.2f}",
             ),
-            ("SHOTS", f"{len(sh)}", f"{len(sa)}"),
-            ("BIG CHANCES", f"{big(sh)}", f"{big(sa)}"),
+            (
+                "SHOTS",
+                f"{int(self.fact(hid, 'shots', len(sh)))}",
+                f"{int(self.fact(aid, 'shots', len(sa)))}",
+            ),
+            (
+                "BIG CHANCES",
+                f"{int(self.fact(hid, 'big_chances', big(sh)))}",
+                f"{int(self.fact(aid, 'big_chances', big(sa)))}",
+            ),
         ]
         w, gap, hgt = 0.27, 0.025, 0.078
         glass = (0, 0, 0, 0.04) if IS_LIGHT_THEME else (1, 1, 1, 0.05)
@@ -599,7 +616,18 @@ def build_cover_art(
 ) -> Path | None:
     """Render the cover into ``out_dir``; None if anything it needs is missing."""
     try:
-        cover = Cover(events, xg, info, home_color, away_color, headline, standfirst)
+        from football_analysis.metrics.facts import load_facts
+
+        cover = Cover(
+            events,
+            xg,
+            info,
+            home_color,
+            away_color,
+            headline,
+            standfirst,
+            facts=load_facts(out_dir),
+        )
         return cover.render(Path(out_dir) / COVER_NAME)
     except Exception as error:  # a cover is never worth a failed package
         print(f"  ! cover art not drawn — {type(error).__name__}: {error}")
