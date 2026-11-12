@@ -50,7 +50,19 @@ def _truthy(s: pd.Series) -> pd.Series:
 
 
 class Story:
-    def __init__(self, events, xg, info, out_dir, home_color, away_color, score, competition, date):
+    def __init__(
+        self,
+        events,
+        xg,
+        info,
+        out_dir,
+        home_color,
+        away_color,
+        score,
+        competition,
+        date,
+        facts=None,
+    ):
         self.e = events
         self.xg = xg
         self.info = info
@@ -61,6 +73,38 @@ class Story:
         self.score = score
         self.competition = competition
         self.date = date
+        # The package's facts record (facts.json). Every number below that has an
+        # id in it is read from there; None (an older package) keeps the old
+        # computation from the events.
+        self.facts = facts
+
+    # ── the facts record ────────────────────────────────────────────────
+    def fact(self, side: str, metric: str):
+        """facts.json's value of ``metric`` for ``side`` ("home"/"away"), or None."""
+        return _recorded(self, side, metric)
+
+    def side_of(self, tid) -> str:
+        return "home" if tid == self.hid else "away"
+
+    def vaep_table(self, players) -> pd.DataFrame:
+        """Players by VAEP, highest first: facts.json's, else computed from the events."""
+        recorded = (self.facts or {}).get("players") or {}
+        rows = [
+            {
+                "player": name,
+                "team_id": p.get("team_id"),
+                "vaep": float(p["vaep"]),
+                "minutes": p.get("minutes"),
+            }
+            for name, p in recorded.items()
+            if p.get("vaep") is not None
+        ]
+        if rows:
+            table = pd.DataFrame(rows).sort_values("vaep", ascending=False, kind="stable")
+            return table.reset_index(drop=True)
+        from football_analysis.metrics.vaep import load_model, player_vaep
+
+        return player_vaep(self.e, players) if load_model() is not None else pd.DataFrame()
 
     # ── chrome ─────────────────────────────────────────────────────────
     def page(self, number: int, kicker: str, headline: str):
@@ -202,11 +246,7 @@ class Story:
         ax.set_xlabel("Minute", color=TEXT_DIM, fontsize=13)
         ax.set_ylabel("Cumulative xG", color=TEXT_DIM, fontsize=13)
         ax.grid(axis="y", color=GRID_COL, lw=0.8)
-        xg = (
-            {str(r["team"]): float(r["xG"]) for _, r in self.xg.iterrows()}
-            if "team" in self.xg
-            else {}
-        )
+        xg = _team_xg(self)
         xp = extras.get("expected_points", {})
         ctl = extras.get("game_control", {})
         self.stat(fig, MARGIN, 0.19, "Expected goals", xg.get(self.hname, 0), xg.get(self.aname, 0))
@@ -307,7 +347,8 @@ class Story:
         counts, lanes = {}, {}
         for tid in (self.hid, self.aid):
             own = self.e[mask & (self.e["team_id"] == tid)]
-            counts[tid] = len(own)
+            recorded = self.fact(self.side_of(tid), "box_entries")
+            counts[tid] = int(recorded) if recorded is not None else len(own)
             y = pd.to_numeric(own["y"], errors="coerce")
             lanes[tid] = pd.Series(
                 np.where(y < 33.3, "right", np.where(y > 66.7, "left", "centre"))
@@ -315,7 +356,7 @@ class Story:
         leader = self.hid if counts[self.hid] >= counts[self.aid] else self.aid
         lname = self.hname if leader == self.hid else self.aname
         top_lane = lanes[leader].idxmax() if len(lanes[leader]) else "centre"
-        share = lanes[leader].max() / max(counts[leader], 1)
+        share = lanes[leader].max() / max(int(lanes[leader].sum()), 1)
         fig = self.page(
             2,
             "How they attacked",
@@ -345,10 +386,12 @@ class Story:
                         alpha=0.95 if hit else 0.65,
                     ),
                 )
+            to_shot = self.fact(self.side_of(tid), "box_entries_to_shot")
+            to_shot = int(to_shot) if to_shot is not None else int(led.sum())
             fig.text(
                 x0,
                 0.80,
-                f"{name.upper()}  ·  {counts[tid]} ENTRIES  ·  {int(led.sum())} → SHOT",
+                f"{name.upper()}  ·  {counts[tid]} ENTRIES  ·  {to_shot} → SHOT",
                 color=colour,
                 fontsize=12,
                 fontweight="bold",
@@ -366,11 +409,20 @@ class Story:
         # the article's funnel paragraph. This slide used its own rules (18
         # "reached the final third" beside 36 on the board) and so contradicted
         # the package it summarises.
-        from football_analysis.metrics.match_insights import possession_observations, stage_counts
+        stage_ids = ("funnel_possessions", "funnel_final_third", "funnel_box", "funnel_shot")
+        stages = {side: [self.fact(side, m) for m in stage_ids] for side in ("home", "away")}
+        if any(v is None for values in stages.values() for v in values):
+            from football_analysis.metrics.match_insights import (
+                possession_observations,
+                stage_counts,
+            )
 
-        _actions, observed = possession_observations(self.e)
-        home_stages = stage_counts(observed, self.hid)
-        away_stages = stage_counts(observed, self.aid)
+            _actions, observed = possession_observations(self.e)
+            stages = {
+                "home": stage_counts(observed, self.hid),
+                "away": stage_counts(observed, self.aid),
+            }
+        home_stages, away_stages = stages["home"], stages["away"]
         labels = (
             "Possessions",
             "Reached final third",
@@ -391,11 +443,17 @@ class Story:
             "Throw-in": 0.34,
             "Penalty": 0.25,
         }
-        team_xg = (
-            {str(r["team"]): float(r["xG"]) for _, r in self.xg.iterrows()}
-            if "team" in self.xg
-            else {}
+        team_xg = _team_xg(self)
+        # Fix the x range before drawing, so a label can be measured against
+        # the segment it names (the axis used to autoscale after the loop).
+        reach = max(
+            max(
+                sum(extras[k]["xg_by_situation"][name]["xG"] for name in shades),
+                team_xg.get(self.hname if k == "home" else self.aname, 0.0),
+            )
+            for k in ("home", "away")
         )
+        ax.set_xlim(0, max(reach, 0.1) * 1.22)
         for j, (key, colour) in enumerate((("home", self.hc), ("away", self.ac))):
             left = 0.0
             sit = extras[key]["xg_by_situation"]
@@ -413,17 +471,32 @@ class Story:
                     edgecolor=BG_DARK,
                     lw=1.5,
                 )
-                if v >= 0.4:  # narrow segments stay unlabelled rather than crowd each other
-                    ax.text(
-                        left + v / 2,
-                        1 - j,
-                        label.split()[0],
-                        ha="center",
-                        va="center",
-                        fontsize=9.5,
-                        color="#111111" if _light(colour) else "white",
-                        fontweight="bold",
+                # A segment is named only when its name fits inside it:
+                # three neighbouring 0.4-xG segments each cleared the old
+                # bar and printed "CountCornerPenalty" over one another.
+                name = ax.text(
+                    left + v / 2,
+                    1 - j,
+                    label.split()[0],
+                    ha="center",
+                    va="center",
+                    fontsize=9.5,
+                    color="#111111" if _light(colour) else "white",
+                    fontweight="bold",
+                )
+                try:
+                    fig.canvas.draw()
+                    renderer = fig.canvas.get_renderer()
+                    text_w = name.get_window_extent(renderer).width
+                    seg = (
+                        ax.transData.transform((left + v, 0))[0]
+                        - ax.transData.transform((left, 0))[0]
                     )
+                    if text_w + 6 > seg:
+                        name.remove()
+                except Exception:
+                    if v < 0.4:
+                        name.remove()
                 left += v
             # The total is the side's xG as every other page states it: the
             # situation parts summed to 1.39 beside a 1.38 on the cover.
@@ -432,9 +505,12 @@ class Story:
         ax.set_yticks([1, 0])
         ax.set_yticklabels([self.hname, self.aname], color=TEXT_MAIN, fontsize=12)
         ax.set_xlabel("expected goals by situation", color=TEXT_DIM, fontsize=10.5)
-        ax.set_xlim(0, ax.get_xlim()[1] * 1.18)
         # Row 3: the numbers behind it.
         tm = team_advanced_metrics(self.e, {"home_id": self.hid, "away_id": self.aid})
+        progressive = {}
+        for side in ("home", "away"):
+            recorded = self.fact(side, "progressive_passes")
+            progressive[side] = recorded if recorded is not None else tm[side]["progressive_passes"]
         self.section(fig, MARGIN, 0.225, "The numbers behind it")
         self.mirror_bars(
             fig,
@@ -442,8 +518,8 @@ class Story:
             [
                 (
                     "Progressive passes",
-                    tm["home"]["progressive_passes"],
-                    tm["away"]["progressive_passes"],
+                    progressive["home"],
+                    progressive["away"],
                 ),
                 (
                     "Deep completions",
@@ -467,9 +543,12 @@ class Story:
             return p / a if a else float("nan")
 
         h, a = extras["home"]["ppda_timeline"], extras["away"]["ppda_timeline"]
-        fig = self.page(
-            3, "Without the ball", _press_headline(self.hname, self.aname, overall(h), overall(a))
-        )
+        # The headline PPDA is the record's match figure; the timeline's bins
+        # (which have no id) only draw the line chart.
+        hp, ap = self.fact("home", "ppda"), self.fact("away", "ppda")
+        if hp is None or ap is None:
+            hp, ap = overall(h), overall(a)
+        fig = self.page(3, "Without the ball", _press_headline(self.hname, self.aname, hp, ap))
         # Row 1: pressing through the match.
         self.section(fig, MARGIN, 0.80, "Pressing through the match  ·  higher = more pressing")
         ax = fig.add_axes([MARGIN + 0.05, 0.605, 1 - 2 * MARGIN - 0.07, 0.175])
@@ -520,10 +599,14 @@ class Story:
                         alpha=alpha,
                         zorder=4,
                     )
+            n_regains = self.fact(self.side_of(tid), "high_regains")
+            n_regains = int(n_regains) if n_regains is not None else len(regains)
+            n_shot = self.fact(self.side_of(tid), "high_regains_to_shot")
+            n_shot = int(n_shot) if n_shot is not None else int((shots > 0).sum())
             fig.text(
                 x0,
                 0.548,
-                f"{name.upper()}  ·  {len(regains)} HIGH REGAINS  ·  {int((shots > 0).sum())} → SHOT",
+                f"{name.upper()}  ·  {n_regains} HIGH REGAINS  ·  {n_shot} → SHOT",
                 color=colour,
                 fontsize=12,
                 fontweight="bold",
@@ -561,10 +644,9 @@ class Story:
         )
         return self.save(fig, "story_03_press.png")
 
-    def players(self, players: pd.DataFrame | None) -> Path:
-        from football_analysis.metrics.vaep import load_model, player_vaep
-
-        table = player_vaep(self.e, players) if load_model() is not None else pd.DataFrame()
+    def players(self, players: pd.DataFrame | None, table: pd.DataFrame | None = None) -> Path:
+        if table is None:
+            table = self.vaep_table(players)
         top = table.iloc[0] if len(table) else None
         headline = (
             f"{surname(str(top['player']))} added the most value: {top['vaep']:+.2f} goals on VAEP"
@@ -655,7 +737,7 @@ class Story:
                 ],
             ),
         ]
-        sp = (extras["home"]["set_pieces"], extras["away"]["set_pieces"])
+        sp = (_set_pieces(self, extras, "home"), _set_pieces(self, extras, "away"))
         total_sp = max(sp[0]["set_piece_xg"] + sp[1]["set_piece_xg"], 0.01)
         set_piece_mini = (
             "Set-piece xG",
@@ -797,6 +879,41 @@ class Story:
         return self.save(fig, "story_05_takeaways.png")
 
 
+def _recorded(story, side: str, metric: str):
+    """facts.json's value of ``metric`` for ``side``, or None (no record, no id)."""
+    facts = getattr(story, "facts", None)
+    if not facts:
+        return None
+    return ((facts.get("sides") or {}).get(side) or {}).get(metric)
+
+
+def _team_xg(story) -> dict[str, float]:
+    """Each side's xG by team name: facts.json's, else xg.csv's."""
+    out: dict[str, float] = {}
+    if "team" in story.xg:
+        out = {str(r["team"]): float(r["xG"]) for _, r in story.xg.iterrows()}
+    for side, name in (("home", story.hname), ("away", story.aname)):
+        value = _recorded(story, side, "xg")
+        if value is not None:
+            out[name] = float(value)
+    return out
+
+
+def _set_pieces(story, extras: dict, side: str) -> dict:
+    """The side's dead-ball figures: facts.json's where it has them."""
+    sp = dict(extras[side]["set_pieces"])
+    for mine, metric in (
+        ("set_piece_xg", "dead_ball_xg"),
+        ("set_piece_goals", "dead_ball_goals"),
+        ("set_piece_shots", "dead_ball_shots"),
+        ("corners", "corners_taken"),
+    ):
+        value = _recorded(story, side, metric)
+        if value is not None:
+            sp[mine] = value
+    return sp
+
+
 def _readable_on_dark(colour) -> str:
     from football_analysis.visuals.cover_art import _readable
 
@@ -829,11 +946,7 @@ def _takeaway_lines(story: Story, extras: dict, table: pd.DataFrame) -> list[str
     xp = extras.get("expected_points", {})
     lines = []
     hg, ag = (int(v) for v in str(story.score).replace("—", "-").replace("–", "-").split("-")[:2])
-    xg = (
-        {str(r["team"]): float(r["xG"]) for _, r in story.xg.iterrows()}
-        if "team" in story.xg
-        else {}
-    )
+    xg = _team_xg(story)
     if story.hname in xg and story.aname in xg:
         # The article uses team xG for "who had the better chances"; use the same measure.
         hm, am, unit = xg[story.hname], xg[story.aname], "xG"
@@ -859,7 +972,7 @@ def _takeaway_lines(story: Story, extras: dict, table: pd.DataFrame) -> list[str
             f"A draw, with {favoured} creating the better chances ({hi:.2f} {unit} to {lo:.2f})."
         )
     for key, name in (("home", story.hname), ("away", story.aname)):
-        sp = extras[key]["set_pieces"]
+        sp = _set_pieces(story, extras, key)
         if sp["set_piece_goals"]:
             lines.append(
                 f"{name} scored {sp['set_piece_goals']} from dead balls; set pieces were worth "
@@ -895,17 +1008,30 @@ def build_story_posters(
     date,
     headline,
 ) -> list[Path]:
+    from football_analysis.metrics.facts import load_facts
     from football_analysis.metrics.match_extras import match_extras
-    from football_analysis.metrics.vaep import load_model, player_vaep
 
     extras = match_extras(events, info)
-    story = Story(events, xg, info, out_dir, home_color, away_color, score, competition, date)
-    table = player_vaep(events, players) if load_model() is not None else pd.DataFrame()
+    # generate_match_package writes facts.json before the posters are built; an
+    # older package has none and the slides compute their numbers as before.
+    story = Story(
+        events,
+        xg,
+        info,
+        out_dir,
+        home_color,
+        away_color,
+        score,
+        competition,
+        date,
+        facts=load_facts(out_dir),
+    )
+    table = story.vaep_table(players)
     paths = [
         story.cover(_wrap(headline, 34), extras),
         story.attack(extras),
         story.press(extras),
-        story.players(players),
+        story.players(players, table),
         story.takeaways(_takeaway_lines(story, extras, table), extras, table),
     ]
     return paths
