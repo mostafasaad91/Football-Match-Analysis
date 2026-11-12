@@ -444,6 +444,16 @@ class Story:
             "Penalty": 0.25,
         }
         team_xg = _team_xg(self)
+        # Fix the x range before drawing, so a label can be measured against
+        # the segment it names (the axis used to autoscale after the loop).
+        reach = max(
+            max(
+                sum(extras[k]["xg_by_situation"][name]["xG"] for name in shades),
+                team_xg.get(self.hname if k == "home" else self.aname, 0.0),
+            )
+            for k in ("home", "away")
+        )
+        ax.set_xlim(0, max(reach, 0.1) * 1.22)
         for j, (key, colour) in enumerate((("home", self.hc), ("away", self.ac))):
             left = 0.0
             sit = extras[key]["xg_by_situation"]
@@ -461,17 +471,32 @@ class Story:
                     edgecolor=BG_DARK,
                     lw=1.5,
                 )
-                if v >= 0.4:  # narrow segments stay unlabelled rather than crowd each other
-                    ax.text(
-                        left + v / 2,
-                        1 - j,
-                        label.split()[0],
-                        ha="center",
-                        va="center",
-                        fontsize=9.5,
-                        color="#111111" if _light(colour) else "white",
-                        fontweight="bold",
+                # A segment is named only when its name fits inside it:
+                # three neighbouring 0.4-xG segments each cleared the old
+                # bar and printed "CountCornerPenalty" over one another.
+                name = ax.text(
+                    left + v / 2,
+                    1 - j,
+                    label.split()[0],
+                    ha="center",
+                    va="center",
+                    fontsize=9.5,
+                    color="#111111" if _light(colour) else "white",
+                    fontweight="bold",
+                )
+                try:
+                    fig.canvas.draw()
+                    renderer = fig.canvas.get_renderer()
+                    text_w = name.get_window_extent(renderer).width
+                    seg = (
+                        ax.transData.transform((left + v, 0))[0]
+                        - ax.transData.transform((left, 0))[0]
                     )
+                    if text_w + 6 > seg:
+                        name.remove()
+                except Exception:
+                    if v < 0.4:
+                        name.remove()
                 left += v
             # The total is the side's xG as every other page states it: the
             # situation parts summed to 1.39 beside a 1.38 on the cover.
@@ -480,7 +505,6 @@ class Story:
         ax.set_yticks([1, 0])
         ax.set_yticklabels([self.hname, self.aname], color=TEXT_MAIN, fontsize=12)
         ax.set_xlabel("expected goals by situation", color=TEXT_DIM, fontsize=10.5)
-        ax.set_xlim(0, ax.get_xlim()[1] * 1.18)
         # Row 3: the numbers behind it.
         tm = team_advanced_metrics(self.e, {"home_id": self.hid, "away_id": self.aid})
         progressive = {}
