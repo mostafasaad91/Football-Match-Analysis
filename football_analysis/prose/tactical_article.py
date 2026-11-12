@@ -870,14 +870,17 @@ def _without_ball(facts, x: _Extras, side) -> list[str]:
     context = _lead_context(facts, x, side)
     k = side.name
     out = []
+    # Thresholds read the 0-100 mean of the six defensive actions; what is
+    # printed is the board's figure, in metres, over the balls actually won.
     height = side.def_action_avg_x
+    won_m = side.ball_won_height_m
     ppda = side.ppda or 0
     if ppda and ppda <= 8 and height >= 38:
         text = _vary(
             k + "press",
             [
-                f"{side.name} pressed high and with intent: {other.name} managed only {_n(ppda, 1)} passes in their own half for every defensive action, and the average defensive action came {height:.0f} metres up the pitch.",
-                f"The press was the identity of {side.name}'s game without the ball. {other.name} got {_n(ppda, 1)} passes in their own half for every defensive action, and {side.name}'s defending happened on average {height:.0f} metres up the pitch.",
+                f"{side.name} pressed high and with intent: {other.name} managed only {_n(ppda, 1)} passes in their own half for every defensive action, and {side.name} won the ball on average {won_m:.0f} m from their own goal.",
+                f"The press was the identity of {side.name}'s game without the ball. {other.name} got {_n(ppda, 1)} passes in their own half for every defensive action, and {side.name} won the ball on average {won_m:.0f} m from their own goal.",
             ],
         )
     elif ppda and ppda <= 8:
@@ -885,20 +888,19 @@ def _without_ball(facts, x: _Extras, side) -> list[str]:
         text = _vary(
             k + "press",
             [
-                f"{side.name} were aggressive whenever {other.name} played in their own half — {_n(ppda, 1)} passes per defensive action — but the rest of the time they settled into {block}, with their defensive actions averaging {height:.0f} metres up the pitch.",
-                f"Without the ball {side.name} mixed two plans: short, sharp pressing when {other.name} played out ({_n(ppda, 1)} passes per defensive action), then a drop into {block}, their defending averaging {height:.0f} metres from their own goal line.",
+                f"{side.name} were aggressive whenever {other.name} played in their own half — {_n(ppda, 1)} passes per defensive action — but the rest of the time they settled into {block}, with the ball won on average {won_m:.0f} m from their own goal.",
+                f"Without the ball {side.name} mixed two plans: short, sharp pressing when {other.name} played out ({_n(ppda, 1)} passes per defensive action), then a drop into {block}, winning the ball on average {won_m:.0f} m from their own goal.",
             ],
         )
     elif ppda >= 13:
         text = (
             f"{side.name} did not press. They let {other.name} have the ball in their own half "
-            f"({_n(ppda, 1)} passes per defensive action) and defended from {height:.0f} metres up the pitch "
-            f"on average."
+            f"({_n(ppda, 1)} passes per defensive action) and won the ball on average {won_m:.0f} m from their own goal."
         )
     else:
         text = (
             f"{side.name} pressed selectively — {_n(ppda, 1)} passes per defensive action — and defended "
-            f"{'in a mid-block' if height >= 35 else 'deep'}, {height:.0f} metres up the pitch on average."
+            f"{'in a mid-block' if height >= 35 else 'deep'}, winning the ball on average {won_m:.0f} m from their own goal."
         )
     if context == "leading" and height < 35:
         text += " With the lead, that was the sensible way to play the game."

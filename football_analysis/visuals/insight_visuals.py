@@ -27,6 +27,13 @@ FG = TEXT_MAIN
 MUTED = TEXT_DIM
 
 
+def regain_count_text(n):
+    """ "78 possessions won back": the statistics page's "Possession regains" count."""
+    from football_analysis.metrics.match_metrics import LABEL_POSSESSIONS_WON_BACK
+
+    return f"{int(n)} {LABEL_POSSESSIONS_WON_BACK}"
+
+
 def counted(n, singular, plural=None):
     """ "1 entry", "2 entries": the noun agrees with the number printed beside it."""
     n = int(n)
@@ -429,7 +436,7 @@ def _funnel_board(charts, p):
 
 
 def _regain_speed_board(charts, regains):
-    """Of every ball won, the share that had reached the final third by each second.
+    """Of every possession won back, the share that had reached the final third by each second.
 
     A 100% bar split into four shades of one colour was not read as a speed:
     the eye had to add two segments to answer "how many went forward quickly".
@@ -440,7 +447,7 @@ def _regain_speed_board(charts, regains):
 
     fig, axes = charts.figure(
         "How fast regains went forward",
-        "Of every ball won, the share already in the final third after each second "
+        "Of every possession won back, the share already in the final third after each second "
         "· a higher line is a faster side",
         columns=1,
         height=7.6,
@@ -499,7 +506,7 @@ def _regain_speed_board(charts, regains):
         times = regains.loc[regains.team_id.eq(tid), "seconds_to_third"]
         y = 0.70 - row * 0.30
         fig.text(0.75, y, name.upper(), color=charts.colors[tid], size=13, weight="bold")
-        fig.text(0.75, y - 0.04, f"{counted(len(times), 'ball')} won", color=MUTED, size=10)
+        fig.text(0.75, y - 0.04, regain_count_text(len(times)), color=MUTED, size=10)
         fig.text(
             0.75, y - 0.112, str(int(times.le(12).sum())), color=FG, va="center", **display(30)
         )

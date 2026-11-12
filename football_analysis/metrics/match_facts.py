@@ -181,6 +181,7 @@ class Side:
     def_actions_mid: int = 0
     def_actions_low: int = 0
     def_action_avg_x: float = 0.0
+    ball_won_height_m: float = 0.0
     lane_left: int = 0
     lane_centre: int = 0
     lane_right: int = 0
@@ -516,14 +517,9 @@ def _fill_from_events(side: Side, events: pd.DataFrame, sides: dict[str, Side]) 
     ]
     side.forward_passes = len(forward)
 
-    # CornerAwarded is logged for both sides of every corner; the winner's row
-    # is the Successful one.
-    side.corners = int(
-        (
-            (own["type"].astype(str) == "CornerAwarded")
-            & own["outcome"].astype(str).str.lower().eq("successful")
-        ).sum()
-    )
+    from football_analysis.metrics.match_metrics import corners_taken, defensive_height_m
+
+    side.corners = corners_taken(events, side.team_id)
     side.fouls = int(
         ((own["type"].astype(str) == "Foul") & (own["outcome"].astype(str) == "Unsuccessful")).sum()
     )
@@ -550,7 +546,9 @@ def _fill_from_events(side: Side, events: pd.DataFrame, sides: dict[str, Side]) 
     side.def_actions_high = int((dx >= FINAL_THIRD).sum())
     side.def_actions_mid = int(((dx >= THIRD) & (dx < FINAL_THIRD)).sum())
     side.def_actions_low = int((dx < THIRD).sum())
+    # The 0-100 mean is kept for classifying a press; it is never printed as metres.
     side.def_action_avg_x = float(dx.mean()) if len(dx.dropna()) else 0.0
+    side.ball_won_height_m = defensive_height_m(events, side.team_id)
 
     # PPDA from the one definition the boards and posters use. This kept its
     # own -- a different list of pressing actions -- and the article printed
