@@ -23,6 +23,7 @@ from typing import Any
 import pandas as pd
 
 from football_analysis.metrics.match_metrics import is_set_piece_shot
+from football_analysis.metrics.facts import load_facts
 
 # Pitch thirds and the box, in the 0-100 coordinates the package stores.
 THIRD = 100.0 / 3.0
@@ -366,6 +367,7 @@ def load_match(directory: str | Path) -> MatchFacts:
         _fill_from_routes(side, routes)
         _fill_from_spells(side, spells)
         _fill_players(side, players, sequences, events)
+    _fill_from_facts_json(sides, load_facts(out))
 
     facts = MatchFacts(
         directory=out,
@@ -384,6 +386,62 @@ def load_match(directory: str | Path) -> MatchFacts:
     _fill_timeline(facts, events, sides)
     _fill_manifest(facts, out)
     return facts
+
+
+# Side attribute -> id in facts.json. These are the figures with one
+# definition; when the package carries the record the article reads them from
+# it, so a sentence and the board beside it cannot disagree. Ids with no
+# attribute on Side (line_breaking_*, penalty_xg, ball_winning_actions, the
+# xT pair, per-player vaep) are not mapped.
+_FACTS_JSON_FIELDS: dict[str, tuple[str, type]] = {
+    "xg": ("xg", float),
+    "xgot": ("xgot", float),
+    "shots": ("shots", int),
+    "on_target": ("on_target", int),
+    "goals": ("goals", int),
+    "big_chances": ("big_chances", int),
+    "box_entries": ("box_entries", int),
+    "box_entries_to_shot": ("box_entries_to_shot", int),
+    "high_regains": ("high_regains", int),
+    "high_regain_shots": ("high_regains_to_shot", int),
+    "high_regain_xg": ("high_regain_xg", float),
+    "ppda": ("ppda", float),
+    "possession_share": ("possession_share", float),
+    "field_tilt": ("field_tilt", float),
+    "final_third_entries": ("final_third_entries", int),
+    "regains": ("possession_regains", int),
+    "corners": ("corners_taken", int),
+    "set_piece_shots": ("dead_ball_shots", int),
+    "set_piece_xg": ("dead_ball_xg", float),
+    "ball_won_height_m": ("ball_winning_height_m", float),
+    "progressive_passes": ("progressive_passes", int),
+}
+_FACTS_JSON_FUNNEL = (
+    "funnel_possessions",
+    "funnel_final_third",
+    "funnel_box",
+    "funnel_shot",
+    "funnel_on_target",
+)
+
+
+def _fill_from_facts_json(sides: dict[str, Side], facts: dict | None) -> None:
+    """Overwrite the Side figures that facts.json records, when it exists.
+
+    A package without facts.json keeps whatever the CSV fills computed. A value
+    the record holds as null is left as computed rather than turned into zero.
+    """
+    if not facts:
+        return
+    for key, side in sides.items():
+        record = (facts.get("sides") or {}).get(key) or {}
+        for attribute, (metric, cast) in _FACTS_JSON_FIELDS.items():
+            value = record.get(metric)
+            if value is not None:
+                setattr(side, attribute, cast(value))
+        funnel = [record.get(metric) for metric in _FACTS_JSON_FUNNEL]
+        if all(value is not None for value in funnel):
+            side.funnel = tuple(int(value) for value in funnel)
 
 
 def _fill_from_xg(side: Side, xg: pd.DataFrame) -> None:
