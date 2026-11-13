@@ -102,6 +102,7 @@ from football_analysis.visuals.tactical_visualizations import (
 )
 from football_analysis.visuals import tactical_visualizations as _vc_runtime
 
+
 # ── Runtime self-check + hard override for the gk/def/mid/att colour
 # logic used by Pass Network and Average Positions. ────────────────
 # Background: this function must classify a player's role from the
@@ -5031,8 +5032,6 @@ CREDIT_TOOLS = "xG: internal event-context/team-stat model  |  xT: local 12x8 ap
 # ═══════════════════════════════════════════════════════════════════
 
 
-
-
 # ── H: Defensive Heatmap (single team) ────────────────────────────
 DEFENSIVE_TYPES = {
     "Tackle": (C_RED, "Tackle"),
@@ -5084,7 +5083,6 @@ def _defensive_events_for_team(events, info, team_id):
     if blocks.empty:
         return own
     return pd.concat([own, blocks], ignore_index=True, sort=False)
-
 
 
 # ── P: GK Saves ───────────────────────────────────────────────────
@@ -8748,7 +8746,6 @@ def main():
             )
     events = _apply_official_stats_calibration(info, events)
     xg_data = xg_stats(events, info)
-    status = get_status(md)
     if info.get("official_stats"):
         console.print(
             f"[green]  Using the internal xG model for report totals. Stat counts source: matchCentreData/DOM when available. Model: {XG_MODEL_USED}.[/green]"
@@ -8758,10 +8755,6 @@ def main():
         console.print(
             "[yellow]  Official stat counts not found; using event-derived counts and internal xG.[/yellow]"
         )
-    sub_in = info["sub_in"]
-    sub_out = info["sub_out"]
-    red_cards = info["red_cards"]
-
     ts = datetime.now().strftime("%Y%m%d_%H%M%S")
     os.makedirs(SAVE_DIR, exist_ok=True)
     events.to_csv(os.path.join(SAVE_DIR, "events.csv"), index=False, encoding="utf-8-sig")
@@ -9005,8 +8998,7 @@ def main():
     fd = render_legacy_chart_v2(
         section="GOALKEEPER SAVES",
         title=f"{hn} vs {an} — Keeper Saves",
-        subtitle="Each dot = a shot the keeper faced · size = xG · "
-        "filled = goal · ringed = saved",
+        subtitle="Each dot = a shot the keeper faced · size = xG · filled = goal · ringed = saved",
         hn=hn,
         an=an,
         score=str(info.get("score") or "—"),
