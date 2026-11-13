@@ -21,6 +21,7 @@ from pathlib import Path
 import pandas as pd
 
 from football_analysis.metrics.frame_values import surname
+from football_analysis.prose.claim_gate import claim_gate
 
 # ----------------------------------------------------------------------------
 # Small helpers
@@ -213,7 +214,7 @@ def headline(facts, x: _Extras) -> tuple[str, str]:
     if win is None:
         better = max(facts.sides, key=lambda s: s.xg)
         other = facts.other(better)
-        if better.xg - other.xg >= 0.6:
+        if claim_gate(better.xg, other.xg, margin=0.6):
             title = f"{better.name} Do Enough to Win but {other.name} Hold On for a Draw"
         else:
             title = f"{home.name} and {away.name} Cancel Each Other Out in a Tight Contest"
@@ -489,7 +490,7 @@ def _story(facts, x: _Extras) -> list[str]:
                 )
         better = max(facts.sides, key=lambda s_: s_.xg)
         other = facts.other(better)
-        if better.xg - other.xg >= 0.6:
+        if claim_gate(better.xg, other.xg, margin=0.6):
             out.append(
                 f"On chances {better.name} deserved more: {_n(better.xg, 2)} expected goals to {_n(other.xg, 2)}."
             )
