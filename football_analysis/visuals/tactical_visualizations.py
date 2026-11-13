@@ -5538,7 +5538,7 @@ def make_pass_thirds_v2(events, info, team_id, team_color):
 
     def draw_overlay(ax):
         def_col = "#475569" if IS_LIGHT_THEME else "#5A5A5A"
-        att_col = "#14505C" if IS_LIGHT_THEME else C_GOLD  # petrol — clear of the away orange
+        att_col = C_GOLD  # petrol in light theme, gold in dark — clear of the away orange
         n_all = len(def_p) + len(mid_p) + len(att_p)
         # Scale opacity down as volume grows, so a busy match (40+ passes)
         # doesn't collapse into a solid mass of overlapping arrows. Each

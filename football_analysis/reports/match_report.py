@@ -110,9 +110,18 @@ def configure_theme(theme: str | None = None) -> None:
         C_GOLD, \
         RATING_CMAP
     theme = (theme or os.environ.get("MATCH_ANALYSIS_THEME", "dark")).strip().lower()
+    # One module owns every theme's colour values; read the active theme's
+    # copy from there instead of re-typing it; a value this function used to
+    # carry as its own literal, that also happened to equal that module's
+    # value for the branch below, now names the one source instead of a
+    # second copy that could silently drift from it.
+    from football_analysis.visuals import visualization_components as _vc
+
     if theme == "light":
         # Mirrors LIGHT_PALETTE in visualization_components: #F5F5F5 page,
-        # charcoal type (never pure black — the home team owns black).
+        # charcoal type (never pure black — the home team owns black). Several
+        # of these shades (BG_MID, BG_HEADER, TEXT_FADED) are this report's
+        # own, slightly different from the posters' — kept as literals.
         BG_DARK = "#F5F5F5"
         BG_MID = "#EDEDED"
         BG_PANEL = "#FFFFFF"
@@ -122,40 +131,38 @@ def configure_theme(theme: str | None = None) -> None:
         TEXT_BRIGHT = "#333333"
         TEXT_DIM = "#666666"
         TEXT_FADED = "#888888"
-        C_GOLD = "#14505C"
+        C_GOLD = _vc.C_GOLD
         RATING_CMAP = LinearSegmentedColormap.from_list(
             "rating",
             ["#E8D5C4", "#D9A87C", "#C99A3C", "#7FB07F", "#5C93AE", "#14505C"],
         )
     elif theme not in {"black", "amoled"}:
         # Midnight (the default dark page): read from the one palette module.
-        from football_analysis.visuals import visualization_components as _vc
-
         BG_DARK = _vc.BG_DARK
         BG_MID = _vc.BG_MID
         BG_PANEL = _vc.BG_PANEL
         BG_HEADER = _vc.BG_HEADER
         GRID_COL = _vc.GRID_COL
-        TEXT_MAIN = "#FFFFFF"
-        TEXT_BRIGHT = "#FFFFFF"
+        TEXT_MAIN = _vc.TEXT_MAIN
+        TEXT_BRIGHT = _vc.TEXT_BR
         TEXT_DIM = _vc.TEXT_DIM
         TEXT_FADED = _vc.TEXT_FAD
-        C_GOLD = "#FFC23C"
+        C_GOLD = _vc.C_GOLD
         RATING_CMAP = LinearSegmentedColormap.from_list(
             "rating",
             ["#3a0f10", "#7a1d1f", "#f97316", "#22c55e", "#7dd3fc", "#38BDF8"],
         )
     else:
-        BG_DARK = "#000000"
-        BG_MID = "#0a0a0a"
-        BG_PANEL = "#0a0a0a"
-        BG_HEADER = "#101010"
-        GRID_COL = "#1c1c1c"
-        TEXT_MAIN = "#FFFFFF"
-        TEXT_BRIGHT = "#FFFFFF"
-        TEXT_DIM = "#9A9A9A"
-        TEXT_FADED = "#5A5A5A"
-        C_GOLD = "#FFC23C"
+        BG_DARK = _vc.BG_DARK
+        BG_MID = _vc.BG_MID
+        BG_PANEL = _vc.BG_PANEL
+        BG_HEADER = _vc.BG_HEADER
+        GRID_COL = _vc.GRID_COL
+        TEXT_MAIN = _vc.TEXT_MAIN
+        TEXT_BRIGHT = _vc.TEXT_BR
+        TEXT_DIM = _vc.TEXT_DIM
+        TEXT_FADED = _vc.TEXT_FAD
+        C_GOLD = _vc.C_GOLD
         RATING_CMAP = LinearSegmentedColormap.from_list(
             "rating",
             ["#3a0f10", "#7a1d1f", "#f97316", "#22c55e", "#7dd3fc", "#38BDF8"],
