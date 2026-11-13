@@ -21,6 +21,7 @@ from pathlib import Path
 import pandas as pd
 
 from football_analysis.metrics.frame_values import surname
+from football_analysis.prose.claim_gate import claim_gate
 
 # ----------------------------------------------------------------------------
 # Small helpers
@@ -213,7 +214,7 @@ def headline(facts, x: _Extras) -> tuple[str, str]:
     if win is None:
         better = max(facts.sides, key=lambda s: s.xg)
         other = facts.other(better)
-        if better.xg - other.xg >= 0.6:
+        if claim_gate(better.xg, other.xg, margin=0.6):
             title = f"{better.name} Do Enough to Win but {other.name} Hold On for a Draw"
         else:
             title = f"{home.name} and {away.name} Cancel Each Other Out in a Tight Contest"
@@ -489,7 +490,7 @@ def _story(facts, x: _Extras) -> list[str]:
                 )
         better = max(facts.sides, key=lambda s_: s_.xg)
         other = facts.other(better)
-        if better.xg - other.xg >= 0.6:
+        if claim_gate(better.xg, other.xg, margin=0.6):
             out.append(
                 f"On chances {better.name} deserved more: {_n(better.xg, 2)} expected goals to {_n(other.xg, 2)}."
             )
@@ -842,7 +843,7 @@ def _with_ball(facts, x: _Extras, side) -> list[str]:
                 f" When they did hit the target, {_keeper(other)} was equal to everything: {side.on_target} on "
                 f"target and nothing to show for it."
             )
-        elif side.goals >= side.xg + 0.8:
+        elif claim_gate(side.goals, side.xg, margin=0.8):
             text += f" The finishing made the difference: {side.goals} goals from chances worth {_n(side.xg, 2)}."
         out.append(text)
     else:
@@ -852,12 +853,12 @@ def _with_ball(facts, x: _Extras, side) -> list[str]:
     first, second = side.half.get("first") or {}, side.half.get("second") or {}
     if first and second:
         f_xg, s_xg = float(first.get("xG") or 0), float(second.get("xG") or 0)
-        if s_xg >= f_xg + 0.4:
+        if claim_gate(s_xg, f_xg, margin=0.4):
             out.append(
                 f"They were more dangerous after the break, {_n(s_xg, 2)} expected goals against "
                 f"{_n(f_xg, 2)} in the first half."
             )
-        elif f_xg >= s_xg + 0.4:
+        elif claim_gate(f_xg, s_xg, margin=0.4):
             out.append(
                 f"Their threat faded after the break: {_n(f_xg, 2)} expected goals in the first half, "
                 f"{_n(s_xg, 2)} in the second."
@@ -1178,23 +1179,24 @@ def _players(facts, x: _Extras) -> list[str]:
 
 def _draw_verdict(facts) -> str:
     """A draw read from the territory and chances, not assumed to be even."""
-    home, away = facts.home, facts.away
-    tilt_gap = abs(home.field_tilt - away.field_tilt)
-    xg_gap = abs(home.xg - away.xg)
-    if tilt_gap < 15 and xg_gap < 0.6:
-        return "Neither side found the decisive idea, and the draw reflected how evenly the main battles were split."
     top = max(facts.sides, key=lambda s: s.field_tilt)
     better = max(facts.sides, key=lambda s: s.xg)
+    # top/better are each the max() of their metric, so the gap to the other
+    # side is already non-negative: claim_gate needs no abs() here.
+    tilt_decisive = claim_gate(top.field_tilt, facts.other(top).field_tilt, margin=15)
+    xg_decisive = claim_gate(better.xg, facts.other(better).xg, margin=0.6)
+    if not tilt_decisive and not xg_decisive:
+        return "Neither side found the decisive idea, and the draw reflected how evenly the main battles were split."
     xg = f"{_n(better.xg, 2)} expected goals to {_n(facts.other(better).xg, 2)}"
     territory = (
         f"{top.name} had more of the ball where it mattered ({_pct(top.field_tilt)} of the "
         f"final-third passing)"
     )
-    if tilt_gap >= 15 and xg_gap >= 0.6 and top is better:
+    if tilt_decisive and xg_decisive and top is better:
         tail = f"{territory} and the better chances, {xg}, but could not turn that into a win."
-    elif tilt_gap >= 15 and xg_gap >= 0.6:
+    elif tilt_decisive and xg_decisive:
         tail = f"{territory} and {better.name} the better chances, {xg}."
-    elif tilt_gap >= 15:
+    elif tilt_decisive:
         tail = f"{territory}, but the chances were close: {xg}."
     else:
         tail = f"The territory was shared, but {better.name} had the better chances, {xg}."
