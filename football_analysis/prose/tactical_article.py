@@ -843,7 +843,7 @@ def _with_ball(facts, x: _Extras, side) -> list[str]:
                 f" When they did hit the target, {_keeper(other)} was equal to everything: {side.on_target} on "
                 f"target and nothing to show for it."
             )
-        elif side.goals >= side.xg + 0.8:
+        elif claim_gate(side.goals, side.xg, margin=0.8):
             text += f" The finishing made the difference: {side.goals} goals from chances worth {_n(side.xg, 2)}."
         out.append(text)
     else:
@@ -853,12 +853,12 @@ def _with_ball(facts, x: _Extras, side) -> list[str]:
     first, second = side.half.get("first") or {}, side.half.get("second") or {}
     if first and second:
         f_xg, s_xg = float(first.get("xG") or 0), float(second.get("xG") or 0)
-        if s_xg >= f_xg + 0.4:
+        if claim_gate(s_xg, f_xg, margin=0.4):
             out.append(
                 f"They were more dangerous after the break, {_n(s_xg, 2)} expected goals against "
                 f"{_n(f_xg, 2)} in the first half."
             )
-        elif f_xg >= s_xg + 0.4:
+        elif claim_gate(f_xg, s_xg, margin=0.4):
             out.append(
                 f"Their threat faded after the break: {_n(f_xg, 2)} expected goals in the first half, "
                 f"{_n(s_xg, 2)} in the second."
