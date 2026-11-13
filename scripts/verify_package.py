@@ -488,7 +488,12 @@ def _check_posters(rep: Report, boards: dict, body: str, events, xg, info, name_
             seen.setdefault(t.strip(), set()).add(five[i + 1].strip())
     for m in re.finditer(r"([A-ZÀ-ÿ][\w'À-ÿ.\- ]+?) \(([+-]\d+\.\d{2})\)", body):
         seen.setdefault(m[1].strip().split()[-1], set()).add(m[2])
+    # Two players can share a surname (Garcia, Martinez): a bare surname then
+    # names two people, so it cannot be held to one value.
+    full_names = set(events["player"].dropna().astype(str)) if "player" in events else set()
     for player, values in seen.items():
+        if " " not in player and sum(n.split()[-1] == player for n in full_names) > 1:
+            continue
         rep.check(f"VAEP {player} one value everywhere", len(values) == 1, f"{sorted(values)}")
 
 
