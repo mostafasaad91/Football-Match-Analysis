@@ -1179,23 +1179,24 @@ def _players(facts, x: _Extras) -> list[str]:
 
 def _draw_verdict(facts) -> str:
     """A draw read from the territory and chances, not assumed to be even."""
-    home, away = facts.home, facts.away
-    tilt_gap = abs(home.field_tilt - away.field_tilt)
-    xg_gap = abs(home.xg - away.xg)
-    if tilt_gap < 15 and xg_gap < 0.6:
-        return "Neither side found the decisive idea, and the draw reflected how evenly the main battles were split."
     top = max(facts.sides, key=lambda s: s.field_tilt)
     better = max(facts.sides, key=lambda s: s.xg)
+    # top/better are each the max() of their metric, so the gap to the other
+    # side is already non-negative: claim_gate needs no abs() here.
+    tilt_decisive = claim_gate(top.field_tilt, facts.other(top).field_tilt, margin=15)
+    xg_decisive = claim_gate(better.xg, facts.other(better).xg, margin=0.6)
+    if not tilt_decisive and not xg_decisive:
+        return "Neither side found the decisive idea, and the draw reflected how evenly the main battles were split."
     xg = f"{_n(better.xg, 2)} expected goals to {_n(facts.other(better).xg, 2)}"
     territory = (
         f"{top.name} had more of the ball where it mattered ({_pct(top.field_tilt)} of the "
         f"final-third passing)"
     )
-    if tilt_gap >= 15 and xg_gap >= 0.6 and top is better:
+    if tilt_decisive and xg_decisive and top is better:
         tail = f"{territory} and the better chances, {xg}, but could not turn that into a win."
-    elif tilt_gap >= 15 and xg_gap >= 0.6:
+    elif tilt_decisive and xg_decisive:
         tail = f"{territory} and {better.name} the better chances, {xg}."
-    elif tilt_gap >= 15:
+    elif tilt_decisive:
         tail = f"{territory}, but the chances were close: {xg}."
     else:
         tail = f"The territory was shared, but {better.name} had the better chances, {xg}."
