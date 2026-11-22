@@ -45,7 +45,10 @@ def _has(events: pd.DataFrame, name: str) -> pd.Series:
 
 def _shots(events: pd.DataFrame) -> pd.DataFrame:
     shots = events[_truthy(events.get("is_shot"), events.index)]
-    return shots[~_truthy(shots.get("is_penalty_shootout"), shots.index)]
+    return shots[
+        ~_truthy(shots.get("is_own_goal"), shots.index)
+        & ~_truthy(shots.get("is_penalty_shootout"), shots.index)
+    ]
 
 
 def _ok(events: pd.DataFrame) -> pd.Series:
@@ -58,9 +61,9 @@ def _ok(events: pd.DataFrame) -> pd.Series:
 
 
 def _clock(events: pd.DataFrame) -> pd.Series:
-    return pd.to_numeric(events["minute"], errors="coerce").fillna(0) * 60 + pd.to_numeric(
-        events.get("second", 0), errors="coerce"
-    ).fillna(0)
+    from football_analysis.metrics.match_metrics import elapsed_match_seconds
+
+    return elapsed_match_seconds(events)
 
 
 # ── Expected points ────────────────────────────────────────────────────
@@ -149,9 +152,10 @@ def ppda_timeline(
     reader sees elsewhere. A separate definition here (other action types,
     other zone edges) put 6.9 on the poster beside 5.0 in the article.
     """
+    from football_analysis.metrics.match_metrics import _window_minute
     from football_analysis.reports.match_report import calculate_ppda
 
-    minute = pd.to_numeric(events["minute"], errors="coerce").fillna(0)
+    minute = _window_minute(events)
     end = int(max(90, minute.max()))
     starts = list(range(0, end, step))
     # Stoppage time shorter than half a bin is folded into the last full bin:
@@ -201,11 +205,12 @@ def set_piece_summary(events: pd.DataFrame, team_id: Any) -> dict[str, float]:
     corners = own[_has(own, "CornerTaken")]
     from football_analysis.metrics.match_metrics import corners_taken
 
+    all_clock = _clock(events)
     shots = _shots(events)
-    shots_t = _clock(shots)
+    shots_t = all_clock.reindex(shots.index, fill_value=0.0)
     shot_team = shots["team_id"]
     corner_shot = 0
-    for t in _clock(corners):
+    for t in all_clock.reindex(corners.index, fill_value=0.0):
         corner_shot += int(((shot_team == team_id) & (shots_t >= t) & (shots_t <= t + 10)).any())
     from football_analysis.metrics.match_metrics import dead_ball_totals
 
@@ -298,19 +303,31 @@ def shot_profile(events: pd.DataFrame, team_id: Any) -> dict[str, float]:
 # ── Discipline and the line ────────────────────────────────────────────
 def tactical_fouls(events: pd.DataFrame, team_id: Any, window: float = 6.0) -> int:
     """Fouls committed within ``window`` s of the side's own failed action in the opponent half."""
-    ordered = events.sort_values(["minute", "second"], kind="stable")
-    t = _clock(ordered)
+    from football_analysis.metrics.match_metrics import event_period_order
+
+    if events is None or events.empty:
+        return 0
+    work = events.copy()
+    work["period_ord_tmp"] = event_period_order(work)
+    work["clock_tmp"] = _clock(work)
+    ordered = work.sort_values(["period_ord_tmp", "clock_tmp"], kind="stable")
     count = 0
     last_loss = -1e9
-    for (_, row), clock in zip(ordered.iterrows(), t):
-        if row["team_id"] != team_id:
+    last_period: int | None = None
+    for row in ordered.itertuples(index=False):
+        period = int(row.period_ord_tmp)
+        if last_period is not None and period != last_period:
+            last_loss = -1e9
+        last_period = period
+        if getattr(row, "team_id", None) != team_id:
             continue
-        if row["type"] == "Foul" and str(row.get("outcome", "")).lower() != "successful":
+        clock = float(row.clock_tmp)
+        outcome = str(getattr(row, "outcome", "") or "").lower()
+        etype = getattr(row, "type", "")
+        if etype == "Foul" and outcome != "successful":
             if clock - last_loss <= window:
                 count += 1
-        elif (
-            str(row.get("outcome", "")).lower() == "unsuccessful" and float(row.get("x") or 0) >= 50
-        ):
+        elif outcome == "unsuccessful" and float(getattr(row, "x", 0) or 0) >= 50:
             last_loss = clock
     return count
 

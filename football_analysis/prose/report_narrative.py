@@ -1467,6 +1467,145 @@ def _carries_nothing(text: str) -> bool:
     return bool(_LABEL_ONLY.match(text.strip()))
 
 
+def _team_extra_row(f: MatchFacts, key: str) -> dict[str, float]:
+    """Read optional enriched metrics row for one side from team_advanced_metrics.csv."""
+    import pandas as _pd
+
+    path = Path(f.directory) / "team_advanced_metrics.csv"
+    if not path.exists():
+        return {}
+    try:
+        df = _pd.read_csv(path, encoding="utf-8-sig")
+    except Exception:
+        return {}
+    if "side" in df.columns:
+        sub = df[df["side"].astype(str).str.lower() == key]
+    else:
+        side = f.home if key == "home" else f.away
+        sub = df[df["team"].astype(str) == side.name]
+    if sub.empty:
+        return {}
+    row = sub.iloc[0]
+    out: dict[str, float] = {}
+    for col, val in row.items():
+        try:
+            num = float(val)
+            if num == num:
+                out[str(col)] = num
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
+@writes(
+    "creation_corridors",
+    "From creation pockets outside the box to the exact shooting locations inside it: {next}.",
+)
+def _creation_corridors(v: Visual, f: MatchFacts) -> list[str]:
+    out = []
+    for side, key in ((f.home, "home"), (f.away, "away")):
+        r = _team_extra_row(f, key)
+        if not r or "half_space_passes" not in r:
+            continue
+        out.append(
+            f"{side.name} completed {n0(r.get('half_space_passes', 0))} passes into the half-spaces "
+            f"({n0(r.get('left_half_space_passes', 0))} left, {n0(r.get('right_half_space_passes', 0))} right) "
+            f"alongside {n0(r.get('zone14_passes', 0))} completed passes into central Zone Fourteen."
+        )
+    if not out:
+        for s in f.sides:
+            out.append(f"{s.name}: {count(s.zone14_passes, 'pass')} into central Zone Fourteen.")
+    out.append(
+        "Read both half-pitch corridor maps by comparing left half-space, Zone Fourteen and right "
+        "half-space volume alongside diamond markers for cutbacks and through-balls attacking up the page."
+    )
+    return out
+
+
+@writes(
+    "shot_zones_map",
+    "Those shot locations explain what each attack produced; {next} examines high turnovers forced.",
+)
+def _shot_zones_map(v: Visual, f: MatchFacts) -> list[str]:
+    out = []
+    for side, key in ((f.home, "home"), (f.away, "away")):
+        r = _team_extra_row(f, key)
+        if not r or "npxG" not in r:
+            continue
+        out.append(
+            f"{side.name} posted {n2(r.get('npxG', 0.0))} non-penalty xG: "
+            f"{count(r.get('small_box_shots', 0), 'effort')} in the six-yard box ({n2(r.get('small_box_xg', 0.0))}), "
+            f"{count(r.get('box_shots', 0), 'shot')} in the penalty area overall ({n2(r.get('box_xg', 0.0))}) "
+            f"and {count(r.get('out_of_box_shots', 0), 'attempt')} from distance ({n2(r.get('out_of_box_xg', 0.0))}), "
+            f"including {count(r.get('headed_shots', 0), 'header')} and "
+            f"{count(r.get('first_touch_shots', 0), 'first-touch effort')}."
+        )
+    if not out:
+        for s in f.sides:
+            out.append(f"{s.name} took {count(s.shots, 'shot')} worth {n2(s.xg)} expected goals.")
+    out.append(
+        "Shading separates the six-yard area, remaining eighteen-yard box and outside box; marker shapes "
+        "distinguish headers from first-touch shots and gold rings highlight goals."
+    )
+    return out
+
+
+@writes(
+    "high_turnovers_errors",
+    "The high-press turnovers and error balance lead directly into {next}.",
+)
+def _high_turnovers_errors(v: Visual, f: MatchFacts) -> list[str]:
+    out = []
+    for side, key in ((f.home, "home"), (f.away, "away")):
+        r = _team_extra_row(f, key)
+        if not r or "high_turnovers" not in r:
+            continue
+        out.append(
+            f"{side.name} forced {count(r.get('high_turnovers', 0), 'high turnover')} in the attacking third, "
+            f"{n0(r.get('high_turnovers_to_shot', 0))} leading to a shot worth {n2(r.get('high_turnover_xG', 0.0))} xG, "
+            f"while recording {count(r.get('errors', 0), 'defensive error')} ({n0(r.get('errors_to_shot', 0))} ending in a shot)."
+        )
+    if not out:
+        for s in f.sides:
+            out.append(f"{s.name}: {count(s.high_regains, 'high regain')}, {n0(s.high_regain_shots)} ending in a shot.")
+    out.append(
+        "Dashed links trace attacking-third recoveries directly to resulting shots and goals alongside "
+        "opponent mistakes forced near goal."
+    )
+    return out
+
+
+@writes(
+    "pressing_timeline",
+    "Which spells of pressure produced high turnovers and defensive errors follows in {next}.",
+)
+def _pressing_timeline(v: Visual, f: MatchFacts) -> list[str]:
+    out = [
+        f"{s.name} finished with a match PPDA of {n1(s.ppda)} and {count(s.high_regains, 'high regain')}."
+        for s in f.sides
+    ]
+    out.append(
+        "Read the fifteen-minute PPDA curves against the scoreboard: lower bars indicate tighter pressing "
+        "pressure on opponent build-up during that match spell."
+    )
+    return out
+
+
+@writes(
+    "control_and_points",
+    "Dead-ball contributions to that chance balance appear next in {next}.",
+)
+def _control_and_points(v: Visual, f: MatchFacts) -> list[str]:
+    out = [
+        f"{f.home.name} ({n2(f.home.xg)} xG from {count(f.home.shots, 'shot')}) against "
+        f"{f.away.name} ({n2(f.away.xg)} xG from {count(f.away.shots, 'shot')}) — shot-by-shot simulation "
+        "estimates expected points and match control share across minutes.",
+        "Compare the expected-points margin beside actual league points to separate underlying chance quality "
+        "from single-match finishing variance.",
+    ]
+    return out
+
+
 DEFAULT_HANDOFF = "That leads into {next}."
 
 

@@ -165,7 +165,9 @@ def features(acts: pd.DataFrame) -> pd.DataFrame:
         out[f"{tag}_type"] = pd.Categorical(s["_type"], categories=ACTION_TYPES).codes
         if lag:
             out[f"{tag}_same_team"] = same.astype(float)
-            out[f"{tag}_dt"] = acts["_t"].to_numpy() - s["_t"].to_numpy()
+            same_period = s["_period"].to_numpy() == acts["_period"].to_numpy()
+            dt = acts["_t"].to_numpy() - s["_t"].to_numpy()
+            out[f"{tag}_dt"] = np.where(same_period, np.maximum(dt, 0.0), 0.0)
     return out.fillna(0.0)
 
 

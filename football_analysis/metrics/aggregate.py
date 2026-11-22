@@ -34,10 +34,22 @@ PLAYER_COUNTS = [
     "shots",
     "goals",
     "xG",
+    "npxG",
     "xA",
     "positive_xT",
     "xGChain",
     "xGBuildup",
+    "small_box_shots",
+    "box_shots",
+    "out_of_box_shots",
+    "headed_shots",
+    "first_touch_shots",
+    "zone14_passes",
+    "left_half_space_passes",
+    "right_half_space_passes",
+    "half_space_passes",
+    "through_balls",
+    "through_balls_completed",
     "takeons",
     "takeons_won",
     "dispossessed",
@@ -82,11 +94,21 @@ PLAYER_PER90 = [
     "fouls_committed",
     "fouls_won",
     "xG",
+    "npxG",
     "xA",
     "xG_xA",
     "positive_xT",
     "xGChain",
     "xGBuildup",
+    "zone14_passes",
+    "half_space_passes",
+    "through_balls",
+    "through_balls_completed",
+    "headed_shots",
+    "first_touch_shots",
+    "small_box_shots",
+    "box_shots",
+    "out_of_box_shots",
     "shots",
     "touches",
     "passes",
@@ -252,6 +274,17 @@ TEAM_RATIOS = {
     "xG_per_shot": ("xG", "shots", 1.0),
     "ppda": ("ppda_passes_allowed", "ppda_defensive_actions", 1.0),
     "xG_against_per_shot": ("xG_against", "shots_against", 1.0),
+    "npxG_per_shot": ("npxG", "shots", 1.0),
+    "npxG_against_per_shot": ("npxG_against", "shots_against", 1.0),
+    "small_box_shot_share": ("small_box_shots", "shots", 100.0),
+    "out_of_box_shot_share": ("out_of_box_shots", "shots", 100.0),
+    "headed_shot_share": ("headed_shots", "shots", 100.0),
+    "first_touch_shot_share": ("first_touch_shots", "shots", 100.0),
+    "high_turnover_shot_rate": ("high_turnovers_to_shot", "high_turnovers", 100.0),
+    "counterpress_success_rate": ("counterpress_regains", "counterpress_attempts", 100.0),
+    "build_up_success_rate": ("build_up_successes", "build_up_attempts", 100.0),
+    "rest_defence_vulnerability": ("rest_defence_dangerous_counters", "rest_defence_exposures", 100.0),
+    "sequence_xT_per_possession": ("sequence_xT", "possession_count", 1.0),
 }
 
 
@@ -266,6 +299,8 @@ def _apply_team_ratios(table: pd.DataFrame, matches: pd.Series | None = None) ->
             table[name] = _ratio(table[top], table[bottom], scale).values
     if {"xG", "xG_against"} <= set(table.columns):
         table["xG_difference"] = table["xG"] - table["xG_against"]
+    if {"npxG", "npxG_against"} <= set(table.columns):
+        table["npxG_difference"] = table["npxG"] - table["npxG_against"]
     if {"goals_for", "xG"} <= set(table.columns):
         table["goals_minus_xG"] = table["goals_for"] - table["xG"]
     if {"xGoT_against", "goals_against"} <= set(table.columns):

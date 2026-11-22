@@ -104,5 +104,8 @@ assets/crests/
 squads.json
 .runtime_packages/
 
+.pytest_cache/
+.ruff_cache/
+
 # graphify knowledge-graph output
 graphify-out/

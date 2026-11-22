@@ -3509,11 +3509,19 @@ def make_pass_network_v2(events, info, team_id, team_color):
     opp_name = an if is_home else hn
     score = info.get("score") or "—"
 
-    team_evts = (
-        events[events["team_id"] == team_id]
-        .sort_values(["minute", "second"])
-        .reset_index(drop=True)
+    from football_analysis.metrics.match_metrics import (
+        elapsed_match_seconds,
+        event_period_order,
+        live_event_mask,
     )
+
+    team_evts = events[(events["team_id"] == team_id) & live_event_mask(events)].copy()
+    if not team_evts.empty:
+        team_evts["_period_order"] = event_period_order(team_evts)
+        team_evts["_elapsed_s"] = elapsed_match_seconds(team_evts)
+        team_evts = team_evts.sort_values(
+            ["_period_order", "_elapsed_s"], kind="stable"
+        ).reset_index(drop=True)
 
     sub_in = set(info.get("sub_in") or [])
     sub_out = set(info.get("sub_out") or [])
@@ -3561,6 +3569,8 @@ def make_pass_network_v2(events, info, team_id, team_color):
             if passer_id is None:
                 continue
             later = src_evts[(src_evts.index > curr_idx) & src_evts["player_id"].notna()]
+            if "_period_order" in src_evts.columns:
+                later = later[later["_period_order"] == row.get("_period_order")]
             if later.empty:
                 continue
             nxt = later.iloc[0]

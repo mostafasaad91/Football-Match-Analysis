@@ -138,6 +138,7 @@ def team_rows(package: Path, round_number: int, info: dict) -> pd.DataFrame:
     # who allowed the fewest chances and how well each goalkeeper did against the shots faced.
     against = {
         "xG": "xG_against",
+        "npxG": "npxG_against",
         "xGoT": "xGoT_against",
         "shots": "shots_against",
         "on_target": "on_target_against",

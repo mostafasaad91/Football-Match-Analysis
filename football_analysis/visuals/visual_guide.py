@@ -121,6 +121,22 @@ GUIDES = [
         "Player touch positions are averaged within time windows. Changes can reflect personnel, possession and score state; these are not tracking-based formations.",
     ),
     (
+        "creation_corridors",
+        "Each pitch maps completed passes into central Zone 14 and the left/right half-spaces outside the box, alongside cutbacks and through-balls. Compare interior pocket access on the pitch with each corridor's pass total.",
+    ),
+    (
+        "shot_zones_map",
+        "Shading separates the 6-yard box, the rest of the 18-yard box and outside the box; marker shape identifies headed vs first-touch efforts and size scales with xG. Non-penalty xG (npxG) and zone totals sit beneath each pitch.",
+    ),
+    (
+        "high_turnovers_errors",
+        "Each pitch plots attacking-third turnovers forced above x = 66.7 (connected by dashed lines to resulting shots) alongside opposition errors forced near their goal. The summary strip contrasts high-press danger, errors, xPts and squad age.",
+    ),
+    (
+        "channels_and_shot_zones",
+        "Creation corridors count completed passes into central Zone 14 and the half-spaces outside the box, alongside through-balls and cutbacks. Shot zones split non-own-goal attempts into the 6-yard box, 18-yard box and outside, while high turnovers and errors measure pressing disruption vs costly mistakes.",
+    ),
+    (
         "win_probability",
         "This score/xG heuristic illustrates changing result estimates. It is uncalibrated; the terminal result is known once a completed match is observed.",
     ),

@@ -3,6 +3,8 @@
 from football_analysis.visuals.typography import display
 import re
 import textwrap
+from typing import Any
+
 import numpy as np
 import pandas as pd
 from matplotlib.patches import Rectangle, Wedge, Circle
@@ -473,6 +475,33 @@ def _people_for(events, players, info):
     return _PEOPLE_CACHE[key]
 
 
+def _player_tactical_snapshot(
+    events: pd.DataFrame, player_name: Any, team_id: Any = None
+) -> tuple[pd.DataFrame, pd.DataFrame, int, int, str]:
+    """Shared tactical snapshot counts so cards and article captions agree."""
+    from football_analysis.metrics.match_metrics import FINAL_THIRD_X, touch_mask
+    from football_analysis.metrics.player_advanced import _DEFENSIVE_TYPES
+
+    mask = events.player.astype(str).eq(str(player_name))
+    if team_id is not None and "team_id" in events.columns:
+        mask &= events.team_id.eq(team_id)
+    g = events[mask]
+    g = g[numeric(g, "x", np.nan).notna() & numeric(g, "y", np.nan).notna()]
+    touches = g[touch_mask(g)]
+    defensive_actions = int(g.type.isin(_DEFENSIVE_TYPES).sum()) if "type" in g.columns else 0
+    defensive_third_x = 100.0 - FINAL_THIRD_X
+    bounds = [
+        (0.0, defensive_third_x),
+        (defensive_third_x, FINAL_THIRD_X),
+        (FINAL_THIRD_X, 100.01),
+    ]
+    counts = [
+        int(touches.x.between(lo, hi, inclusive="left").sum()) if len(touches) else 0
+        for lo, hi in bounds
+    ]
+    return g, touches, defensive_actions, counts[-1], " / ".join(str(c) for c in counts)
+
+
 def profile_caption(events, players, info, player_name):
     """The paragraph for one player's card, computed without drawing it.
 
@@ -495,36 +524,9 @@ def profile_caption(events, players, info, player_name):
         reverse=True,
     )
 
-    own = events[events.player.astype(str) == str(player_name)]
-    x = pd.to_numeric(own.get("x"), errors="coerce").dropna()
-    thirds = (
-        " / ".join(
-            str(int(((x >= lo) & (x < hi)).sum())) for lo, hi in ((0, 35), (35, 70), (70, 105))
-        )
-        if len(x)
-        else ""
+    _, _, defensive, final_third, thirds = _player_tactical_snapshot(
+        events, player_name, getattr(row, "team_id", None)
     )
-    defensive = (
-        int(
-            own["type"]
-            .isin(
-                {
-                    "Tackle",
-                    "Interception",
-                    "BallRecovery",
-                    "Clearance",
-                    "BlockedShot",
-                    "Aerial",
-                    "Challenge",
-                    "Foul",
-                }
-            )
-            .sum()
-        )
-        if "type" in own
-        else 0
-    )
-    final_third = int((x >= 66.7).sum()) if len(x) else 0
     team = str(
         info.get("home_name") if row.team_id == info.get("home_id") else info.get("away_name")
     )
@@ -857,54 +859,13 @@ def compact_profiles(charts, players, events):
         ax.add_patch(Rectangle((0, 0), 105, 68, fill=False, ec=MUTED))
         ax.axvline(52.5, color=MUTED, lw=0.6)
         ax.add_patch(Rectangle((88.5, 13.84), 16.5, 40.32, fill=False, ec=MUTED))
-        g = events[events.player.eq(p.player) & events.team_id.eq(p.team_id)]
-        g = g[numeric(g, "x", np.nan).notna() & numeric(g, "y", np.nan).notna()]
-        from football_analysis.metrics.match_metrics import (
-            touch_mask,
-            progressive_pass_mask,
-            FINAL_THIRD_X,
+        from football_analysis.metrics.match_metrics import progressive_pass_mask
+
+        g, touches, defensive_actions, final_touch, thirds = _player_tactical_snapshot(
+            events, p.player, p.team_id
         )
-
-        # The list the footnote below this card describes, and the one the
-        # pAdj wedge on the ring is built from. The snapshot used to keep its
-        # own: it counted fouls and aerials, which are not defensive actions
-        # under that definition, and looked for "BlockedShot", which this feed
-        # never emits -- the type is "BlockedPass" -- so a real block was
-        # dropped while a foul was added. Nineteen of the twenty-seven players
-        # in one fixture were given a figure the footnote did not describe.
-        from football_analysis.metrics.player_advanced import _DEFENSIVE_TYPES
-
-        touches = g[touch_mask(g)]
-        # Tactical snapshot keeps the map interpretable without reading every
-        # row below it.
-        defensive_actions = int(g.type.isin(_DEFENSIVE_TYPES).sum()) if "type" in g.columns else 0
         avg_x = float(touches.x.mean()) if len(touches) else float("nan")
         avg_y = float(touches.y.mean()) if len(touches) else float("nan")
-        # x is the provider's 0-100 axis -- the heat map below converts it with
-        # *1.05 to draw on a 105 m pitch. The bins were written in metres,
-        # (0,35)/(35,70)/(70,105), and applied to it, so a touch at x=68 was
-        # filed in midfield: the attacking third lost every touch between 66.7
-        # and 70. Rice's card read "29" beside a final-third count of 45.
-        #
-        # Both figures now come from FINAL_THIRD_X, which is what the rest of
-        # the project means by the final third, so the zones cannot disagree
-        # with the count of the last one -- and the count is no longer printed
-        # twice on the same line under two names.
-        defensive_third_x = 100.0 - FINAL_THIRD_X
-        bounds = [
-            (0.0, defensive_third_x),
-            (defensive_third_x, FINAL_THIRD_X),
-            (FINAL_THIRD_X, 100.01),
-        ]
-        counts = [
-            int((touches.x.between(lo, hi, inclusive="left")).sum()) if len(touches) else 0
-            for lo, hi in bounds
-        ]
-        thirds = " / ".join(str(c) for c in counts)
-        # The prose under the card names the same figure. It reads the last bin
-        # rather than recounting, so the sentence and the line above it cannot
-        # come apart.
-        final_touch = counts[-1]
         # One line starting at x=.56 could not hold five readings: it ran past
         # the right edge of the page and lost everything after "Line-breaking".
         # Two lines fit inside the map's own column.

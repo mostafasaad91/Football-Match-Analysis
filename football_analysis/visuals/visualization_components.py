@@ -758,6 +758,26 @@ def _install_board_text_record() -> None:
 _install_board_text_record()
 
 
+def sync_board_text(out_dir, *, drop=(), rename: dict[str, str] | None = None) -> None:
+    """Drop removed board keys and apply final filenames to ``board_text.json``."""
+    import json as _json
+
+    record = os.path.join(os.path.abspath(str(out_dir)), "board_text.json")
+    if not os.path.exists(record):
+        return
+    with open(record, encoding="utf-8") as handle:
+        data = _json.load(handle)
+    dropped = set(drop or ())
+    mapping = rename or {}
+    updated = {}
+    for key, texts in data.items():
+        if key in dropped:
+            continue
+        updated[mapping.get(key, key)] = texts
+    with open(record, "w", encoding="utf-8") as handle:
+        _json.dump(updated, handle, ensure_ascii=False, indent=0)
+
+
 def _neon_backdrop(fig):
     """No-op: the reference identity is a flat true-black background with
     no gradient/glow texture. Kept as a function (rather than removed) so

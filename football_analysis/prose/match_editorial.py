@@ -294,6 +294,36 @@ RULES = [
         "Illustrative result state",
         "This score-and-time heuristic is not a calibrated forecast. Probability estimates before full time should not be used as betting or performance claims.",
     ),
+    (
+        "creation_corridors",
+        [],
+        "Interior creation corridors & cutback routes",
+        "Tracks completed Zone 14 and half-space passes paired with cutbacks and through-balls attacking the box.",
+    ),
+    (
+        "shot_zones_map",
+        [],
+        "Penalty-box shot zones & finish anatomy",
+        "Separates six-yard box, 18-yard box and outside attempts with headers, first-touch strikes and goals marked.",
+    ),
+    (
+        "high_turnovers_errors",
+        [],
+        "High turnovers forced & defensive errors",
+        "Maps attacking-third ball wins linked to shots alongside errors forced near goal and expected-points summary.",
+    ),
+    (
+        "pressing_timeline",
+        [],
+        "Pressing intensity curve (15-minute PPDA)",
+        "Compares rolling PPDA windows across ninety minutes to show when each block stepped higher or dropped deeper.",
+    ),
+    (
+        "control_and_points",
+        [],
+        "Simulated win odds, expected points & control",
+        "Replays every recorded shot at its xG weight alongside minute-by-minute result probability curves.",
+    ),
 ]
 
 

@@ -5472,12 +5472,24 @@ def momentum(events):
     runs = _momentum_spells(grid, share - float(share.mean()), last)
 
     is_shot = events.get("is_shot", pd.Series(False, index=events.index))
-    shots = events[is_shot.astype(str).str.lower().isin(("true", "1"))].copy()
+    is_own = (
+        events.get("is_own_goal", pd.Series(False, index=events.index))
+        .astype(str)
+        .str.lower()
+        .isin(("true", "1"))
+    )
+    is_pso = (
+        events.get("is_penalty_shootout", pd.Series(False, index=events.index))
+        .astype(str)
+        .str.lower()
+        .isin(("true", "1"))
+    )
+    shots = events[is_shot.astype(str).str.lower().isin(("true", "1")) & ~is_own & ~is_pso].copy()
     shots["minute"] = pd.to_numeric(shots.get("minute"), errors="coerce")
     shots["xG"] = pd.to_numeric(shots.get("xG"), errors="coerce").fillna(0.0)
 
     is_goal = events.get("is_goal", pd.Series(False, index=events.index))
-    goals = events[is_goal.astype(str).str.lower().isin(("true", "1"))].copy()
+    goals = events[is_goal.astype(str).str.lower().isin(("true", "1")) & ~is_pso].copy()
     goals["minute"] = pd.to_numeric(goals.get("minute"), errors="coerce")
     goals = goals.dropna(subset=["minute"])
 
@@ -7068,6 +7080,517 @@ def control_and_points(events):
     return save(fig, "71_control_and_points.png")
 
 
+def creation_corridors_map(events):
+    """Dual attacking-half pitch maps showing Zone 14, half-spaces, cutbacks & through-balls."""
+    from matplotlib.patches import FancyArrowPatch
+    from football_analysis.metrics.match_extras import cutbacks as get_cutbacks
+    from football_analysis.metrics.match_metrics import (
+        BOX_X,
+        FINAL_THIRD_X,
+        _bool_series,
+        _numeric_series,
+        _qualifier_tokens,
+        channel_creation_breakdown,
+        live_event_mask,
+    )
+
+    fig = plt.figure(figsize=(14.8, 9.6), facecolor=BG)
+    base.amoled_header(
+        fig,
+        f"Creation Corridors: Zone 14 & Half-Spaces · {HOME_NAME} vs {AWAY_NAME}",
+        "Completed passes into Zone 14 & half-spaces · Cutbacks & through-balls highlighted",
+    )
+
+    z14_col = EVENT_HIGHLIGHT
+    rhs_col = "#16B3A3"
+    lhs_col = "#3B8CE8"
+    cut_col = "#FACC15" if not IS_LIGHT_THEME else "#D97706"
+    tb_col = "#F97316"
+
+    y_low = 48.0 * PITCH_LENGTH / 100.0
+    panels = [
+        (HOME_ID, HOME, HOME_NAME, 0.045),
+        (AWAY_ID, AWAY, AWAY_NAME, 0.525),
+    ]
+
+    live_ok = (
+        live_event_mask(events)
+        & _bool_series(events, "is_pass")
+        & events.get("outcome", pd.Series("", index=events.index)).astype(str).str.lower().eq("successful")
+    )
+
+    for tid, tcol, tname, left in panels:
+        pitch = fig.add_axes([left, 0.17, 0.43, 0.61])
+        pitch.set_facecolor(BG)
+        draw_long_pitch(pitch)
+        pitch.set_xlim(-PITCH_WIDTH / 2 - 2.5, PITCH_WIDTH / 2 + 2.5)
+        pitch.set_ylim(y_low, PITCH_LENGTH + 6.5)
+        pitch_clip = Rectangle(
+            (-PITCH_WIDTH / 2, y_low),
+            PITCH_WIDTH,
+            PITCH_LENGTH - y_low,
+            transform=pitch.transData,
+        )
+
+        ch = channel_creation_breakdown(events, tid)
+        cb_df = get_cutbacks(events, tid)
+        own_live = events[events["team_id"].eq(tid) & live_event_mask(events)]
+        tb_df = own_live[
+            own_live.get("qualifier_names", pd.Series("", index=own_live.index))
+            .map(lambda v: "throughball" in _qualifier_tokens(v))
+            & _bool_series(own_live, "is_pass")
+        ].dropna(subset=["x", "y", "end_x", "end_y"])
+
+        # Shade the 3 creation pockets (x in [66.7, 83.5]): LHS (y 63.2..78.9), Z14 (36.8..63.2), RHS (21.1..36.8)
+        zones = [
+            ("LHS", 63.2, 78.9, lhs_col, ch["left_half_space_passes"]),
+            ("ZONE 14", 36.8, 63.2, z14_col, ch["zone14_passes"]),
+            ("RHS", 21.1, 36.8, rhs_col, ch["right_half_space_passes"]),
+        ]
+        for zlabel, y0, y1, zcol, zcnt in zones:
+            zx1, zy1 = attack_xy([FINAL_THIRD_X], [y0])
+            zx2, zy2 = attack_xy([BOX_X], [y1])
+            rx0, rx1 = min(zx1[0], zx2[0]), max(zx1[0], zx2[0])
+            ry0, ry1 = min(zy1[0], zy2[0]), max(zy1[0], zy2[0])
+            pitch.add_patch(
+                Rectangle(
+                    (rx0, ry0),
+                    rx1 - rx0,
+                    ry1 - ry0,
+                    facecolor=zcol,
+                    alpha=0.14 if not IS_LIGHT_THEME else 0.18,
+                    edgecolor=zcol,
+                    lw=1.3,
+                    ls="--",
+                    zorder=1,
+                )
+            )
+            pitch.text(
+                (rx0 + rx1) / 2,
+                ry0 - 1.2,
+                f"{zlabel}: {zcnt}",
+                color=TEXT,
+                fontsize=7.6,
+                fontweight="bold",
+                ha="center",
+                va="top",
+                bbox=dict(boxstyle="round,pad=0.22", fc=PANEL, ec=zcol, lw=1.0, alpha=0.94),
+                zorder=6,
+            )
+
+        # Plot completed corridor passes (clipped strictly inside the cropped pitch)
+        t_passes = events[events["team_id"].eq(tid) & live_ok].dropna(subset=["x", "y", "end_x", "end_y"])
+        ex_v = _numeric_series(t_passes, "end_x", np.nan)
+        ey_v = _numeric_series(t_passes, "end_y", np.nan)
+        in_z = ex_v.ge(FINAL_THIRD_X) & ex_v.lt(BOX_X)
+        corridor_sets = [
+            (t_passes[in_z & ey_v.between(36.8, 63.2)], z14_col, 0.72, 1.35, 3),
+            (t_passes[in_z & ey_v.ge(21.1) & ey_v.lt(36.8)], rhs_col, 0.72, 1.35, 3),
+            (t_passes[in_z & ey_v.gt(63.2) & ey_v.le(78.9)], lhs_col, 0.72, 1.35, 3),
+        ]
+        for sub, col, al, lw_, zo in corridor_sets:
+            if sub.empty:
+                continue
+            sx, sy = attack_xy(sub["x"], sub["y"])
+            dx, dy = attack_xy(sub["end_x"], sub["end_y"])
+            for x0, y0, x1, y1 in zip(sx, sy, dx, dy):
+                arr = FancyArrowPatch(
+                    (x0, y0),
+                    (x1, y1),
+                    arrowstyle="-|>",
+                    mutation_scale=9.5,
+                    color=col,
+                    lw=lw_,
+                    alpha=al,
+                    shrinkA=0,
+                    shrinkB=0,
+                    zorder=zo,
+                    clip_on=True,
+                )
+                arr.set_clip_path(pitch_clip)
+                pitch.add_patch(arr)
+            pitch.scatter(dx, dy, s=16, color=col, edgecolors=BG, linewidths=0.5, alpha=0.95, zorder=zo + 1)
+
+        # Overlay cutbacks & through-balls
+        for extra_df, col, zo in ((cb_df, cut_col, 5), (tb_df, tb_col, 5)):
+            if extra_df is None or extra_df.empty:
+                continue
+            ed = extra_df.dropna(subset=["x", "y", "end_x", "end_y"])
+            if ed.empty:
+                continue
+            sx, sy = attack_xy(ed["x"], ed["y"])
+            dx, dy = attack_xy(ed["end_x"], ed["end_y"])
+            for x0, y0, x1, y1 in zip(sx, sy, dx, dy):
+                arr = FancyArrowPatch(
+                    (x0, y0),
+                    (x1, y1),
+                    arrowstyle="-|>",
+                    mutation_scale=11.0,
+                    color=col,
+                    lw=2.1,
+                    alpha=0.94,
+                    shrinkA=0,
+                    shrinkB=0,
+                    zorder=zo,
+                    clip_on=True,
+                )
+                arr.set_clip_path(pitch_clip)
+                pitch.add_patch(arr)
+            pitch.scatter(dx, dy, s=30, marker="D", color=col, edgecolors=BG, linewidths=0.7, zorder=zo + 1)
+
+        pitch.set_title(
+            f"{tname}  ·  Z14: {ch['zone14_passes']}  ·  Half-spaces: {ch['half_space_passes']} (L {ch['left_half_space_passes']} / R {ch['right_half_space_passes']})  ·  Cutbacks: {len(cb_df)}  ·  Through-balls: {len(tb_df)}",
+            color=tcol,
+            fontsize=9.4,
+            fontweight="bold",
+            pad=8,
+        )
+
+    # Bottom shared legend bar
+    leg = fig.add_axes([0.045, 0.085, 0.91, 0.055], facecolor=PANEL)
+    leg.set_xticks([])
+    leg.set_yticks([])
+    for sp in leg.spines.values():
+        sp.set_color(GRID)
+    items = [
+        ("o", z14_col, "Zone 14 pass (central edge)"),
+        ("o", rhs_col, "Right half-space pass"),
+        ("o", lhs_col, "Left half-space pass"),
+        ("D", cut_col, "Cutback (inside box)"),
+        ("D", tb_col, "Through-ball attempt"),
+    ]
+    xs = np.linspace(0.04, 0.80, len(items))
+    for x0, (mk, col, lab) in zip(xs, items):
+        leg.scatter([x0], [0.5], s=55, marker=mk, color=col, edgecolors=BG, linewidths=0.8)
+        leg.text(x0 + 0.015, 0.5, lab, color=TEXT, fontsize=8.4, fontweight="bold", va="center", ha="left")
+    leg.set_xlim(0, 1)
+    leg.set_ylim(0, 1)
+
+    fig.text(0.945, 0.035, "FULL VISUAL REDESIGN · REAL MATCH DATA", ha="right", fontsize=8, color=NEUTRAL)
+    return save(fig, "72_creation_corridors.png")
+
+
+def shot_zones_map(events):
+    """Dual attacking-box shot anatomy maps: 6-yard box, 18-yard box, outside, headed & first-touch."""
+    from football_analysis.metrics.match_metrics import (
+        BOX_X,
+        _bool_series,
+        _numeric_series,
+        _qualifier_tokens,
+        shot_breakdown_zones,
+    )
+
+    fig = plt.figure(figsize=(14.8, 9.6), facecolor=BG)
+    base.amoled_header(
+        fig,
+        f"Shot Anatomy & Pitch Zones (npxG) · {HOME_NAME} vs {AWAY_NAME}",
+        "6-yard box vs 18-yard box vs outside box · Marker shape = header / first-touch / foot · Size = xG",
+    )
+
+    sb_col = EVENT_HIGHLIGHT
+    box_col = "#3B8CE8"
+    out_col = "#9CA3AF" if not IS_LIGHT_THEME else "#6B7280"
+    y_low = 56.0 * PITCH_LENGTH / 100.0
+
+    sh_mask = (
+        _bool_series(events, "is_shot")
+        & ~_bool_series(events, "is_own_goal")
+        & ~_bool_series(events, "is_penalty_shootout")
+    )
+
+    for tid, tcol, tname, left in ((HOME_ID, HOME, HOME_NAME, 0.045), (AWAY_ID, AWAY, AWAY_NAME, 0.525)):
+        pitch = fig.add_axes([left, 0.21, 0.43, 0.57])
+        pitch.set_facecolor(BG)
+        draw_long_pitch(pitch)
+        pitch.set_xlim(-PITCH_WIDTH / 2 - 2.5, PITCH_WIDTH / 2 + 2.5)
+        pitch.set_ylim(y_low, PITCH_LENGTH + 6.5)
+
+        # Shade 18-yard box and 6-yard box
+        bx1, by1 = attack_xy([BOX_X], [21.1])
+        bx2, by2 = attack_xy([100.0], [78.9])
+        pitch.add_patch(
+            Rectangle(
+                (min(bx1[0], bx2[0]), min(by1[0], by2[0])),
+                abs(bx2[0] - bx1[0]),
+                abs(by2[0] - by1[0]),
+                facecolor=box_col,
+                alpha=0.11 if not IS_LIGHT_THEME else 0.14,
+                edgecolor="none",
+                zorder=1,
+            )
+        )
+        sx1, sy1 = attack_xy([94.2], [36.8])
+        sx2, sy2 = attack_xy([100.0], [63.2])
+        pitch.add_patch(
+            Rectangle(
+                (min(sx1[0], sx2[0]), min(sy1[0], sy2[0])),
+                abs(sx2[0] - sx1[0]),
+                abs(sy2[0] - sy1[0]),
+                facecolor=sb_col,
+                alpha=0.22 if not IS_LIGHT_THEME else 0.26,
+                edgecolor=sb_col,
+                lw=1.2,
+                zorder=2,
+            )
+        )
+
+        shots = events[sh_mask & events["team_id"].eq(tid)].dropna(subset=["x", "y"]).copy()
+        if not shots.empty:
+            xg_v = _numeric_series(shots, "xG", 0.0).clip(lower=0.0)
+            x_v = _numeric_series(shots, "x", np.nan)
+            y_v = _numeric_series(shots, "y", np.nan)
+            tokens = shots.get("qualifier_names", pd.Series("", index=shots.index)).map(_qualifier_tokens)
+            is_pen = _bool_series(shots, "is_penalty") | tokens.map(lambda s: "penalty" in s)
+            q_small = tokens.map(lambda s: bool(s & {"smallboxcentre", "smallboxleft", "smallboxright"}))
+            q_box = q_small | tokens.map(lambda s: bool(s & {"boxcentre", "boxleft", "boxright", "deepboxleft", "deepboxright"})) | is_pen
+            q_out = tokens.map(lambda s: bool(s & {"outofboxcentre", "outofboxleft", "outofboxright"}))
+            small_box = q_small | (~q_out & ~q_box & x_v.ge(94.2) & y_v.between(36.8, 63.2))
+            in_box = q_box | small_box | (~q_out & x_v.ge(BOX_X) & y_v.between(21.1, 78.9))
+            is_head = _bool_series(shots, "is_header") | tokens.map(lambda s: "head" in s)
+            is_first = tokens.map(lambda s: "firsttouch" in s)
+            is_goal = _bool_series(shots, "is_goal")
+
+            px, py = attack_xy(x_v, y_v)
+            sizes = 80 + xg_v.to_numpy() * 820
+            colors = np.where(small_box, sb_col, np.where(in_box, box_col, out_col))
+
+            for i in range(len(shots)):
+                mk = "^" if is_head.iloc[i] else ("D" if is_first.iloc[i] else "o")
+                ec = SHOT_GOAL if is_goal.iloc[i] else BG
+                lw_ = 2.0 if is_goal.iloc[i] else 0.9
+                pitch.scatter(
+                    [px[i]],
+                    [py[i]],
+                    s=sizes[i] * (1.2 if is_goal.iloc[i] else 1.0),
+                    marker=mk,
+                    facecolors=colors[i],
+                    edgecolors=ec,
+                    linewidths=lw_,
+                    alpha=0.95,
+                    zorder=5 if is_goal.iloc[i] else 4,
+                )
+
+        zb = shot_breakdown_zones(events, tid)
+        pitch.set_title(
+            f"{tname}  ·  npxG {zb['npxG']:.2f}  ·  Box {zb['box_shots']} ({zb['box_xg']:.2f} xG)",
+            color=tcol,
+            fontsize=9.8,
+            fontweight="bold",
+            pad=8,
+        )
+
+        # Zone summary strip directly beneath each pitch
+        card = fig.add_axes([left, 0.125, 0.43, 0.068], facecolor=PANEL)
+        card.set_xticks([])
+        card.set_yticks([])
+        for sp in card.spines.values():
+            sp.set_color(GRID)
+        cols_info = [
+            ("6-YD BOX", f"{zb['small_box_shots']} ({zb['small_box_xg']:.2f})", sb_col),
+            ("ALL BOX", f"{zb['box_shots']} ({zb['box_xg']:.2f})", box_col),
+            ("OUTSIDE", f"{zb['out_of_box_shots']} ({zb['out_of_box_xg']:.2f})", out_col),
+            ("HEADED", f"{zb['headed_shots']} ({zb['headed_xg']:.2f})", TEXT),
+            ("1ST-TOUCH", f"{zb['first_touch_shots']} ({zb['first_touch_xg']:.2f})", TEXT),
+        ]
+        for ci, (clab, cval, ccol) in enumerate(cols_info):
+            cx = (ci + 0.5) / len(cols_info)
+            card.text(cx, 0.68, clab, color=MUTED, fontsize=7.0, fontweight="bold", ha="center", va="center")
+            card.text(cx, 0.28, cval, color=ccol, fontsize=8.4, fontweight="bold", ha="center", va="center")
+        card.set_xlim(0, 1)
+        card.set_ylim(0, 1)
+
+    # Bottom shared legend
+    leg = fig.add_axes([0.045, 0.06, 0.91, 0.045], facecolor=BG)
+    leg.set_xticks([])
+    leg.set_yticks([])
+    for sp in leg.spines.values():
+        sp.set_visible(False)
+    items = [
+        ("o", sb_col, BG, "6-yard box"),
+        ("o", box_col, BG, "18-yard box"),
+        ("o", out_col, BG, "Outside box"),
+        ("^", MUTED, BG, "Headed shot"),
+        ("D", MUTED, BG, "First-touch shot"),
+        ("o", PANEL, SHOT_GOAL, "Goal (gold ring)"),
+    ]
+    xs = np.linspace(0.05, 0.84, len(items))
+    for x0, (mk, fc, ec, lab) in zip(xs, items):
+        leg.scatter([x0], [0.5], s=60, marker=mk, facecolors=fc, edgecolors=ec, linewidths=1.5)
+        leg.text(x0 + 0.014, 0.5, lab, color=TEXT, fontsize=8.3, fontweight="bold", va="center", ha="left")
+    leg.set_xlim(0, 1)
+    leg.set_ylim(0, 1)
+
+    fig.text(0.945, 0.025, "FULL VISUAL REDESIGN · REAL MATCH DATA", ha="right", fontsize=8, color=NEUTRAL)
+    return save(fig, "73_shot_zones_map.png")
+
+
+def high_turnovers_errors_map(events, match_info=None):
+    """Dual pitch maps of high turnovers forced (x >= 66.7) and opposition defensive errors."""
+    from football_analysis.metrics.match_extras import expected_points
+    from football_analysis.metrics.match_metrics import (
+        FINAL_THIRD_X,
+        _bool_series,
+        build_possessions,
+        high_turnovers_forced,
+        live_event_mask,
+        team_errors_summary,
+    )
+
+    fig = plt.figure(figsize=(14.8, 9.6), facecolor=BG)
+    base.amoled_header(
+        fig,
+        f"High Turnovers Forced, Errors & Expected Points · {HOME_NAME} vs {AWAY_NAME}",
+        "Turnovers won in attacking third (x >= 66.7) -> shot links · Opponent errors forced · xPts & age",
+    )
+
+    ev_tagged, possessions = build_possessions(events)
+    xp = expected_points(events, HOME_ID, AWAY_ID)
+    ages = (match_info or {}).get("average_age") or {}
+    y_low = 48.0 * PITCH_LENGTH / 100.0
+    third_y = FINAL_THIRD_X * PITCH_LENGTH / 100.0
+    live_ev = events[live_event_mask(events)].copy()
+    err_col = EVENT_FAILURE
+    goal_col = SHOT_GOAL
+
+    side_specs = [
+        (HOME_ID, AWAY_ID, HOME, HOME_NAME, float(xp.get("home_xpts") or 0.0), ages.get("home"), 0.045),
+        (AWAY_ID, HOME_ID, AWAY, AWAY_NAME, float(xp.get("away_xpts") or 0.0), ages.get("away"), 0.525),
+    ]
+
+    for tid, oid, tcol, tname, side_xp, side_age, left in side_specs:
+        pitch = fig.add_axes([left, 0.21, 0.43, 0.57])
+        pitch.set_facecolor(BG)
+        draw_long_pitch(pitch)
+        pitch.set_xlim(-PITCH_WIDTH / 2 - 2.5, PITCH_WIDTH / 2 + 2.5)
+        pitch.set_ylim(y_low, PITCH_LENGTH + 6.5)
+
+        # Shade attacking-third high-turnover pressing zone
+        pitch.add_patch(
+            Rectangle(
+                (-PITCH_WIDTH / 2, third_y),
+                PITCH_WIDTH,
+                PITCH_LENGTH - third_y,
+                facecolor=tcol,
+                alpha=0.07 if not IS_LIGHT_THEME else 0.09,
+                edgecolor="none",
+                zorder=0,
+            )
+        )
+        pitch.plot([-PITCH_WIDTH / 2, PITCH_WIDTH / 2], [third_y, third_y], color=EVENT_HIGHLIGHT, lw=1.3, ls="--", zorder=1)
+        pitch.text(
+            -PITCH_WIDTH / 2 + 1.0,
+            third_y + 1.0,
+            "HIGH TURNOVER LINE (x = 66.7)",
+            color=EVENT_HIGHLIGHT,
+            fontsize=6.8,
+            fontweight="bold",
+            ha="left",
+            va="bottom",
+            bbox=dict(boxstyle="round,pad=0.22", facecolor=BG, edgecolor="none", alpha=0.88),
+            zorder=8,
+        )
+
+        # High turnovers forced by tid
+        if not possessions.empty:
+            hi = possessions[
+                possessions["team_id"].eq(tid)
+                & possessions["start_reason"].astype(str).isin({"opponent_turnover", "recovery"})
+                & pd.to_numeric(possessions["start_x"], errors="coerce").ge(FINAL_THIRD_X)
+            ].dropna(subset=["start_x", "start_y"])
+            for _, prow in hi.iterrows():
+                px, py = attack_xy([prow["start_x"]], [prow["start_y"]])
+                has_shot = float(prow.get("shots") or 0) > 0
+                has_goal = float(prow.get("goals") or 0) > 0
+                pitch.scatter(
+                    px,
+                    py,
+                    s=115 if has_shot else 65,
+                    color=tcol if has_shot else NEUTRAL,
+                    edgecolors=goal_col if has_goal else BG,
+                    linewidths=1.8 if has_goal else 0.9,
+                    alpha=0.95 if has_shot else 0.72,
+                    zorder=5 if has_shot else 3,
+                )
+                if has_shot and "possession_id" in ev_tagged.columns:
+                    pid = prow.get("possession_id")
+                    sh_rows = ev_tagged[
+                        (ev_tagged["possession_id"] == pid)
+                        & _bool_series(ev_tagged, "is_shot")
+                        & ~_bool_series(ev_tagged, "is_own_goal")
+                    ].dropna(subset=["x", "y"])
+                    for _, srow in sh_rows.iterrows():
+                        sx, sy = attack_xy([srow["x"]], [srow["y"]])
+                        pitch.plot([px[0], sx[0]], [py[0], sy[0]], color=tcol, lw=1.3, ls=":", alpha=0.85, zorder=4)
+                        pitch.scatter(
+                            sx,
+                            sy,
+                            s=150 if srow.get("is_goal") else 60,
+                            marker="*" if srow.get("is_goal") else "^",
+                            color=goal_col if srow.get("is_goal") else EVENT_HIGHLIGHT,
+                            edgecolors=BG,
+                            linewidths=0.8,
+                            zorder=6,
+                        )
+
+        # Opposition individual errors (flipped into our attacking view: 100 - x, 100 - y)
+        opp_err = live_ev[live_ev["type"].astype(str).eq("Error") & live_ev["team_id"].eq(oid)].dropna(subset=["x", "y"])
+        if not opp_err.empty:
+            ex, ey = attack_xy(100.0 - pd.to_numeric(opp_err["x"], errors="coerce"), 100.0 - pd.to_numeric(opp_err["y"], errors="coerce"))
+            pitch.scatter(ex, ey, s=110, marker="X", color=err_col, edgecolors=BG, linewidths=0.8, zorder=7)
+
+        ht = high_turnovers_forced(events, tid)
+        own_err = team_errors_summary(events, tid)
+        pitch.set_title(
+            f"{tname}  ·  High TO: {ht['high_turnovers']} ({ht['high_turnovers_to_shot']} shots, {ht['high_turnover_xG']:.2f} xG)",
+            color=tcol,
+            fontsize=9.4,
+            fontweight="bold",
+            pad=8,
+        )
+
+        # Bottom summary strip for high turnovers, own errors, xPts & age
+        card = fig.add_axes([left, 0.125, 0.43, 0.068], facecolor=PANEL)
+        card.set_xticks([])
+        card.set_yticks([])
+        for sp in card.spines.values():
+            sp.set_color(GRID)
+        cols_info = [
+            ("HIGH TO", f"{ht['high_turnovers']} -> {ht['high_turnovers_to_shot']} sh", tcol),
+            ("TO GOALS/xG", f"{ht['high_turnover_goals']}G / {ht['high_turnover_xG']:.2f}", EVENT_HIGHLIGHT),
+            ("OWN ERRORS", f"{own_err['errors']} ({own_err['errors_to_shot']} sh/{own_err['errors_to_goal']}G)", err_col),
+            ("xPTS", f"{side_xp:.2f}", TEXT),
+            ("AVG AGE", f"{float(side_age):.1f}" if side_age is not None else "N/A", TEXT),
+        ]
+        for ci, (clab, cval, ccol) in enumerate(cols_info):
+            cx = (ci + 0.5) / len(cols_info)
+            card.text(cx, 0.68, clab, color=MUTED, fontsize=7.0, fontweight="bold", ha="center", va="center")
+            card.text(cx, 0.28, cval, color=ccol, fontsize=8.0, fontweight="bold", ha="center", va="center")
+        card.set_xlim(0, 1)
+        card.set_ylim(0, 1)
+
+    leg = fig.add_axes([0.045, 0.06, 0.91, 0.045], facecolor=BG)
+    leg.set_xticks([])
+    leg.set_yticks([])
+    for sp in leg.spines.values():
+        sp.set_visible(False)
+    items = [
+        ("o", HOME, BG, "Turnover -> shot (team colour)"),
+        ("o", NEUTRAL, BG, "Turnover without shot"),
+        ("^", EVENT_HIGHLIGHT, BG, "Resulting shot"),
+        ("*", goal_col, BG, "Resulting goal"),
+        ("X", err_col, BG, "Opponent error forced"),
+    ]
+    xs = np.linspace(0.05, 0.82, len(items))
+    for x0, (mk, fc, ec, lab) in zip(xs, items):
+        leg.scatter([x0], [0.5], s=65, marker=mk, facecolors=fc, edgecolors=ec, linewidths=0.9)
+        leg.text(x0 + 0.015, 0.5, lab, color=TEXT, fontsize=8.3, fontweight="bold", va="center", ha="left")
+    leg.set_xlim(0, 1)
+    leg.set_ylim(0, 1)
+
+    fig.text(0.945, 0.025, "FULL VISUAL REDESIGN · REAL MATCH DATA", ha="right", fontsize=8, color=NEUTRAL)
+    return save(fig, "74_high_turnovers_errors.png")
+
+
 def control_surface(events, players=None):
     """Which side held which parts of the pitch, one pitch per side.
 
@@ -7896,6 +8419,9 @@ def build_catalog(paths: list[Path]):
                         "high_regains",
                         "pass_targets",
                         "transition_outcomes",
+                        "creation_corridors",
+                        "shot_zones_map",
+                        "high_turnovers",
                     ]
                 ),
             }
@@ -8088,6 +8614,9 @@ def generate_match_package(
         game_state(events, team_metrics),
         momentum(events),
         control_and_points(events),
+        creation_corridors_map(events),
+        shot_zones_map(events),
+        high_turnovers_errors_map(events, match_info),
         set_pieces(events),
         finishing_quality(events),
         shape_over_time(events),
@@ -8121,8 +8650,10 @@ def generate_match_package(
     from football_analysis.visuals.visual_numbering import number_visuals
 
     renumbered = number_visuals(paths, OUT, events.attrs.get("chart_contracts", {}))
+    rename_map = {a.name: b.name for a, b in zip(paths, renumbered) if a.name != b.name}
     # The boards were recorded under the names they were saved with.
-    printed.rename({a.name: b.name for a, b in zip(paths, renumbered) if a.name != b.name})
+    printed.rename(rename_map)
+    base.sync_board_text(OUT, drop={"15_xt_per_minute.png", *dropped}, rename=rename_map)
     paths = renumbered
     catalog = build_catalog(paths)
     # The article PDF is the publication. The board-by-board report used to be

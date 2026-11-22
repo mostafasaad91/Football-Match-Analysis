@@ -2334,12 +2334,62 @@ def render_docx(article: Article, path: Path | str, home: str = "", away: str = 
     stand_run.font.size = Pt(13.5)
     stand_run.font.color.rgb = RGBColor(0x33, 0x33, 0x33)
 
+    _leadin_re = re.compile(
+        r"^(How to read[^:]*:|Tactical context[^:]*:|Phase transition —[^:]*:|"
+        r"Next visual —[^:]*:|Next section —[^:]*:|Position:)\s*(.*)$",
+        re.S,
+    )
+
+    def _add_left_accent(paragraph, hex_col: str, fill_hex: str | None = None) -> None:
+        pPr = paragraph._p.get_or_add_pPr()
+        pBdr = OxmlElement("w:pBdr")
+        left = OxmlElement("w:left")
+        left.set(qn("w:val"), "single")
+        left.set(qn("w:sz"), "18")
+        left.set(qn("w:space"), "8")
+        left.set(qn("w:color"), hex_col)
+        pBdr.append(left)
+        pPr.append(pBdr)
+        if fill_hex:
+            shd = OxmlElement("w:shd")
+            shd.set(qn("w:val"), "clear")
+            shd.set(qn("w:color"), "auto")
+            shd.set(qn("w:fill"), fill_hex)
+            pPr.append(shd)
+
     for section in article.sections:
         document.add_heading(section.heading, level=2)
         for paragraph in section.paragraphs:
             from football_analysis.prose.prose_hygiene import clean
 
-            document.add_paragraph(clean(paragraph))
+            cleaned = clean(paragraph)
+            m = _leadin_re.match(cleaned)
+            if m:
+                lead, body_txt = m.group(1), m.group(2)
+                p_obj = document.add_paragraph()
+                if lead.startswith("How to read"):
+                    col, fill = RGBColor(0x1D, 0x4E, 0xD8), "EFF6FF"
+                    _add_left_accent(p_obj, "1D4ED8", fill)
+                elif lead.startswith("Tactical context"):
+                    col, fill = RGBColor(0xC8, 0x10, 0x2E), "FFF5F5"
+                    _add_left_accent(p_obj, "C8102E", fill)
+                elif lead.startswith("Phase transition"):
+                    col, fill = RGBColor(0xB4, 0x53, 0x09), "FFFBEB"
+                    _add_left_accent(p_obj, "D97706", fill)
+                elif lead.startswith("Position"):
+                    col, fill = RGBColor(0xC8, 0x10, 0x2E), "FEF2F2"
+                    _add_left_accent(p_obj, "C8102E", fill)
+                else:
+                    col = RGBColor(0xC8, 0x10, 0x2E)
+                _written(p_obj, lead + " ", bold=True, colour=col)
+                _written(
+                    p_obj,
+                    body_txt,
+                    bold=lead.startswith("Position"),
+                    colour=RGBColor(0x1F, 0x29, 0x37),
+                )
+            else:
+                document.add_paragraph(cleaned)
         if section.pull_quote:
             quote = document.add_paragraph()
             quote.paragraph_format.left_indent = Inches(0.35)
@@ -2432,206 +2482,840 @@ def _pdf_fonts() -> tuple[str, str, str, str]:
     return names
 
 
+def _render_pdf_html(article: Article, path: Path, dark: bool) -> Path:
+    """Render the article via Chromium HTML->PDF for magazine-grade visual layout."""
+    import html as _html
+    import shutil
+    import tempfile
+
+    import fitz
+    from PIL import Image as PILImage
+    from playwright.sync_api import sync_playwright
+
+    from football_analysis.prose.match_editorial import commentary_title
+    from football_analysis.prose.prose_hygiene import clean
+
+    _leadin_re = re.compile(
+        r"^(How to read[^:]*:|Tactical context[^:]*:|Phase transition —[^:]*:|"
+        r"Next visual —[^:]*:|Next section —[^:]*:|Position:)\s*(.*)$",
+        re.S,
+    )
+    _strip_prefix_re = re.compile(
+        r"^(?:How to read|Tactical context|Phase transition)\s*[—:-]*\s*", re.I
+    )
+
+    def _safe_hex(val: object, fallback: str) -> str:
+        s = str(val or "").strip()
+        return s if re.fullmatch(r"#[0-9a-fA-F]{6}", s) else fallback
+
+    def _para_html(text: str) -> str:
+        cleaned = clean(text)
+        m = _leadin_re.match(cleaned)
+        if not m:
+            return f"<p>{_html.escape(cleaned)}</p>"
+        lead, body = m.group(1), m.group(2)
+        if lead.startswith("Position"):
+            return (
+                '<blockquote class="pos-box">'
+                '<span class="pos-tag">POSITION</span>'
+                f'<span>{_html.escape(body)}</span></blockquote>'
+            )
+        if lead.startswith("Next "):
+            return (
+                f'<div class="handoff"><span class="tag-handoff">{_html.escape(lead)}</span> '
+                f"{_html.escape(body)}</div>"
+            )
+        short = _strip_prefix_re.sub("", lead.rstrip(":")).strip()
+        if lead.startswith("How to read"):
+            cls, lbl = "box box-blue", "HOW TO READ"
+        elif lead.startswith("Tactical context"):
+            cls, lbl = "box box-red", "TACTICAL CONTEXT"
+        else:
+            cls, lbl = "box box-gold", "PHASE TRANSITION"
+        kicker = f"{lbl} · {short}" if short else lbl
+        return (
+            f'<div class="{cls}">'
+            f'<div class="box-kicker">{_html.escape(kicker)}</div>'
+            f'<div class="box-body">{_html.escape(body)}</div>'
+            "</div>"
+        )
+
+    ctx = article.context or {}
+    home_col = _safe_hex(ctx.get("home_color"), "#3B82F6" if dark else "#1D4ED8")
+    away_col = _safe_hex(ctx.get("away_color"), "#EF3B2D" if dark else "#C8102E")
+    bg_rgb = (6, 7, 17) if dark else (255, 255, 255)
+
+    with tempfile.TemporaryDirectory() as scratch:
+        scratch_dir = Path(scratch)
+        img_counter = [0]
+
+        def _img_uri(file: Path, max_px: int = 1500, quality: int = 90) -> str:
+            img_counter[0] += 1
+            out_jpg = scratch_dir / f"v_{img_counter[0]:03d}.jpg"
+            with PILImage.open(file) as im:
+                w, h = im.size
+                if max(w, h) > max_px:
+                    sc = max_px / float(max(w, h))
+                    im = im.resize(
+                        (max(1, int(round(w * sc))), max(1, int(round(h * sc)))),
+                        PILImage.Resampling.LANCZOS,
+                    )
+                if im.mode in ("RGBA", "LA", "P"):
+                    rgba = im.convert("RGBA")
+                    canvas_im = PILImage.new("RGB", rgba.size, bg_rgb)
+                    canvas_im.paste(rgba, mask=rgba.split()[3])
+                    canvas_im.save(out_jpg, "JPEG", quality=quality, optimize=True)
+                else:
+                    im.convert("RGB").save(out_jpg, "JPEG", quality=quality, optimize=True)
+            return out_jpg.as_uri()
+
+        cover_html = ""
+        has_cover = article.cover is not None and Path(article.cover).exists()
+        if has_cover:
+            c_uri = _img_uri(Path(article.cover), max_px=1850, quality=93)
+            cover_html = f'<div class="cover-page"><img src="{c_uri}" alt="Cover"></div>'
+
+        kpi_html = ""
+        if ctx.get("home_xG") is not None and ctx.get("away_xG") is not None:
+            hg, ag = int(ctx.get("home_goals", 0)), int(ctx.get("away_goals", 0))
+            hxg, axg = float(ctx.get("home_xG", 0.0)), float(ctx.get("away_xG", 0.0))
+            hp = float(ctx.get("home_possession_share", 50.0))
+            ap = float(ctx.get("away_possession_share", 50.0))
+            hft = float(ctx.get("home_field_tilt", 50.0))
+            aft = float(ctx.get("away_field_tilt", 50.0))
+            hbe = int(round(float(ctx.get("home_box_entries", 0))))
+            abe = int(round(float(ctx.get("away_box_entries", 0))))
+            kpi_html = (
+                '<div class="team-legend">'
+                f'<span><i class="dot" style="background:{home_col}"></i>{_html.escape(article.home)}</span>'
+                '<span class="vs-sep">vs</span>'
+                f'<span>{_html.escape(article.away)}<i class="dot" style="background:{away_col}"></i></span>'
+                "</div>"
+                '<div class="kpi-grid">'
+                f'<div class="kpi k-gold"><b>{hg} — {ag}</b><span>SCORE</span></div>'
+                f'<div class="kpi k-red"><b>{hxg:.2f} — {axg:.2f}</b><span>EXPECTED GOALS</span></div>'
+                f'<div class="kpi k-blue"><b>{hp:.0f}% — {ap:.0f}%</b><span>POSSESSION</span></div>'
+                f'<div class="kpi k-gold"><b>{hft:.0f}% — {aft:.0f}%</b><span>FIELD TILT</span></div>'
+                f'<div class="kpi k-red"><b>{hbe} — {abe}</b><span>BOX ACCESS</span></div>'
+                "</div>"
+            )
+
+        toc_rows = "".join(
+            f'<div class="toc-row"><span class="toc-idx">{idx:02d}</span>'
+            f'<span class="toc-title">{_html.escape(clean(sec.heading))}</span></div>'
+            for idx, sec in enumerate(article.sections, start=1)
+        )
+
+        body_blocks = [
+            '<div class="hero-strip">'
+            f'<div class="hero-kicker">{_html.escape(clean(article.strap)).upper()}</div>'
+            f'<div class="hero-title">{_html.escape(clean(article.title))}</div>'
+            f'<div class="hero-stand">{_html.escape(clean(article.standfirst))}</div>'
+            f"{kpi_html}"
+            "</div>",
+            f'<div class="toc-box"><div class="toc-hdr">MATCH STUDY ROADMAP</div><div class="toc-grid">{toc_rows}</div></div>',
+        ]
+
+        fig_no = 0
+        for sec_idx, section in enumerate(article.sections, start=1):
+            cls = "chapter gallery-chapter" if section.gallery else "chapter"
+            body_blocks.append(f'<section class="{cls}">')
+            body_blocks.append(
+                f'<h2><span class="sec-num">{sec_idx:02d}</span> '
+                f"{_html.escape(clean(section.heading))}</h2>"
+            )
+            for paragraph in section.paragraphs:
+                body_blocks.append(_para_html(paragraph))
+            if section.pull_quote:
+                body_blocks.append(
+                    f'<div class="pull-quote">{_html.escape(clean(section.pull_quote))}</div>'
+                )
+            for visual in section.visuals:
+                vpath = Path(visual)
+                if not vpath.exists():
+                    continue
+                fig_no += 1
+                v_uri = _img_uri(vpath, max_px=1500, quality=90)
+                cap = clean(commentary_title(vpath, ctx))
+                note = _analysis(vpath, ctx) if section.notes else ""
+                note_html = (
+                    f'<div class="takeaway"><strong>Reading:</strong> {_html.escape(clean(note))}</div>'
+                    if note
+                    else ""
+                )
+                body_blocks.append(
+                    '<figure class="fig-card">'
+                    f'<img src="{v_uri}" alt="{_html.escape(cap)}">'
+                    f'<figcaption><span class="fig-num">Figure {fig_no} ·</span> {_html.escape(cap)}</figcaption>'
+                    f"{note_html}"
+                    "</figure>"
+                )
+            body_blocks.append("</section>")
+
+        body_blocks.append(
+            '<div class="end-note">All figures derived from match event data. '
+            "Visuals generated with an open-source tactical analysis pipeline.</div>"
+        )
+
+        if dark:
+            css_vars = f"""
+            --bg: #060711; --ink: #FFFFFF; --text: #DCE2F2; --muted: #8E98B5;
+            --hdr-bdr: #1C223A; --card: #0B0D1B; --card-bdr: #232944;
+            --hero-bg: linear-gradient(135deg, #170B14 0%, #0D1226 60%, #090D1C 100%);
+            --kpi-bg: rgba(7, 9, 19, 0.88); --toc-bg: #0B0E1D; --toc-row: #0F1428;
+            --blue-bg: #0B142B; --blue-bdr: #2B7CE9; --blue-k: #63A8FF;
+            --red-bg: #170B15; --red-bdr: #EF3B2D; --red-k: #FF7166;
+            --gold-bg: #161209; --gold-bdr: #F5B731; --gold-k: #F5B731;
+            --ho-bg: #0D1122; --ho-bdr: #2E385C; --ho-tag: #F5B731;
+            --tk-bg: #10162B; --tk-txt: #E8EEFA; --pos-bg: linear-gradient(90deg, #1D0B14 0%, #101428 100%);
+            --pos-bdr: #471F31; --accent: #EF3B2D; --gold: #F5B731; --sec-ink: #060711;
+            --pq-bg: #0E1326; --pq-bdr: #2D385C; --home: {home_col}; --away: {away_col};
+            """
+        else:
+            css_vars = f"""
+            --bg: #FFFFFF; --ink: #0F172A; --text: #1E293B; --muted: #64748B;
+            --hdr-bdr: #E2E8F0; --card: #F8FAFC; --card-bdr: #CBD5E1;
+            --hero-bg: linear-gradient(135deg, #FFF5F5 0%, #F8FAFC 60%, #EFF6FF 100%);
+            --kpi-bg: #FFFFFF; --toc-bg: #F8FAFC; --toc-row: #FFFFFF;
+            --blue-bg: #EFF6FF; --blue-bdr: #1D4ED8; --blue-k: #1D4ED8;
+            --red-bg: #FFF1F2; --red-bdr: #C8102E; --red-k: #C8102E;
+            --gold-bg: #FFFBEB; --gold-bdr: #D97706; --gold-k: #B45309;
+            --ho-bg: #F8FAFC; --ho-bdr: #CBD5E1; --ho-tag: #C8102E;
+            --tk-bg: #F1F5F9; --tk-txt: #1E293B; --pos-bg: linear-gradient(90deg, #FFF1F2 0%, #F8FAFC 100%);
+            --pos-bdr: #FECDD3; --accent: #C8102E; --gold: #B45309; --sec-ink: #FFFFFF;
+            --pq-bg: #F8FAFC; --pq-bdr: #CBD5E1; --home: {home_col}; --away: {away_col};
+            """
+
+        match_label = f"{article.home} vs {article.away}".upper()
+        html_doc = f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>{_html.escape(clean(article.title))}</title>
+<style>
+  :root {{ {css_vars} }}
+  @page {{ size: A4 portrait; margin: 0; }}
+  * {{ box-sizing: border-box; }}
+  html, body {{
+    margin: 0; padding: 0; background: var(--bg); color: var(--text);
+    font-family: "Segoe UI", "Inter", Arial, sans-serif;
+    font-size: 9.8pt; line-height: 1.50;
+    -webkit-print-color-adjust: exact; print-color-adjust: exact;
+  }}
+  .cover-page {{
+    width: 210mm; height: 297mm; margin: 0; padding: 0; overflow: hidden;
+    page-break-after: always; break-after: page; background: var(--bg);
+  }}
+  .cover-page img {{ width: 100%; height: 100%; object-fit: cover; display: block; }}
+
+  table.layout {{ width: 100%; border-collapse: collapse; background: var(--bg); table-layout: fixed; }}
+  thead.rep-hdr {{ display: table-header-group; }}
+  tfoot.rep-ftr {{ display: table-footer-group; }}
+  .hdr-spacer {{ height: 12mm; padding: 3.5mm 12mm 2mm; vertical-align: bottom; background: var(--bg); }}
+  .hdr-bar {{
+    display: flex; justify-content: space-between; align-items: center;
+    font-size: 7.4pt; letter-spacing: 0.08em; color: var(--muted);
+    border-bottom: 1.5px solid var(--hdr-bdr); padding-bottom: 3px;
+  }}
+  .hdr-bar b {{ color: var(--gold); }}
+  .ftr-spacer {{ height: 11.5mm; padding: 2mm 12mm 3.5mm; vertical-align: top; background: var(--bg); }}
+  .ftr-bar {{
+    font-size: 7.3pt; color: var(--muted); border-top: 1px solid var(--hdr-bdr); padding-top: 2.5px;
+  }}
+  td.main-cell {{ padding: 2.5mm 12mm 2mm; background: var(--bg); vertical-align: top; }}
+
+  .hero-strip {{
+    background: var(--hero-bg); border: 1px solid var(--card-bdr);
+    border-top: 3.5px solid var(--accent); border-radius: 10px;
+    padding: 13px 16px; margin-bottom: 11px; break-inside: avoid;
+  }}
+  .hero-kicker {{ font-size: 7.8pt; font-weight: 800; letter-spacing: 0.14em; color: var(--gold); margin-bottom: 5px; }}
+  .hero-title {{ font-size: 16pt; font-weight: 850; color: var(--ink); line-height: 1.24; margin-bottom: 7px; }}
+  .hero-stand {{ font-size: 9.6pt; font-style: italic; color: var(--text); line-height: 1.44; margin-bottom: 10px; }}
+  .team-legend {{
+    display: flex; justify-content: center; align-items: center; gap: 10px;
+    font-size: 8.2pt; font-weight: 800; letter-spacing: 0.06em; color: var(--ink);
+    text-transform: uppercase; margin-bottom: 7px;
+  }}
+  .team-legend .dot {{
+    display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin: 0 5px; vertical-align: middle;
+  }}
+  .team-legend .vs-sep {{ color: var(--muted); font-weight: 600; font-size: 7.5pt; }}
+  .kpi-grid {{ display: grid; grid-template-columns: repeat(5, 1fr); gap: 7px; }}
+  .kpi {{
+    background: var(--kpi-bg); border: 1px solid var(--card-bdr);
+    border-top: 2.5px solid var(--accent); border-radius: 7px;
+    padding: 7px 6px; text-align: center;
+  }}
+  .kpi.k-gold {{ border-top-color: var(--gold); }}
+  .kpi.k-blue {{ border-top-color: var(--blue-bdr); }}
+  .kpi b {{ display: block; font-size: 11pt; color: var(--ink); font-weight: 900; }}
+  .kpi span {{ display: block; font-size: 6.7pt; letter-spacing: 0.06em; color: var(--muted); margin-top: 2px; font-weight: 700; }}
+
+  .toc-box {{
+    background: var(--toc-bg); border: 1px solid var(--card-bdr); border-radius: 8px;
+    padding: 9px 11px; margin-bottom: 12px; break-inside: avoid;
+  }}
+  .toc-hdr {{ font-size: 7.4pt; font-weight: 850; letter-spacing: 0.14em; color: var(--gold); margin-bottom: 6px; }}
+  .toc-grid {{ display: grid; grid-template-columns: 1fr 1fr; gap: 5px 10px; }}
+  .toc-row {{
+    background: var(--toc-row); border: 1px solid var(--card-bdr); border-radius: 5px;
+    padding: 4.5px 8px; display: flex; align-items: center; gap: 7px; font-size: 8.3pt;
+  }}
+  .toc-idx {{
+    font-size: 7.2pt; font-weight: 900; color: var(--sec-ink); background: var(--gold);
+    padding: 1px 5px; border-radius: 3px; min-width: 21px; text-align: center;
+  }}
+  .toc-title {{ color: var(--ink); font-weight: 650; }}
+
+  .chapter {{ margin-bottom: 10px; }}
+  .gallery-chapter {{ page-break-before: always; break-before: page; }}
+  h2 {{
+    font-size: 13.8pt; font-weight: 850; color: var(--ink);
+    margin: 15px 0 8px; padding: 4px 0 6px;
+    border-bottom: 2px solid var(--accent);
+    display: flex; align-items: center; gap: 8px;
+    break-after: avoid; page-break-after: avoid;
+  }}
+  .sec-num {{
+    display: inline-block; font-size: 8pt; font-weight: 900; letter-spacing: 0.08em;
+    color: var(--sec-ink); background: var(--gold); padding: 2px 7px; border-radius: 4px;
+  }}
+  p {{ margin: 0 0 7px; color: var(--text); }}
+
+  .box {{
+    border-radius: 7px; padding: 8px 11px; margin: 7px 0 8px;
+    border: 1px solid var(--card-bdr); border-left-width: 4px;
+    break-inside: avoid; page-break-inside: avoid;
+  }}
+  .box-blue {{ background: var(--blue-bg); border-left-color: var(--blue-bdr); }}
+  .box-red {{ background: var(--red-bg); border-left-color: var(--red-bdr); }}
+  .box-gold {{ background: var(--gold-bg); border-left-color: var(--gold-bdr); }}
+  .box-kicker {{
+    font-size: 7.5pt; font-weight: 850; letter-spacing: 0.08em;
+    margin-bottom: 2.5px; text-transform: uppercase;
+  }}
+  .box-blue .box-kicker {{ color: var(--blue-k); }}
+  .box-red .box-kicker {{ color: var(--red-k); }}
+  .box-gold .box-kicker {{ color: var(--gold-k); }}
+  .box-body {{ font-size: 9.1pt; color: var(--text); line-height: 1.44; }}
+
+  .handoff {{
+    background: var(--ho-bg); border: 1px dashed var(--ho-bdr); border-radius: 6px;
+    padding: 6.5px 10px; margin: 7px 0 9px; font-size: 8.9pt; color: var(--text);
+    break-inside: avoid;
+  }}
+  .tag-handoff {{ color: var(--ho-tag); font-weight: 800; }}
+
+  .pull-quote {{
+    background: var(--pq-bg); border-top: 2px solid var(--gold); border-bottom: 2px solid var(--accent);
+    border-radius: 6px; padding: 8px 14px; margin: 9px 0; text-align: center;
+    font-size: 10.6pt; font-weight: 800; color: var(--ink); letter-spacing: 0.01em;
+    break-inside: avoid;
+  }}
+
+  .pos-box {{
+    background: var(--pos-bg); border: 1px solid var(--pos-bdr);
+    border-left: 4px solid var(--accent); border-radius: 7px;
+    padding: 9px 12px; margin: 8px 0 11px; font-size: 9.5pt; font-weight: 700;
+    color: var(--ink); break-inside: avoid; page-break-inside: avoid;
+  }}
+  .pos-tag {{
+    display: inline-block; font-size: 7.2pt; font-weight: 900; letter-spacing: 0.1em;
+    color: #FFFFFF; background: var(--accent); padding: 2px 6.5px;
+    border-radius: 4px; margin-right: 7px; vertical-align: middle;
+  }}
+
+  .fig-card {{
+    background: var(--card); border: 1px solid var(--card-bdr); border-radius: 8px;
+    padding: 7px; margin: 7px 0 10px; break-inside: avoid; page-break-inside: avoid;
+  }}
+  .fig-card img {{
+    width: 100%; height: auto; max-height: 112mm; object-fit: contain;
+    display: block; margin: 0 auto; border-radius: 5px;
+  }}
+  .fig-card figcaption {{ font-size: 8.3pt; color: var(--muted); margin: 5.5px 4px 2px; font-weight: 600; }}
+  .fig-num {{ color: var(--gold); font-weight: 850; }}
+  .takeaway {{
+    background: var(--tk-bg); border-left: 3px solid var(--blue-bdr); border-radius: 5px;
+    padding: 5.5px 9px; margin-top: 5px; font-size: 8.6pt; color: var(--tk-txt); line-height: 1.42;
+  }}
+  .takeaway strong {{ color: var(--blue-k); }}
+
+  .end-note {{
+    margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--hdr-bdr);
+    font-size: 8pt; font-style: italic; color: var(--muted); text-align: center;
+  }}
+</style>
+</head>
+<body>
+{cover_html}
+<table class="layout">
+  <thead class="rep-hdr">
+    <tr><td class="hdr-spacer"><div class="hdr-bar">
+      <span>MOSTAFA SAAD · MATCH STUDY</span>
+      <b>{_html.escape(match_label)}</b>
+    </div></td></tr>
+  </thead>
+  <tfoot class="rep-ftr">
+    <tr><td class="ftr-spacer"><div class="ftr-bar">{_html.escape(clean(article.strap))}</div></td></tr>
+  </tfoot>
+  <tbody>
+    <tr><td class="main-cell">{"".join(body_blocks)}</td></tr>
+  </tbody>
+</table>
+</body>
+</html>"""
+
+        tmp_html = scratch_dir / "match_study.html"
+        tmp_html.write_text(html_doc, encoding="utf-8")
+        raw_pdf = scratch_dir / "raw.pdf"
+
+        with sync_playwright() as p:
+            exe = next(
+                (
+                    c
+                    for c in (
+                        r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+                        r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+                    )
+                    if Path(c).exists()
+                ),
+                None,
+            )
+            browser = p.chromium.launch(executable_path=exe) if exe else p.chromium.launch()
+            try:
+                pg = browser.new_page()
+                pg.goto(tmp_html.as_uri(), wait_until="load")
+                pg.pdf(
+                    path=str(raw_pdf),
+                    format="A4",
+                    print_background=True,
+                    display_header_footer=False,
+                    margin={"top": "0mm", "bottom": "0mm", "left": "0mm", "right": "0mm"},
+                )
+            finally:
+                browser.close()
+
+        doc = fitz.open(str(raw_pdf))
+        total = len(doc)
+        start_idx = 1 if has_cover else 0
+        num_col = (0.96, 0.72, 0.19) if dark else (0.39, 0.45, 0.55)
+        for idx in range(start_idx, total):
+            pg_obj = doc[idx]
+            rect = pg_obj.rect
+            box = fitz.Rect(rect.width - 150, rect.height - 28, rect.width - 34, rect.height - 11)
+            pg_obj.insert_textbox(
+                box,
+                f"Page {idx + 1} / {total}",
+                fontsize=7.3,
+                fontname="helv",
+                color=num_col,
+                align=fitz.TEXT_ALIGN_RIGHT,
+            )
+        staged = scratch_dir / "stamped.pdf"
+        doc.save(str(staged), garbage=4, deflate=True)
+        doc.close()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(staged, path)
+    return path
+
+
 def render_pdf(article: Article, path: Path | str) -> Path:
-    """Write the article as the package's PDF: the Word copy, page for page.
-
-    The report PDF and the article were two documents. They argued from the
-    same frames but in different words, so a reader holding both met the same
-    figure described twice and, now and then, two different numbers for it.
-    The PDF is now the article: the same strap, title, standfirst, sections,
-    figures, captions and readings, in the same order, built from the same
-    Article object as render_docx.
-
-    The first page is the report's cover card -- the page article_cover.png is
-    rendered from, which the Word copy opens on as a picture. It is taken from
-    the PDF already at ``path`` (build_tactical_pdf writes it first), so it
-    stays a vector page rather than a pasted image.
-    """
+    """Write the article as the package's PDF: magazine-grade Chromium HTML->PDF with ReportLab fallback."""
+    import os
     import shutil
     import tempfile
     from xml.sax.saxutils import escape
 
-    import fitz
     from reportlab.lib.colors import HexColor
     from reportlab.lib.pagesizes import letter
     from reportlab.lib.styles import ParagraphStyle
     from reportlab.lib.units import inch
-    from reportlab.platypus import Image, KeepTogether, Paragraph, SimpleDocTemplate, Spacer
+    from reportlab.platypus import Image, KeepTogether, PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
     from football_analysis.prose.match_editorial import commentary_title
     from football_analysis.prose.prose_hygiene import clean
 
     path = Path(path)
-    regular, bold, italic, _bold_italic = _pdf_fonts()
-    # The dark package's PDF on black, as its boards are: white pages around
-    # AMOLED figures read as two documents bound together. The light package
-    # keeps paper.
-    import os
-
     theme = os.environ.get("MATCH_ANALYSIS_THEME", "dark").strip().lower()
     dark = theme != "light"
+    if os.environ.get("MATCH_ANALYSIS_PDF_ENGINE", "html").strip().lower() != "reportlab":
+        try:
+            return _render_pdf_html(article, path, dark)
+        except Exception:
+            pass
+
+    regular, bold, italic, _bold_italic = _pdf_fonts()
+    # ReportLab fallback keeps AMOLED navy/black or editorial white when Chromium is unavailable.
     if dark:
-        # Midnight pages take the gradient's navy end so the boards sit on the
-        # page they were drawn for; the black theme keeps true black.
-        page_hex = (
-            "#000000"
-            if theme in {"black", "amoled"}
-            else ("#000000" if theme == "glow" else "#030616")
-        )
-        page, ink, body_ink, text_ink, grey, teal = (
-            HexColor(page_hex),
-            HexColor("#FFFFFF"),
-            HexColor("#D4D4D4"),
-            HexColor("#E8E8E8"),
-            HexColor("#9CA3AF"),
-            HexColor("#2BB5A3"),
-        )
+        page_hex = "#050711" if theme not in {"black", "amoled", "glow"} else "#000000"
+        page = HexColor(page_hex)
+        ink = HexColor("#FFFFFF")
+        body_ink = HexColor("#D8DFEE")
+        text_ink = HexColor("#EAEFF8")
+        grey = HexColor("#94A3B8")
+        teal = HexColor("#2BB5A3")
+        crimson = HexColor("#EF3B2D")
+        cobalt = HexColor("#4A9EFF")
+        gold = HexColor("#F5B731")
+        h2_bg, h2_bdr = HexColor("#0E1326"), crimson
+        blue_bg, blue_bdr = HexColor("#0C1630"), cobalt
+        red_bg, red_bdr = HexColor("#190C16"), crimson
+        gold_bg, gold_bdr = HexColor("#181308"), gold
+        next_bg, next_bdr = HexColor("#0E1222"), HexColor("#2B3454")
+        note_bg, note_bdr = HexColor("#0B0F1E"), HexColor("#232B45")
+        kpi_bg, kpi_bdr = HexColor("#0D1122"), HexColor("#263050")
     else:
-        page, ink, body_ink, text_ink, grey, teal = (
-            HexColor("#FFFFFF"),
-            HexColor("#172C36"),
-            HexColor("#333333"),
-            HexColor("#000000"),
-            HexColor("#6B7280"),
-            HexColor("#137F82"),
-        )
+        page = HexColor("#FFFFFF")
+        ink = HexColor("#111827")
+        body_ink = HexColor("#334155")
+        text_ink = HexColor("#1F2937")
+        grey = HexColor("#64748B")
+        teal = HexColor("#0F766E")
+        crimson = HexColor("#C8102E")
+        cobalt = HexColor("#1D4ED8")
+        gold = HexColor("#B45309")
+        h2_bg, h2_bdr = HexColor("#F1F5F9"), crimson
+        blue_bg, blue_bdr = HexColor("#EFF6FF"), cobalt
+        red_bg, red_bdr = HexColor("#FFF1F2"), crimson
+        gold_bg, gold_bdr = HexColor("#FFFBEB"), HexColor("#D97706")
+        next_bg, next_bdr = HexColor("#F8FAFC"), HexColor("#CBD5E1")
+        note_bg, note_bdr = HexColor("#F8FAFC"), HexColor("#E2E8F0")
+        kpi_bg, kpi_bdr = HexColor("#F8FAFC"), HexColor("#CBD5E1")
+
     style = {
-        "strap": ParagraphStyle("strap", fontName=bold, fontSize=9, leading=12, textColor=grey),
+        "strap": ParagraphStyle("strap", fontName=bold, fontSize=8.5, leading=11, textColor=gold, spaceAfter=4),
         "title": ParagraphStyle(
-            "title", fontName=regular, fontSize=25, leading=30, textColor=ink, spaceAfter=10
+            "title", fontName=bold, fontSize=22, leading=27, textColor=ink, spaceAfter=8
         ),
         "stand": ParagraphStyle(
-            "stand", fontName=italic, fontSize=13.5, leading=18, textColor=body_ink, spaceAfter=12
+            "stand", fontName=italic, fontSize=12.5, leading=17, textColor=body_ink, spaceAfter=12
         ),
         "h2": ParagraphStyle(
             "h2",
             fontName=bold,
-            fontSize=16,
-            leading=20,
+            fontSize=14.5,
+            leading=19,
             textColor=ink,
+            backColor=h2_bg,
+            borderColor=h2_bdr,
+            borderWidth=1.0,
+            borderPadding=(6, 10, 6, 10),
+            borderRadius=4,
             spaceBefore=14,
-            spaceAfter=8,
+            spaceAfter=9,
             keepWithNext=1,
         ),
         "body": ParagraphStyle(
-            "body", fontName=regular, fontSize=11, leading=13.75, spaceAfter=10, textColor=text_ink
+            "body", fontName=regular, fontSize=10.5, leading=14.2, spaceAfter=8, textColor=text_ink
+        ),
+        "card_blue": ParagraphStyle(
+            "card_blue",
+            fontName=regular,
+            fontSize=10.0,
+            leading=13.8,
+            textColor=text_ink,
+            backColor=blue_bg,
+            borderColor=blue_bdr,
+            borderWidth=0.9,
+            borderPadding=(7, 10, 7, 10),
+            borderRadius=4,
+            spaceAfter=9,
+        ),
+        "card_red": ParagraphStyle(
+            "card_red",
+            fontName=regular,
+            fontSize=10.0,
+            leading=13.8,
+            textColor=text_ink,
+            backColor=red_bg,
+            borderColor=red_bdr,
+            borderWidth=0.9,
+            borderPadding=(7, 10, 7, 10),
+            borderRadius=4,
+            spaceAfter=9,
+        ),
+        "card_gold": ParagraphStyle(
+            "card_gold",
+            fontName=regular,
+            fontSize=10.0,
+            leading=13.8,
+            textColor=text_ink,
+            backColor=gold_bg,
+            borderColor=gold_bdr,
+            borderWidth=0.9,
+            borderPadding=(7, 10, 7, 10),
+            borderRadius=4,
+            spaceAfter=9,
+        ),
+        "card_next": ParagraphStyle(
+            "card_next",
+            fontName=regular,
+            fontSize=9.8,
+            leading=13.5,
+            textColor=body_ink,
+            backColor=next_bg,
+            borderColor=next_bdr,
+            borderWidth=0.75,
+            borderPadding=(6, 9, 6, 9),
+            borderRadius=4,
+            spaceBefore=2,
+            spaceAfter=10,
+        ),
+        "card_pos": ParagraphStyle(
+            "card_pos",
+            fontName=bold,
+            fontSize=10.3,
+            leading=14.2,
+            textColor=ink,
+            backColor=red_bg,
+            borderColor=red_bdr,
+            borderWidth=1.1,
+            borderPadding=(8, 10, 8, 10),
+            borderRadius=4,
+            spaceBefore=4,
+            spaceAfter=10,
         ),
         "quote": ParagraphStyle(
             "quote",
             fontName=bold,
-            fontSize=13,
-            leading=17,
-            leftIndent=0.35 * inch,
+            fontSize=12,
+            leading=16,
+            leftIndent=0.30 * inch,
             spaceAfter=10,
             textColor=ink,
         ),
         "caption": ParagraphStyle(
             "caption",
             fontName=bold,
-            fontSize=11.5,
+            fontSize=10.8,
             leading=14,
-            textColor=ink,
-            spaceBefore=10,
-            spaceAfter=6,
+            textColor=gold if dark else ink,
+            spaceBefore=8,
+            spaceAfter=4,
         ),
         "note": ParagraphStyle(
-            "note", fontName=regular, fontSize=10.5, leading=13.5, textColor=body_ink, spaceAfter=12
+            "note",
+            fontName=regular,
+            fontSize=9.8,
+            leading=13.4,
+            textColor=body_ink,
+            backColor=note_bg,
+            borderColor=note_bdr,
+            borderWidth=0.6,
+            borderPadding=(6, 9, 6, 9),
+            borderRadius=4,
+            spaceAfter=11,
         ),
         "footer": ParagraphStyle(
-            "footer", fontName=italic, fontSize=9, leading=12, textColor=grey, spaceBefore=8
+            "footer", fontName=italic, fontSize=8.5, leading=11.5, textColor=grey, spaceBefore=8
         ),
     }
+
+    _leadin_re = re.compile(
+        r"^(How to read[^:]*:|Tactical context[^:]*:|Phase transition —[^:]*:|"
+        r"Next visual —[^:]*:|Next section —[^:]*:|Position:)\s*(.*)$",
+        re.S,
+    )
 
     def para(text: str, key: str) -> Paragraph:
         return Paragraph(escape(clean(text)), style[key])
 
-    margin = 0.9 * inch
-    frame_w = letter[0] - 2 * margin
-    frame_h = letter[1] - 2 * inch
-
-    def picture(file: Path, width_in: float) -> Image:
-        from PIL import Image as PILImage
-
-        with PILImage.open(file) as image:
-            w, h = image.size
-        width = min(width_in * inch, frame_w)
-        height = width * h / w
-        if height > frame_h * 0.82:
-            height = frame_h * 0.82
-            width = height * w / h
-        return Image(str(file), width=width, height=height)
-
-    cover_source = path if path.exists() else None
-    story = []
-    if cover_source is None and article.cover is not None and Path(article.cover).exists():
-        story.append(picture(Path(article.cover), 6.4))
-    story += [
-        para(article.strap, "strap"),
-        para(article.title, "title"),
-        para(article.standfirst, "stand"),
-    ]
-
-    for section in article.sections:
-        story.append(para(section.heading, "h2"))
-        for paragraph in section.paragraphs:
-            story.append(para(paragraph, "body"))
-        if section.pull_quote:
-            story.append(para(section.pull_quote, "quote"))
-        for visual in section.visuals:
-            # The caption is the board's title alone. A "FIGURE 44" mark in
-            # front of it numbered the article by file order, so the reader met
-            # figure 01, then 44, then 11 and went looking for the ones between.
-            title = escape(clean(commentary_title(visual, article.context or {})))
-            block = [picture(Path(visual), 6.2), Paragraph(title, style["caption"])]
-            note = _analysis(visual, article.context) if section.notes else None
-            if note:
-                block.append(para(note, "note"))
-            story.append(KeepTogether(block[:2]))
-            story.extend(block[2:])
-
-    story.append(
-        para(
-            "All figures derived from match event data. Visuals generated with an "
-            "open-source pipeline.",
-            "footer",
+    def styled_body_para(text: str) -> Paragraph:
+        cleaned = clean(text)
+        m = _leadin_re.match(cleaned)
+        if not m:
+            return Paragraph(escape(cleaned), style["body"])
+        lead, rest = m.group(1), m.group(2)
+        if lead.startswith("How to read"):
+            col_hex, st_key = "#4A9EFF" if dark else "#1D4ED8", "card_blue"
+        elif lead.startswith("Tactical context"):
+            col_hex, st_key = "#FF6B5E" if dark else "#C8102E", "card_red"
+        elif lead.startswith("Phase transition"):
+            col_hex, st_key = "#F5B731" if dark else "#B45309", "card_gold"
+        elif lead.startswith("Position"):
+            col_hex, st_key = "#EF3B2D" if dark else "#C8102E", "card_pos"
+        else:
+            col_hex, st_key = "#F5B731" if dark else "#C8102E", "card_next"
+        return Paragraph(
+            f'<font color="{col_hex}"><b>{escape(lead)}</b></font> {escape(rest)}',
+            style[st_key],
         )
-    )
 
-    offset = 1 if cover_source is not None else 0
-
-    def chrome(canvas, doc):
-        canvas.saveState()
-        canvas.setFillColor(page)
-        canvas.rect(0, 0, letter[0], letter[1], stroke=0, fill=1)
-        canvas.setFont(regular, 9)
-        canvas.setFillColor(teal)
-        canvas.drawString(margin, letter[1] - 0.55 * inch, "MOSTAFA SAAD  /  MATCH STUDY")
-        canvas.setFillColor(grey)
-        canvas.drawRightString(letter[0] - margin, 0.55 * inch, str(doc.page + offset))
-        canvas.restoreState()
+    margin = 0.72 * inch
+    frame_w = letter[0] - 2 * margin
+    frame_h = letter[1] - 1.75 * inch
 
     with tempfile.TemporaryDirectory() as scratch:
-        body = Path(scratch) / "article_body.pdf"
+        scratch_dir = Path(scratch)
+        opt_counter = [0]
+
+        def _prepare_image(file: Path, max_px: int = 1600) -> tuple[Path, int, int]:
+            from PIL import Image as PILImage
+
+            bg_rgb = (5, 7, 17) if dark else (255, 255, 255)
+            with PILImage.open(file) as im:
+                w, h = im.size
+                if max(w, h) > max_px:
+                    scale = max_px / float(max(w, h))
+                    nw, nh = max(1, int(round(w * scale))), max(1, int(round(h * scale)))
+                    im = im.resize((nw, nh), PILImage.Resampling.LANCZOS)
+                    w, h = nw, nh
+                opt_counter[0] += 1
+                jpg_path = scratch_dir / f"img_{opt_counter[0]:03d}.jpg"
+                try:
+                    if im.mode in ("RGBA", "LA", "P"):
+                        rgba = im.convert("RGBA")
+                        canvas_im = PILImage.new("RGB", rgba.size, bg_rgb)
+                        canvas_im.paste(rgba, mask=rgba.split()[3])
+                        canvas_im.save(jpg_path, "JPEG", quality=90, optimize=True)
+                    else:
+                        im.convert("RGB").save(jpg_path, "JPEG", quality=90, optimize=True)
+                    return jpg_path, w, h
+                except Exception:
+                    return file, w, h
+
+        def picture(file: Path, width_in: float, full_page: bool = False) -> Image:
+            src, w, h = _prepare_image(file, max_px=1900 if full_page else 1550)
+            if full_page:
+                max_w = frame_w
+                max_h = letter[1] - 1.96 * inch
+                width = max_w
+                height = width * h / w
+                if height > max_h:
+                    height = max_h
+                    width = height * w / h
+            else:
+                width = min(width_in * inch, frame_w)
+                height = width * h / w
+                if height > frame_h * 0.78:
+                    height = frame_h * 0.78
+                    width = height * w / h
+            return Image(str(src), width=width, height=height)
+
+        has_cover = article.cover is not None and Path(article.cover).exists()
+        story = []
+        if has_cover:
+            story.append(picture(Path(article.cover), frame_w / inch, full_page=True))
+            story.append(PageBreak())
+        story += [
+            para(article.strap, "strap"),
+            para(article.title, "title"),
+            para(article.standfirst, "stand"),
+        ]
+
+        ctx = article.context or {}
+        if ctx.get("home_xG") is not None and ctx.get("away_xG") is not None:
+            def _kpi_cell(k_lbl: str, val_str: str, accent_hex: str) -> Paragraph:
+                return Paragraph(
+                    f'<font color="{accent_hex}" size="7.5"><b>{escape(k_lbl)}</b></font><br/>'
+                    f'<font color="{"#FFFFFF" if dark else "#111827"}" size="11.5"><b>{escape(val_str)}</b></font>',
+                    ParagraphStyle("kcell", alignment=1, leading=14),
+                )
+
+            hg, ag = int(ctx.get("home_goals", 0)), int(ctx.get("away_goals", 0))
+            hxg, axg = float(ctx.get("home_xG", 0.0)), float(ctx.get("away_xG", 0.0))
+            hp = float(ctx.get("home_possession_share", 50.0))
+            ap = float(ctx.get("away_possession_share", 50.0))
+            hft = float(ctx.get("home_field_tilt", 50.0))
+            aft = float(ctx.get("away_field_tilt", 50.0))
+            hbe = int(round(float(ctx.get("home_box_entries", 0))))
+            abe = int(round(float(ctx.get("away_box_entries", 0))))
+            c_gold = "#F5B731" if dark else "#B45309"
+            c_red = "#EF3B2D" if dark else "#C8102E"
+            c_blue = "#4A9EFF" if dark else "#1D4ED8"
+            kpi_tbl = Table(
+                [[
+                    _kpi_cell("SCORE", f"{hg} — {ag}", c_gold),
+                    _kpi_cell("EXPECTED GOALS", f"{hxg:.2f} — {axg:.2f}", c_red),
+                    _kpi_cell("POSSESSION", f"{hp:.0f}% — {ap:.0f}%", c_blue),
+                    _kpi_cell("FIELD TILT", f"{hft:.0f}% — {aft:.0f}%", c_gold),
+                    _kpi_cell("BOX ACCESS", f"{hbe} — {abe}", c_red),
+                ]],
+                colWidths=[frame_w / 5.0] * 5,
+            )
+            kpi_tbl.setStyle(
+                TableStyle([
+                    ("BACKGROUND", (0, 0), (-1, -1), kpi_bg),
+                    ("BOX", (0, 0), (-1, -1), 0.9, kpi_bdr),
+                    ("INNERGRID", (0, 0), (-1, -1), 0.5, kpi_bdr),
+                    ("TOPPADDING", (0, 0), (-1, -1), 7),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 7),
+                    ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                ])
+            )
+            story.extend([kpi_tbl, Spacer(1, 10)])
+
+        sec_num = 0
+        for section in article.sections:
+            sec_num += 1
+            badge_hex = "#F5B731" if dark else "#C8102E"
+            story.append(
+                Paragraph(
+                    f'<font color="{badge_hex}"><b>{sec_num:02d} · </b></font>{escape(clean(section.heading))}',
+                    style["h2"],
+                )
+            )
+            for paragraph in section.paragraphs:
+                story.append(styled_body_para(paragraph))
+            if section.pull_quote:
+                story.append(para(section.pull_quote, "quote"))
+            for visual in section.visuals:
+                # Keep the chart and its reading cleanly paired on the same editorial page.
+                title = escape(clean(commentary_title(visual, article.context or {})))
+                block = [picture(Path(visual), 6.7), Paragraph(title, style["caption"])]
+                note = _analysis(visual, article.context) if section.notes else None
+                if note:
+                    block.append(para(note, "note"))
+                story.append(KeepTogether(block[:2]))
+                story.extend(block[2:])
+
+        story.append(
+            para(
+                "All figures derived from match event data. Visuals generated with an "
+                "open-source pipeline.",
+                "footer",
+            )
+        )
+
+        def _draw_chrome(canvas, doc):
+            canvas.saveState()
+            canvas.setFillColor(page)
+            canvas.rect(0, 0, letter[0], letter[1], stroke=0, fill=1)
+            canvas.setStrokeColor(crimson)
+            canvas.setLineWidth(1.2)
+            canvas.line(margin, letter[1] - 0.65 * inch, letter[0] - margin, letter[1] - 0.65 * inch)
+            canvas.setFont(bold, 8.5)
+            canvas.setFillColor(teal)
+            canvas.drawString(margin, letter[1] - 0.54 * inch, "MOSTAFA SAAD  ·  MATCH STUDY")
+            canvas.setFillColor(gold)
+            canvas.drawRightString(letter[0] - margin, letter[1] - 0.54 * inch, f"PAGE {doc.page}")
+            canvas.setFont(regular, 8)
+            canvas.setFillColor(grey)
+            canvas.drawString(margin, 0.48 * inch, clean(article.strap))
+            canvas.restoreState()
+
+        def _first_chrome(canvas, doc):
+            if has_cover:
+                canvas.saveState()
+                canvas.setFillColor(page)
+                canvas.rect(0, 0, letter[0], letter[1], stroke=0, fill=1)
+                canvas.restoreState()
+            else:
+                _draw_chrome(canvas, doc)
+
+        staged = scratch_dir / "article_body.pdf"
         SimpleDocTemplate(
-            str(body),
+            str(staged),
             pagesize=letter,
             leftMargin=margin,
             rightMargin=margin,
-            topMargin=inch,
-            bottomMargin=inch,
+            topMargin=0.82 * inch,
+            bottomMargin=0.82 * inch,
             title=clean(article.title),
             author="Mostafa Saad",
-        ).build(story, onFirstPage=chrome, onLaterPages=chrome)
-
-        merged = fitz.open()
-        if cover_source is not None:
-            with fitz.open(cover_source) as source:
-                merged.insert_pdf(source, from_page=0, to_page=0)
-        with fitz.open(body) as pages:
-            merged.insert_pdf(pages)
-        staged = Path(scratch) / "merged.pdf"
-        merged.save(str(staged), garbage=3, deflate=True)
-        merged.close()
+        ).build(story, onFirstPage=_first_chrome, onLaterPages=_draw_chrome)
         path.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(staged, path)
     return path
@@ -2680,6 +3364,11 @@ _CAPTIONS = {
     "transition_outcomes": "What broken play produced for each side.",
     "player_sequence_leaders": "Involvement in valuable attacking sequences.",
     "action_value": "Every action priced in goals.",
+    "creation_corridors": "Completed passes into Zone 14, left and right half-spaces, cutbacks and through-balls.",
+    "shot_zones_map": "Non-penalty shots split across the 6-yard box, 18-yard box and outside, tagged by finish type.",
+    "high_turnovers_errors": "Attacking-third turnovers forced linked to shots alongside opposition defensive errors.",
+    "pressing_timeline": "Rolling fifteen-minute pressing intensity (PPDA) across the ninety minutes.",
+    "control_and_points": "Simulated match outcome odds, expected points and field control shares.",
 }
 
 _HALF_WORDS = {"1h": "first half", "2h": "second half"}

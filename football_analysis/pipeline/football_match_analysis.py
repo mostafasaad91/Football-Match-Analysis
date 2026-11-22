@@ -4675,6 +4675,10 @@ def parse_all(md: dict):
             "home": str(home.get("managerName") or ""),
             "away": str(away.get("managerName") or ""),
         },
+        "average_age": {
+            "home": home.get("averageAge"),
+            "away": away.get("averageAge"),
+        },
         "matchcentre_stats": _extract_matchcentre_stats(md),
     }
     pnames = {int(k): v for k, v in md.get("playerIdNameDictionary", {}).items()}
@@ -4908,6 +4912,7 @@ def xg_stats(events: pd.DataFrame, info: dict) -> dict:
         )
 
         raw = s["shot_whoscored_type"] if "shot_whoscored_type" in s.columns else s["shot_category"]
+        own_shot_goals = int(raw.eq("Goal").sum())
         on_target_mask = raw.isin(["Goal", "SavedShot", "On Target"])
         counts = get_shot_counts(s)
 
@@ -4930,7 +4935,7 @@ def xg_stats(events: pd.DataFrame, info: dict) -> dict:
             if source_side.get("on_target") is not None:
                 src_on_target = int(source_side["on_target"])
                 counts["on_target"] = src_on_target
-                counts["saved"] = max(src_on_target - goals_scored, 0)
+                counts["saved"] = max(src_on_target - own_shot_goals, 0)
             if source_side.get("off_target") is not None:
                 counts["off_target"] = int(source_side["off_target"])
                 counts["missed"] = max(
@@ -8805,7 +8810,15 @@ def main():
             player_sequence_frame,
             info,
         )
-        stored_id = save_match(info, prepared.team_metrics, prepared.player_metrics, url=MATCH_URL)
+        stored_id = save_match(
+            info,
+            prepared.team_metrics,
+            prepared.player_metrics,
+            xg=prepared.xg,
+            events=prepared.events,
+            players=prepared.players,
+            url=MATCH_URL,
+        )
         # Keep the provider payload verbatim so a metric added next month can be
         # computed across every stored match without fetching a page again.
         save_snapshot(stored_id, md)

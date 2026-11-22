@@ -31,6 +31,7 @@ from football_analysis.visuals.visualization_components import (
     PITCH_LINE,
     PITCH_LINE_ALPHA,
     save_figure,
+    sync_board_text,
 )
 
 from football_analysis.metrics.match_metrics import (

@@ -389,6 +389,45 @@ def load_match(directory: str | Path) -> MatchFacts:
     return facts
 
 
+def facts_from_frames(
+    events: pd.DataFrame,
+    xg: pd.DataFrame,
+    team_metrics: pd.DataFrame,
+    info: dict,
+) -> MatchFacts:
+    """Build in-memory MatchFacts from raw frames for headline and cover parity."""
+    sides = {}
+    for key in ("home", "away"):
+        name = str(info.get(f"{key}_name") or key.title())
+        sides[key] = Side(
+            key=key,
+            team_id=_int(info.get(f"{key}_id")),
+            name=name,
+            slug=slugify(name),
+            colour=str(info.get(f"{key}_color") or ("#C8102E" if key == "home" else "#1D4ED8")),
+            formation=_formation(info, key),
+            manager=manager_display_name((info.get("managers") or {}).get(key)),
+        )
+    for side in sides.values():
+        _fill_from_xg(side, xg)
+        _fill_from_team_metrics(side, team_metrics)
+        _fill_from_events(side, events, sides)
+    facts = MatchFacts(
+        directory=Path("."),
+        info=info,
+        home=sides["home"],
+        away=sides["away"],
+        score=str(info.get("score") or "").replace(" ", ""),
+        date=str(info.get("date") or ""),
+        venue=str(info.get("venue") or ""),
+        competition=str(info.get("competition") or ""),
+        season=str(info.get("season") or ""),
+        round_name=str(info.get("round_name") or ""),
+    )
+    _fill_timeline(facts, events, sides)
+    return facts
+
+
 # Side attribute -> id in facts.json. These are the figures with one
 # definition; when the package carries the record the article reads them from
 # it, so a sentence and the board beside it cannot disagree. Ids with no

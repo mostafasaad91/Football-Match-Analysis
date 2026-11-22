@@ -149,8 +149,9 @@ def cmd_replay(args: argparse.Namespace) -> int:
     be backfilled across every match already collected, instead of re-scraping
     a season to answer one new question.
     """
-    from football_analysis.pipeline import football_match_analysis as fma
     from football_analysis.metrics.match_metrics import advanced_metrics_frames
+    from football_analysis.metrics.prepare import prepare_match_frames
+    from football_analysis.pipeline import football_match_analysis as fma
 
     ids = stored_snapshots()
     if args.match:
@@ -165,12 +166,20 @@ def cmd_replay(args: argparse.Namespace) -> int:
             print(f"{match_id}: snapshot missing")
             continue
         try:
-            info, events, _players = fma.parse_all(payload)
+            info, events, players_df = fma.parse_all(payload)
+            xg_data = fma.xg_stats(events, info)
+            xg_frame = pd.DataFrame(xg_data).T.reset_index().rename(columns={"index": "team"})
             team_frame, player_frame = advanced_metrics_frames(events, info)
+            prepared = prepare_match_frames(
+                events, players_df, xg_frame, team_frame, player_frame, info
+            )
             save_match(
                 info,
-                team_frame,
-                player_frame,
+                prepared.team_metrics,
+                prepared.player_metrics,
+                xg=prepared.xg,
+                events=prepared.events,
+                players=prepared.players,
                 url=f"https://www.whoscored.com/matches/{match_id.removeprefix('ws-')}/live",
             )
             print(

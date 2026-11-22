@@ -193,13 +193,21 @@ def player_extra(events: pd.DataFrame) -> pd.DataFrame:
             "yellow_cards": cards["yellow"],
             "red_cards": cards["red"],
         }
-    ).dropna(subset=["player"])
-    grouped = frame.groupby(["player", "team_id"], sort=False).sum().reset_index()
+    )
+    valid_player = frame["player"].fillna("").astype(str).str.strip().ne("")
+    grouped = frame[valid_player].groupby(["player", "team_id"], sort=False).sum().reset_index()
 
     # Assists are written on the goal row, naming the passer.
-    goal = _flag(events, "is_goal") & ~own_goal
+    goal = _flag(events, "is_goal") & live & ~own_goal
+    valid_assist = (
+        events.get("assist_player", pd.Series("", index=events.index))
+        .fillna("")
+        .astype(str)
+        .str.strip()
+        .ne("")
+    )
     assists = (
-        events[goal & events["assist_player"].notna()]
+        events[goal & valid_assist]
         .groupby(["assist_player", "team_id"])
         .size()
         .rename("assists")

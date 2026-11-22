@@ -206,41 +206,229 @@ class _Extras:
 # ----------------------------------------------------------------------------
 
 
+def _half_xg(events: pd.DataFrame, team_id: int) -> tuple[float, float]:
+    """Return (1H xG, 2H xG) from shot events for a given team."""
+    if events is None or events.empty or "team_id" not in events or "minute" not in events:
+        return 0.0, 0.0
+    sh = events[(events["team_id"] == team_id) & _flag(events, "is_shot")]
+    if sh.empty or "xG" not in sh:
+        return 0.0, 0.0
+    mins = pd.to_numeric(sh["minute"], errors="coerce").fillna(0)
+    xgs = pd.to_numeric(sh["xG"], errors="coerce").fillna(0.0)
+    return float(xgs[mins <= 45].sum()), float(xgs[mins > 45].sum())
+
+
+def _cap_headline(prefix: str, hook: str, compact_hook: str, limit: int = 88) -> str:
+    """Keep tactical headlines crisp enough to sit cleanly on a two-line cover."""
+    full = f"{prefix}: {hook}"
+    return full if len(full) <= limit else f"{prefix}: {compact_hook}"
+
+
 def headline(facts, x: _Extras) -> tuple[str, str]:
-    """A headline about the whole match, both sides in it, and a standfirst."""
+    """An editorial, tactical post-style headline for the match, plus its data standfirst."""
     home, away = facts.home, facts.away
     win = facts.winner()
     reds = [c for c in facts.cards if c.get("colour") == "Red"]
+    prefix = f"{home.name} {home.goals}–{away.goals} {away.name}"
+
+    h1_home, h2_home = _half_xg(x.events, home.team_id)
+    h1_away, h2_away = _half_xg(x.events, away.team_id)
+    halves = {
+        home.key: (h1_home, h2_home),
+        away.key: (h1_away, h2_away),
+    }
+
+    def _side_goals(side):
+        return [g for g in x.goals if g["side"] is side]
+
+    def _has_set_piece(side) -> bool:
+        return any(g["category"] == "Set Piece" for g in _side_goals(side))
+
+    def _only_dead_balls(side) -> bool:
+        gs = _side_goals(side)
+        return bool(gs) and all(g["category"] in {"Set Piece", "Penalty"} for g in gs)
+
+    def _has_error_goal(side) -> bool:
+        return any(g["errors"] for g in _side_goals(side))
+
+    def _second_half_flip(first_side, second_side) -> bool:
+        f1, f2 = halves[first_side.key]
+        s1, s2 = halves[second_side.key]
+        return f1 >= max(0.9, s1 * 2.2) and s2 >= max(0.9, f2 * 2.0)
+
+    def _fading_penetration(side) -> bool:
+        s1, s2 = halves[side.key]
+        return s1 >= 1.0 and s2 <= s1 * 0.50
+
+    has_late_goal = any(g["minute"] >= 82 for g in x.goals)
+
     if win is None:
         better = max(facts.sides, key=lambda s: s.xg)
         other = facts.other(better)
-        if claim_gate(better.xg, other.xg, margin=0.6):
-            title = f"{better.name} Do Enough to Win but {other.name} Hold On for a Draw"
+        top = max(facts.sides, key=lambda s: s.field_tilt)
+        top_other = facts.other(top)
+        if reds:
+            sent = surname(reds[0]["player"])
+            title = _cap_headline(
+                prefix,
+                f"How {sent}'s Dismissal Reshaped a Shared Tactical Contest",
+                f"{sent}'s Red Reshapes the Match",
+            )
+        elif _second_half_flip(top, top_other):
+            if _has_error_goal(top_other) or _has_set_piece(top_other):
+                title = _cap_headline(
+                    prefix,
+                    "High-Press Traps and Set Pieces Flip a One-Way First Half",
+                    "Press Traps & Set Pieces Flip It",
+                )
+            else:
+                title = _cap_headline(
+                    prefix,
+                    "Two Opposite Halves Turn Territorial Control Into a Stalemate",
+                    "Opposite Halves Split the Spoils",
+                )
+        elif top.field_tilt >= 60 and _only_dead_balls(top) and _fading_penetration(top):
+            title = _cap_headline(
+                prefix,
+                "Full Control, Fading Penetration — and a Set-Piece Rescue",
+                "Territory Stalls Until a Set Piece",
+            )
+        elif top.field_tilt >= 60 and claim_gate(top.xg, top_other.xg, margin=0.6):
+            if _has_set_piece(top_other) and not _only_dead_balls(top):
+                title = _cap_headline(
+                    prefix,
+                    "All the Territory, Wasted Chances — and a Dead-Ball Equaliser",
+                    "Dominance Undone by a Dead Ball",
+                )
+            elif _fading_penetration(top):
+                title = _cap_headline(
+                    prefix,
+                    "Heavy Ball Control Runs Out of Ideas Against a Compact Block",
+                    "Control Stalls Against a Low Block",
+                )
+            else:
+                title = _cap_headline(
+                    prefix,
+                    "Territorial Siege Falls Short When Clear Box Chances Go Begging",
+                    "Siege Without Clinical Finishing",
+                )
+        elif top.field_tilt >= 60 and top_other.xg >= top.xg:
+            if _has_set_piece(top_other) or _has_error_goal(top_other):
+                title = _cap_headline(
+                    prefix,
+                    "Direct Press Traps and Dead Balls Rival Sustained Possession",
+                    "Direct Transitions Rival Territory",
+                )
+            else:
+                title = _cap_headline(
+                    prefix,
+                    "Counter-Punching Precision Answers Heavy Final-Third Control",
+                    "Sharp Counters Meet Possession Siege",
+                )
+        elif home.goals + away.goals >= 4:
+            title = _cap_headline(
+                prefix,
+                "Pressed Build-Up and Vertical Breaks Trade Blows All Match",
+                "Open Transitions Trade Blows",
+            )
+        elif max(home.xg, away.xg) < 1.1:
+            title = _cap_headline(
+                prefix,
+                "Mid-Block Discipline Starves Both Boxes in a Tight Stalemate",
+                "Compact Blocks Starve Both Boxes",
+            )
         else:
-            title = f"{home.name} and {away.name} Cancel Each Other Out in a Tight Contest"
+            title = _cap_headline(
+                prefix,
+                "Balanced Territory and Matched Pressing Keep Both Plans Level",
+                "Balanced Control Splits the Points",
+            )
     else:
         lose = facts.other(win)
         dominated = lose.field_tilt >= 58 and lose.xg >= win.xg
-        if dominated and lose.on_target == 0:
-            title = (
-                f"{win.name} Hold Firm as {lose.name} Dominate the Ball but Never Test the Keeper"
-            )
-        elif dominated and win.gk_prevented >= 0.8:
-            keeper = surname(win.gk_name) or "the goalkeeper"
-            title = f"{keeper} Defies {lose.name} as {win.name} Win Against the Run of Play"
-        elif dominated:
-            title = f"{win.name} Make Their Moments Count While {lose.name} Have the Ball and Little Else"
-        elif win.xg >= lose.xg * 1.8 and win.field_tilt >= 55:
-            title = f"{win.name} Control {lose.name} From Front to Back"
-        else:
-            title = f"{win.name} Edge {lose.name} in a Game Settled by the Details"
         if reds:
             red = reds[0]
             sent = surname(red["player"])
             if red.get("side") == lose.key:
-                title = f"{win.name} Beat {lose.name} After {sent}'s Red Card Swings the Game"
+                title = _cap_headline(
+                    prefix,
+                    f"How {sent}'s Red Card Broke Open a Compact Defensive Shape",
+                    f"{sent}'s Red Unlocks the Block",
+                )
             else:
-                title = f"{win.name} Beat {lose.name} Despite {sent}'s Red Card"
+                title = _cap_headline(
+                    prefix,
+                    "Compact Rest Defence Down to Ten Holds Under Heavy Pressure",
+                    f"{win.name} Hold Firm Down to Ten",
+                )
+        elif dominated and lose.on_target == 0:
+            title = _cap_headline(
+                prefix,
+                "Compressing the Central Lanes Leaves Full Possession Toothless",
+                "Low Block Shuts Down Every Lane",
+            )
+        elif dominated and win.gk_prevented >= 0.8:
+            keeper = surname(win.gk_name) or "Keeper"
+            title = _cap_headline(
+                prefix,
+                f"{keeper}'s Shot-Stopping Defies a Sustained Territorial Siege",
+                f"{keeper} Holds Out Under Siege",
+            )
+        elif dominated and _has_set_piece(win) and win.possession_share < 45:
+            title = _cap_headline(
+                prefix,
+                "Defensive Block Discipline and Set-Piece Bite Topple Ball Share",
+                "Compact Block & Set Pieces Win It",
+            )
+        elif dominated:
+            title = _cap_headline(
+                prefix,
+                "Clinical Transition Strikes Outlast Heavy Territorial Control",
+                "Transitions Beat Territorial Edge",
+            )
+        elif win.xg >= lose.xg * 1.8 and win.field_tilt >= 55:
+            title = _cap_headline(
+                prefix,
+                "Final-Third Lockout Turns Territorial Pressure Into Clean Chances",
+                f"{win.name} Lock Out All Phases",
+            )
+        elif _second_half_flip(lose, win):
+            title = _cap_headline(
+                prefix,
+                "Second-Half Tactical Adjustment Reverses a One-Way Opening Half",
+                "Half-Time Shift Swings the Match",
+            )
+        elif _only_dead_balls(win) and abs(win.goals - lose.goals) == 1:
+            title = _cap_headline(
+                prefix,
+                "When Open Play Locks Up, Set-Piece Design Breaks the Balance",
+                "Dead-Ball Routines Settle It",
+            )
+        elif has_late_goal and abs(win.goals - lose.goals) == 1:
+            title = _cap_headline(
+                prefix,
+                "Patience Against a Compact Block Finds Its Closing Opening",
+                "Late Opening Unlocks the Block",
+            )
+        elif claim_gate(win.xg, lose.xg, margin=0.5):
+            title = _cap_headline(
+                prefix,
+                "Sharper Interior Box Access Converts Control Into a Clear Win",
+                f"{win.name} Own the Crucial Zones",
+            )
+        elif abs(win.goals - lose.goals) >= 2:
+            title = _cap_headline(
+                prefix,
+                "Clinical Box Execution Turns Balanced Play Into a Clear Win",
+                "Clinical Finishing Decides the Match",
+            )
+        else:
+            title = _cap_headline(
+                prefix,
+                "Rest-Defence Margins Settle a Tightly Contested Tactical Duel",
+                "Rest-Defence Margins Decide It",
+            )
+
     info_title = str(facts.info.get("headline") or "").strip()
     title = info_title or title
 
@@ -921,8 +1109,8 @@ def _without_ball(facts, x: _Extras, side, used: set[str] | None = None) -> list
         text = _vary(
             k + "press",
             [
-                f"{side.name} pressed high and with intent: {other.name} managed only {_n(ppda, 1)} passes in their own half for every defensive action, and {side.name} won the ball on average {won_m:.0f} m from their own goal.",
-                f"The press was the identity of {side.name}'s game without the ball. {other.name} got {_n(ppda, 1)} passes in their own half for every defensive action, and {side.name} won the ball on average {won_m:.0f} m from their own goal.",
+                f"{side.name} pressed high and with intent: {other.name} managed only {_n(ppda, 1)} build-up passes for every defensive action, and {side.name} won the ball on average {won_m:.0f} m from their own goal.",
+                f"The press was the identity of {side.name}'s game without the ball. {other.name} got {_n(ppda, 1)} build-up passes for every defensive action, and {side.name} won the ball on average {won_m:.0f} m from their own goal.",
             ],
             used,
         )
@@ -931,14 +1119,14 @@ def _without_ball(facts, x: _Extras, side, used: set[str] | None = None) -> list
         text = _vary(
             k + "press",
             [
-                f"{side.name} were aggressive whenever {other.name} played in their own half — {_n(ppda, 1)} passes per defensive action — but the rest of the time they settled into {block}, with the ball won on average {won_m:.0f} m from their own goal.",
+                f"{side.name} were aggressive whenever {other.name} built out — {_n(ppda, 1)} passes per defensive action — but the rest of the time they settled into {block}, with the ball won on average {won_m:.0f} m from their own goal.",
                 f"Without the ball {side.name} mixed two plans: short, sharp pressing when {other.name} played out ({_n(ppda, 1)} passes per defensive action), then a drop into {block}, winning the ball on average {won_m:.0f} m from their own goal.",
             ],
             used,
         )
     elif ppda >= 13:
         text = (
-            f"{side.name} did not press. They let {other.name} have the ball in their own half "
+            f"{side.name} did not press. They let {other.name} circulate the ball in build-up "
             f"({_n(ppda, 1)} passes per defensive action) and won the ball on average {won_m:.0f} m from their own goal."
         )
     else:
@@ -1088,8 +1276,8 @@ def _changes(facts, goals: list | None = None, used: set[str] | None = None) -> 
                 text += " " + _vary(
                     side.key + "subnochange",
                     [
-                        "The changes did not alter the pattern of the game.",
-                        "Nothing about the pattern of the game shifted after the changes.",
+                        "The substitutes' direct shot and assist numbers remained limited across their minutes.",
+                        "Individual shot and assist contributions from the bench stayed modest late on.",
                     ],
                     used,
                 )
@@ -1268,27 +1456,24 @@ def _players(facts, x: _Extras, used: set[str] | None = None) -> list[str]:
 def _draw_verdict(facts) -> str:
     """A draw read from the territory and chances, not assumed to be even."""
     top = max(facts.sides, key=lambda s: s.field_tilt)
+    other_top = facts.other(top)
     better = max(facts.sides, key=lambda s: s.xg)
-    # top/better are each the max() of their metric, so the gap to the other
-    # side is already non-negative: claim_gate needs no abs() here.
-    tilt_decisive = claim_gate(top.field_tilt, facts.other(top).field_tilt, margin=15)
-    xg_decisive = claim_gate(better.xg, facts.other(better).xg, margin=0.6)
+    other_better = facts.other(better)
+    tilt_decisive = claim_gate(top.field_tilt, other_top.field_tilt, margin=15)
+    xg_decisive = claim_gate(better.xg, other_better.xg, margin=0.6)
     if not tilt_decisive and not xg_decisive:
-        return "Neither side found the decisive idea, and the draw reflected how evenly the main battles were split."
-    xg = f"{_n(better.xg, 2)} expected goals to {_n(facts.other(better).xg, 2)}"
+        return "Balanced phases kept the match level, with neither side able to hold the decisive edge for long."
+    xg = f"{_n(better.xg, 2)} expected goals to {_n(other_better.xg, 2)}"
     territory = (
-        f"{top.name} had more of the ball where it mattered ({_pct(top.field_tilt)} of the "
-        f"final-third passing)"
+        f"{top.name} held {_pct(top.field_tilt)} of the final-third passing"
     )
     if tilt_decisive and xg_decisive and top is better:
-        tail = f"{territory} and the better chances, {xg}, but could not turn that into a win."
-    elif tilt_decisive and xg_decisive:
-        tail = f"{territory} and {better.name} the better chances, {xg}."
-    elif tilt_decisive:
-        tail = f"{territory}, but the chances were close: {xg}."
-    else:
-        tail = f"The territory was shared, but {better.name} had the better chances, {xg}."
-    return "Neither side found the decisive idea. " + tail
+        return f"{territory} and carried the stronger chance edge ({xg}), yet wastefulness in the box kept {other_better.name} level."
+    if tilt_decisive and xg_decisive:
+        return f"Contrasting models shared the points: {territory}, while {better.name} posed the sharper box threat ({xg})."
+    if tilt_decisive:
+        return f"Contrasting tactical plans kept the contest tight on the scoreboard: {territory}, while direct breaks and restarts narrowed chances ({xg})."
+    return f"Territory stayed shared between both sides, while {better.name} generated the higher-quality chances ({xg})."
 
 
 def _verdict(facts, x: _Extras) -> list[str]:
@@ -1523,6 +1708,109 @@ def package_headline(out_dir) -> tuple[str, str]:
     return clean(title), clean(standfirst)
 
 
+def headline_from_frames(
+    events: pd.DataFrame,
+    xg: pd.DataFrame,
+    team_metrics: pd.DataFrame,
+    player_metrics: pd.DataFrame,
+    info: dict,
+) -> tuple[str, str]:
+    """Compute the same tactical headline directly from in-memory frames."""
+    from football_analysis.metrics.match_facts import facts_from_frames
+    from football_analysis.prose.prose_hygiene import clean
+
+    facts = facts_from_frames(events, xg, team_metrics, info)
+    x = _Extras(facts, events)
+    title, standfirst = headline(facts, x)
+    return clean(title), clean(standfirst)
+
+
+def _enriched_side_metrics(out: Path) -> dict[str, dict[str, float]]:
+    """Read optional enriched side columns from team_advanced_metrics.csv."""
+    path = out / "team_advanced_metrics.csv"
+    if not path.exists():
+        return {}
+    try:
+        df = pd.read_csv(path, encoding="utf-8-sig")
+    except Exception:
+        return {}
+    out_map: dict[str, dict[str, float]] = {}
+    for _, row in df.iterrows():
+        key = str(row.get("side") or "").strip().lower()
+        if key not in {"home", "away"}:
+            continue
+        vals: dict[str, float] = {}
+        for col, val in row.items():
+            try:
+                num = float(val)
+                if num == num:
+                    vals[str(col)] = num
+            except (TypeError, ValueError):
+                continue
+        out_map[key] = vals
+    return out_map
+
+
+def _corridor_and_shot_paragraphs(facts, enriched: dict[str, dict[str, float]]) -> list[str]:
+    """Narrative reading of Zone Fourteen, half-space passing, and box shot zones."""
+    home, away = facts.home, facts.away
+    hm, am = enriched.get("home", {}), enriched.get("away", {})
+    out: list[str] = []
+    if "half_space_passes" in hm and "half_space_passes" in am:
+        h_hs, a_hs = int(round(hm["half_space_passes"])), int(round(am["half_space_passes"]))
+        h_z14, a_z14 = int(round(hm.get("zone14_passes", 0))), int(round(am.get("zone14_passes", 0)))
+        leader, other = (home, away) if h_hs >= a_hs else (away, home)
+        lm, om = (hm, am) if h_hs >= a_hs else (am, hm)
+        out.append(
+            f"{leader.name} generated more interior pocket access with {int(round(lm['half_space_passes']))} "
+            f"completed half-space passes ({int(round(lm.get('left_half_space_passes', 0)))} left, "
+            f"{int(round(lm.get('right_half_space_passes', 0)))} right) and "
+            f"{int(round(lm.get('zone14_passes', 0)))} passes into central Zone Fourteen, compared with "
+            f"{int(round(om['half_space_passes']))} half-space passes ({int(round(om.get('left_half_space_passes', 0)))} left, "
+            f"{int(round(om.get('right_half_space_passes', 0)))} right) and {int(round(om.get('zone14_passes', 0)))} "
+            f"in Zone Fourteen for {other.name}."
+        )
+    if "npxG" in hm and "npxG" in am:
+        for side, m in ((home, hm), (away, am)):
+            out.append(
+                f"{side.name} produced {m['npxG']:.2f} non-penalty expected goals: "
+                f"{_plural_count(int(round(m.get('small_box_shots', 0))), 'shot')} in the six-yard box "
+                f"({m.get('small_box_xg', 0.0):.2f} xG), {_plural_count(int(round(m.get('box_shots', 0))), 'effort')} "
+                f"inside the penalty box overall ({m.get('box_xg', 0.0):.2f} xG) and "
+                f"{_plural_count(int(round(m.get('out_of_box_shots', 0))), 'attempt')} from outside "
+                f"({m.get('out_of_box_xg', 0.0):.2f} xG), including "
+                f"{_plural_count(int(round(m.get('headed_shots', 0))), 'header')} and "
+                f"{_plural_count(int(round(m.get('first_touch_shots', 0))), 'first-touch effort')}."
+            )
+    return out
+
+
+def _high_turnover_paragraphs(facts, enriched: dict[str, dict[str, float]]) -> list[str]:
+    """Narrative reading of high turnovers forced and defensive errors under pressure."""
+    hm, am = enriched.get("home", {}), enriched.get("away", {})
+    if "high_turnovers" not in hm or "high_turnovers" not in am:
+        return []
+    out: list[str] = []
+    for side, m in ((facts.home, hm), (facts.away, am)):
+        hi = int(round(m.get("high_turnovers", 0)))
+        hi_sh = int(round(m.get("high_turnovers_to_shot", 0)))
+        hi_xg = float(m.get("high_turnover_xG", 0.0))
+        errs = int(round(m.get("errors", 0)))
+        err_sh = int(round(m.get("errors_to_shot", 0)))
+        err_gl = int(round(m.get("errors_to_goal", 0)))
+        out.append(
+            f"{side.name} forced {_plural_count(hi, 'high turnover')} in the attacking third "
+            f"({hi_sh} leading to a shot, {hi_xg:.2f} xG) and logged {_plural_count(errs, 'defensive error')} "
+            f"({err_sh} ending in an opponent shot, {err_gl} leading to a goal)."
+        )
+    return out
+
+
+def _plural_count(val: int, singular: str, plural: str | None = None) -> str:
+    word = singular if val == 1 else (plural or f"{singular}s")
+    return f"{val} {word}"
+
+
 def build_tactical_article(out_dir, match_info, context=None):
     """The article, or None when the package lacks what it needs."""
     from football_analysis.prose.match_article import Article, Section, _cover_image
@@ -1530,68 +1818,228 @@ def build_tactical_article(out_dir, match_info, context=None):
 
     out = Path(out_dir)
     facts, events, x = _load_package(out)
+    enriched = _enriched_side_metrics(out)
     title, standfirst = headline(facts, x)
     home, away = facts.home, facts.away
 
     extras = _extras(facts, events)
+    story_paras = [
+        "Tactical context — Reading the scoreline through chance timing and possession origins: "
+        "Final scores flatten ninety minutes of territorial momentum into two digits. Anchoring every goal "
+        "and clear opening beside its expected-goals step curve and origin chain separates sustained tactical "
+        "superiority from isolated finishing streaks.",
+        "How to read Visuals (xG Flow & Goal Origins): Each upward step marks a shot scaled by chance quality, "
+        "while horizontal stretches capture spells without an attempt; the origin pitch traces every scoring "
+        "sequence back to the zone where possession began.",
+        *_story(facts, x),
+        f"Next visual — Weighing chance value against dead balls and field control: Having mapped when "
+        f"breakthroughs arrived between {home.name} and {away.name}, the next section replays every shot at its "
+        "expected-goals weight to test who carried the underlying edge.",
+    ]
     sections = [
         Section(
             "How the match was decided",
-            _story(facts, x),
+            story_paras,
             _visual(out, "xg_flow") + _visual(out, "goal_origins"),
         ),
     ]
+
     deserved = _deserved(facts, extras)
     if deserved:
+        deserved_paras = [
+            f"How to read Control & Expected Points and Set Pieces: Match simulations translate shot locations "
+            f"between {home.name} and {away.name} into win, draw and loss probabilities alongside expected points, "
+            "paired with set-piece xG shares from corners, free kicks and throw-in routines.",
+            *deserved,
+            f"Phase transition — From headline xG balance to creation corridors and shot anatomy: Knowing who held "
+            f"the overall chance edge poses the next tactical question between {home.name} and {away.name}: which "
+            "interior pockets fed those shots, and where inside the box did they land?",
+        ]
         sections.append(
             Section(
                 "What the chances were worth",
-                deserved,
+                deserved_paras,
                 _visual(out, "control_and_points") + _visual(out, "set_pieces"),
             )
         )
+
+    corridor_vis = _visual(out, "creation_corridors") + _visual(out, "shot_zones_map")
+    corridor_data = _corridor_and_shot_paragraphs(facts, enriched)
+    if corridor_vis or corridor_data:
+        corridor_paras = [
+            f"Tactical context — Interior pocket access and penalty-box geometry: Unlocking compact blocks between "
+            f"{home.name} and {away.name} depends on completing passes into central Zone Fourteen and the left "
+            "or right half-spaces outside the box before converting them into cutbacks, through-balls and close-range finishes.",
+            f"How to read Creation Corridors & Shot Zones Maps: The dual creation pitches highlight completed passes "
+            f"into Zone Fourteen and both half-spaces alongside diamond cutback and through-ball routes attacking up "
+            "the page; the shot-zone pitches separate six-yard box attempts, remaining penalty-box efforts and "
+            "outside shots by header, first-touch and goal markers.",
+            *corridor_data,
+            f"Phase transition — Rewinding from final-third pockets to Phase One build-up: Having isolated the creation "
+            f"corridors and box zones, we now trace how {home.name} initiated possession from their own third and "
+            "progressed through midfield.",
+        ]
+        sections.append(
+            Section(
+                "Creation corridors and shot anatomy",
+                corridor_paras,
+                corridor_vis[:3],
+            )
+        )
+
     # Shared across both sides so the second side's _vary picks never repeat
     # a sentence the first side already placed (see _vary's docstring).
     used_sentences: set[str] = set()
-    for side in facts.sides:
+    for idx, side in enumerate(facts.sides):
+        other = facts.other(side)
+        if side.possession_share < 45:
+            with_ctx = (
+                f"Tactical context — {side.name}'s vertical build-up and direct progression into space: "
+                f"Playing with reduced ball share against {other.name}, escaping first-phase pressure quickly and "
+                "exploiting vacated lanes behind the opposing full-backs was central to reaching the final third."
+            )
+        else:
+            with_ctx = (
+                f"Tactical context — {side.name}'s territorial circulation and block manipulation: "
+                f"Dominating possession against {other.name} required shifting their compact defensive shape across "
+                "the width of the pitch before punching incisive vertical passes between the lines."
+            )
+        with_paras = [
+            with_ctx,
+            f"How to read {side.name}'s Pass Map & Box Entries: Pass lines trace completed progression across thirds "
+            f"against turnovers, while the box-entry pitch isolates passes crossing into the penalty box and compares "
+            "flank delivery with central penetration.",
+            *_with_ball(facts, x, side, used_sentences),
+            f"Next visual — Switching from {side.name}'s ball progression to out-of-possession defending: "
+            f"Commitment in {other.name}'s half directly shapes transition spacing, so the defensive maps test "
+            f"where {side.name} engaged and what their counter-press recovered.",
+        ]
         sections.append(
             Section(
                 f"{side.name} with the ball",
-                _with_ball(facts, x, side, used_sentences),
+                with_paras,
                 _visual(out, "pass_map", side.slug) + _visual(out, "box_entries", side.slug),
             )
         )
+
+        next_bridge = (
+            f"Phase transition — Comparing both game models: Having followed {home.name}'s full in-possession and "
+            f"defensive sequence, the study turns to how {away.name} organised progression in possession."
+            if idx == 0
+            else f"Phase transition — From team phases to the match pressing timeline: Placing {home.name} beside "
+            f"{away.name} across fifteen-minute windows shows how pressing height shifted with fatigue and scoreline."
+        )
+        if (side.ppda or 10.0) <= 8.5:
+            without_ctx = (
+                f"Tactical context — {side.name}'s pressing traps, ball-winning height and counter-press risk: "
+                f"Stepping aggressively onto {other.name}'s build-up targets high turnovers close to goal, at the "
+                "cost of exposing space behind the midfield line whenever the initial trap is played through."
+            )
+        else:
+            without_ctx = (
+                f"Tactical context — {side.name}'s defensive block compactness and transition absorption: "
+                f"Holding a selective block limits central access near their own penalty area and hinges on clear "
+                f"first-contact clearances plus rapid counter-launches once {other.name} turn the ball over."
+            )
+        without_paras = [
+            without_ctx,
+            f"How to read {side.name}'s Defensive Activity & High Regains: Pitch shading locates tackles, "
+            f"interceptions and loose-ball recoveries, while regain markers trace attacking-half ball wins to "
+            "subsequent shots inside twelve seconds.",
+            *_without_ball(facts, x, side, used_sentences),
+            next_bridge,
+        ]
         sections.append(
             Section(
                 f"{side.name} without the ball",
-                _without_ball(facts, x, side, used_sentences),
+                without_paras,
                 _visual(out, "defensive_activity", side.slug)
                 + _visual(out, "high_regains", side.slug),
             )
         )
-    pressing = _pressing_over_time(facts, extras)
+
+    pressing = _pressing_over_time(facts, extras) + _high_turnover_paragraphs(facts, enriched)
     if pressing:
+        pressing_paras = [
+            f"Tactical context — Pressing cadence, high turnovers and errors under pressure: As match legs tire "
+            f"between {home.name} and {away.name}, PPDA curves reveal when teams stepped onto build-up versus dropping "
+            "into containment, and whether high turnovers or individual defensive mistakes yielded shots.",
+            f"How to read Pressing Timeline & High Turnovers Maps: Rolling fifteen-minute PPDA intervals track "
+            "pressing intensity across the match (lower values press tighter), while the dual pitch maps plot "
+            "attacking-third turnovers linked by dashed lines to resulting shots alongside opposition errors forced.",
+            *pressing,
+            "Phase transition — From pressing intensity to substitutions and score-state swings: Next we test how "
+            "bench changes and game state altered momentum through the closing half-hour.",
+        ]
         sections.append(
-            Section("Pressing through the match", pressing, _visual(out, "pressing_timeline"))
+            Section(
+                "Pressing through the match",
+                pressing_paras,
+                _visual(out, "pressing_timeline") + _visual(out, "high_turnovers_errors"),
+            )
         )
+
     changes = _changes(facts, x.goals, used_sentences)
     if changes:
+        changes_paras = [
+            f"Tactical context — Bench adjustments and scoreline risk management: Once a goal alters the scoreline "
+            f"between {home.name} and {away.name}, teams trade risk differently while leading, level or chasing, "
+            "making game-state rates vital beside late substitution timing.",
+            f"How to read Match Momentum & Game-State Splits: Rolling five-minute momentum bars reflect net "
+            "expected-goal swings across the clock, while score-state bars divide possession, territory and chance "
+            "output cleanly across leading, level and trailing spells.",
+            *changes,
+            "Phase transition — From team phases to individual catalysts: Having traced collective rhythm and "
+            "substitutions, the next section isolates the players who moved action value and chance creation most.",
+        ]
         sections.append(
             Section(
                 "Changes, game state and the last half-hour",
-                changes,
+                changes_paras,
                 _visual(out, "match_momentum") + _visual(out, "game_state"),
             )
         )
+
     players_text = _players(facts, x, used_sentences) + _vaep_lines(events, facts)
+    players_paras = [
+        f"How to read Action Value (VAEP) & Player Contributions: Action-value totals price every on-ball touch "
+        f"for {home.name} and {away.name} by how much it raised scoring probability and lowered conceding risk, "
+        "paired beside pre-shot possession involvement across scoring moves.",
+        *players_text,
+        "Phase transition — Synthesising territory, transitions and finishing into the match verdict: Finally, "
+        "we place spatial control beside transition outcomes to establish what actually decided the contest.",
+    ]
     sections.append(
-        Section("The players who shaped it", players_text, _visual(out, "action_value"))
+        Section("The players who shaped it", players_paras, _visual(out, "action_value"))
     )
-    sections.append(Section("What decided it", _verdict(facts, x), []))
+
+    verdict_body = _verdict(facts, x)
+    verdict_tail = "Position: " + (verdict_body[-1] if verdict_body else standfirst)
+    verdict_paras = [
+        f"How to read Dominating Zones & Transition Outcomes: Zone dominance contrasts pitch-third share between "
+        f"{home.name} and {away.name}, while transition pathways show how many fast breaks converted into shots "
+        "versus dying against organised rest defence.",
+        *verdict_body[:-1],
+        verdict_tail,
+        "Next section — Complete visual guide: Every remaining board and individual player profile follows below "
+        "with its own reading and inter-board hand-off.",
+    ]
+    verdict_quote = (
+        f"{home.name} {_n(home.xg, 2)} xG ({_pct(home.field_tilt)} field tilt) vs. "
+        f"{away.name} {_n(away.xg, 2)} xG ({_pct(away.field_tilt)} field tilt)"
+    )
+    sections.append(
+        Section(
+            "What decided it",
+            verdict_paras,
+            (_visual(out, "dominating_zones") + _visual(out, "transition_outcomes"))[:3],
+            pull_quote=verdict_quote,
+        )
+    )
 
     for section in sections:
         section.paragraphs = [clean(p) for p in section.paragraphs if p]
-        section.notes = False
+        section.notes = bool(section.gallery)
 
     used = {p.resolve() for s in sections for p in s.visuals}
     appendix = [p for p in sorted(out.glob("[0-9]*.png")) if p.resolve() not in used]
@@ -1600,8 +2048,9 @@ def build_tactical_article(out_dir, match_info, context=None):
         Section(
             "Complete visual guide",
             [
-                "Every other board in the package, each with its own reading. The argument above uses the "
-                "figures that carry it; these are the reference behind it."
+                "Every remaining visual in the match package appears below in analytical reading order. "
+                "Read each board's subtitle for the denominator or window, use the reading underneath to connect "
+                "numbers to on-pitch behaviour, and follow the hand-off line into the next chart."
             ],
             appendix,
             gallery=True,
