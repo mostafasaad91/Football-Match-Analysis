@@ -169,9 +169,17 @@ def _goals(info: dict) -> tuple[int | None, int | None]:
 _XG_TEAM_COLUMNS = ("xG", "xGoT", "xT", "shots", "on_target", "big_chances")
 
 
-def _with_team_xg(team_metrics: pd.DataFrame | None, xg: pd.DataFrame | None) -> pd.DataFrame | None:
+def _with_team_xg(
+    team_metrics: pd.DataFrame | None, xg: pd.DataFrame | None
+) -> pd.DataFrame | None:
     """Attach per-team xG, xGoT, xT, shots, on_target and big_chances onto team_metrics."""
-    if team_metrics is None or team_metrics.empty or xg is None or xg.empty or "team" not in xg.columns:
+    if (
+        team_metrics is None
+        or team_metrics.empty
+        or xg is None
+        or xg.empty
+        or "team" not in xg.columns
+    ):
         return team_metrics
     xg_rows = {
         str(r.get("team") or "").strip().lower(): r

@@ -1567,7 +1567,9 @@ def _high_turnovers_errors(v: Visual, f: MatchFacts) -> list[str]:
         )
     if not out:
         for s in f.sides:
-            out.append(f"{s.name}: {count(s.high_regains, 'high regain')}, {n0(s.high_regain_shots)} ending in a shot.")
+            out.append(
+                f"{s.name}: {count(s.high_regains, 'high regain')}, {n0(s.high_regain_shots)} ending in a shot."
+            )
     out.append(
         "Dashed links trace attacking-third recoveries directly to resulting shots and goals alongside "
         "opponent mistakes forced near goal."

@@ -103,7 +103,7 @@ def test_draw_verdict_does_not_call_a_lopsided_game_even():
     utd = _side("home", "Man Utd", goals=4, field_tilt=73, xg=2.9, possession_share=60)
     villa = _side("away", "Aston Villa", goals=4, field_tilt=27, xg=2.0, possession_share=40)
     text = " ".join(ta._verdict(_facts(utd, villa), _extras()))
-    assert "evenly the main battles were split" not in text
+    assert "Balanced phases kept the match level" not in text
     assert "Man Utd" in text and "73%" in text
 
 
@@ -111,7 +111,7 @@ def test_draw_verdict_keeps_even_sentence_for_an_even_game():
     home = _side("home", "Home", goals=1, field_tilt=52, xg=1.1)
     away = _side("away", "Away", goals=1, field_tilt=48, xg=1.0)
     text = " ".join(ta._verdict(_facts(home, away), _extras()))
-    assert "evenly the main battles were split" in text
+    assert "Balanced phases kept the match level" in text
 
 
 # c. "X and Y led at different points"

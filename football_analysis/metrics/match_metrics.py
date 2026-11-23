@@ -3616,9 +3616,13 @@ def shot_breakdown_zones(
     is_pen = _bool_series(shots, "is_penalty") | tokens.map(lambda s: "penalty" in s)
 
     q_small = tokens.map(lambda s: bool(s & {"smallboxcentre", "smallboxleft", "smallboxright"}))
-    q_box = q_small | tokens.map(
-        lambda s: bool(s & {"boxcentre", "boxleft", "boxright", "deepboxleft", "deepboxright"})
-    ) | is_pen
+    q_box = (
+        q_small
+        | tokens.map(
+            lambda s: bool(s & {"boxcentre", "boxleft", "boxright", "deepboxleft", "deepboxright"})
+        )
+        | is_pen
+    )
     q_out = tokens.map(lambda s: bool(s & {"outofboxcentre", "outofboxleft", "outofboxright"}))
 
     c_small = x.ge(94.2) & y.between(36.8, 63.2)

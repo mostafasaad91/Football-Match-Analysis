@@ -143,7 +143,10 @@ def test_own_goals_are_excluded_from_shot_models_and_xg_stats_saves():
         "away_id": 2,
         "home_name": "Home",
         "away_name": "Away",
-        "matchcentre_stats": {"home": {"shots": 1, "on_target": 1}, "away": {"shots": 0, "on_target": 0}},
+        "matchcentre_stats": {
+            "home": {"shots": 1, "on_target": 1},
+            "away": {"shots": 0, "on_target": 0},
+        },
     }
 
     zones = shot_placement_zones(events, 2)
@@ -483,8 +486,24 @@ def test_save_match_persists_xg_fields_and_sync_board_text(tmp_path):
     )
     xg = pd.DataFrame(
         [
-            {"team": "Home", "xG": 1.85, "xGoT": 2.05, "xT": 1.2, "shots": 14, "on_target": 6, "big_chances": 3},
-            {"team": "Away", "xG": 0.65, "xGoT": 0.40, "xT": 0.7, "shots": 7, "on_target": 2, "big_chances": 1},
+            {
+                "team": "Home",
+                "xG": 1.85,
+                "xGoT": 2.05,
+                "xT": 1.2,
+                "shots": 14,
+                "on_target": 6,
+                "big_chances": 3,
+            },
+            {
+                "team": "Away",
+                "xG": 0.65,
+                "xGoT": 0.40,
+                "xT": 0.7,
+                "shots": 7,
+                "on_target": 2,
+                "big_chances": 1,
+            },
         ]
     )
     save_match(info, team_metrics, None, db_path=db, xg=xg)
@@ -501,7 +520,11 @@ def test_save_match_persists_xg_fields_and_sync_board_text(tmp_path):
         json.dumps({"15_xt_per_minute.png": ["drop"], "20_defensive_activity.png": ["keep"]}),
         encoding="utf-8",
     )
-    sync_board_text(tmp_path, drop=("15_xt_per_minute.png",), rename={"20_defensive_activity.png": "14_defensive_activity.png"})
+    sync_board_text(
+        tmp_path,
+        drop=("15_xt_per_minute.png",),
+        rename={"20_defensive_activity.png": "14_defensive_activity.png"},
+    )
     synced = json.loads(board.read_text(encoding="utf-8"))
     assert "15_xt_per_minute.png" not in synced
     assert synced["14_defensive_activity.png"] == ["keep"]
@@ -736,8 +759,24 @@ def test_new_tactical_metrics_and_store_enrichment():
     )
     xg = pd.DataFrame(
         [
-            {"team": "Home", "xG": 0.50, "xGoT": 0.50, "xT": 0.05, "shots": 2, "on_target": 1, "big_chances": 1},
-            {"team": "Away", "xG": 0.0, "xGoT": 0.0, "xT": 0.0, "shots": 0, "on_target": 0, "big_chances": 0},
+            {
+                "team": "Home",
+                "xG": 0.50,
+                "xGoT": 0.50,
+                "xT": 0.05,
+                "shots": 2,
+                "on_target": 1,
+                "big_chances": 1,
+            },
+            {
+                "team": "Away",
+                "xG": 0.0,
+                "xGoT": 0.0,
+                "xT": 0.0,
+                "shots": 0,
+                "on_target": 0,
+                "big_chances": 0,
+            },
         ]
     )
     t_enriched = enrich_team_store_frame(team_base, events, info, xg=xg).set_index("side")
@@ -756,8 +795,22 @@ def test_new_tactical_metrics_and_store_enrichment():
     )
     p_seq = pd.DataFrame(
         [
-            {"player": "Creator", "team_id": 1, "xGChain": 0.45, "xGBuildup": 0.0, "sequence_xT": 0.05, "sequences": 1},
-            {"player": "Striker", "team_id": 1, "xGChain": 0.50, "xGBuildup": 0.0, "sequence_xT": 0.05, "sequences": 2},
+            {
+                "player": "Creator",
+                "team_id": 1,
+                "xGChain": 0.45,
+                "xGBuildup": 0.0,
+                "sequence_xT": 0.05,
+                "sequences": 1,
+            },
+            {
+                "player": "Striker",
+                "team_id": 1,
+                "xGChain": 0.50,
+                "xGBuildup": 0.0,
+                "sequence_xT": 0.05,
+                "sequences": 2,
+            },
         ]
     )
     p_enriched = enrich_player_store_frame(p_seq, events, players_df, info).set_index("player")
@@ -766,5 +819,3 @@ def test_new_tactical_metrics_and_store_enrichment():
     assert p_enriched.loc["Striker", "small_box_shots"] == 1
     assert p_enriched.loc["Striker", "headed_shots"] == 1
     assert p_enriched.loc["Striker", "first_touch_shots"] == 1
-
-

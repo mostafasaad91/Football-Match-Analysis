@@ -1464,9 +1464,7 @@ def _draw_verdict(facts) -> str:
     if not tilt_decisive and not xg_decisive:
         return "Balanced phases kept the match level, with neither side able to hold the decisive edge for long."
     xg = f"{_n(better.xg, 2)} expected goals to {_n(other_better.xg, 2)}"
-    territory = (
-        f"{top.name} held {_pct(top.field_tilt)} of the final-third passing"
-    )
+    territory = f"{top.name} held {_pct(top.field_tilt)} of the final-third passing"
     if tilt_decisive and xg_decisive and top is better:
         return f"{territory} and carried the stronger chance edge ({xg}), yet wastefulness in the box kept {other_better.name} level."
     if tilt_decisive and xg_decisive:
@@ -1758,7 +1756,10 @@ def _corridor_and_shot_paragraphs(facts, enriched: dict[str, dict[str, float]]) 
     out: list[str] = []
     if "half_space_passes" in hm and "half_space_passes" in am:
         h_hs, a_hs = int(round(hm["half_space_passes"])), int(round(am["half_space_passes"]))
-        h_z14, a_z14 = int(round(hm.get("zone14_passes", 0))), int(round(am.get("zone14_passes", 0)))
+        h_z14, a_z14 = (
+            int(round(hm.get("zone14_passes", 0))),
+            int(round(am.get("zone14_passes", 0))),
+        )
         leader, other = (home, away) if h_hs >= a_hs else (away, home)
         lm, om = (hm, am) if h_hs >= a_hs else (am, hm)
         out.append(

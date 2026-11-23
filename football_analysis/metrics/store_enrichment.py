@@ -149,14 +149,10 @@ def enrich_team_store_frame(
                     row[dst_k] = sp[sp_k]
             row["long_throws"] = sp.get("long_throws", row.get("long_throws"))
             row["cutbacks"] = sx.get("cutbacks", row.get("cutbacks"))
-            row["cutbacks_completed"] = sx.get(
-                "cutbacks_completed", row.get("cutbacks_completed")
-            )
+            row["cutbacks_completed"] = sx.get("cutbacks_completed", row.get("cutbacks_completed"))
             tb_rows = sx.get("through_balls")
             if isinstance(tb_rows, list):
-                row["through_balls"] = int(
-                    sum(int(item.get("attempted") or 0) for item in tb_rows)
-                )
+                row["through_balls"] = int(sum(int(item.get("attempted") or 0) for item in tb_rows))
                 row["through_balls_completed"] = int(
                     sum(int(item.get("completed") or 0) for item in tb_rows)
                 )

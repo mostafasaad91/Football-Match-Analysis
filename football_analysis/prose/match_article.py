@@ -2518,7 +2518,7 @@ def _render_pdf_html(article: Article, path: Path, dark: bool) -> Path:
             return (
                 '<blockquote class="pos-box">'
                 '<span class="pos-tag">POSITION</span>'
-                f'<span>{_html.escape(body)}</span></blockquote>'
+                f"<span>{_html.escape(body)}</span></blockquote>"
             )
         if lead.startswith("Next "):
             return (
@@ -2932,7 +2932,16 @@ def render_pdf(article: Article, path: Path | str) -> Path:
     from reportlab.lib.pagesizes import letter
     from reportlab.lib.styles import ParagraphStyle
     from reportlab.lib.units import inch
-    from reportlab.platypus import Image, KeepTogether, PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+    from reportlab.platypus import (
+        Image,
+        KeepTogether,
+        PageBreak,
+        Paragraph,
+        SimpleDocTemplate,
+        Spacer,
+        Table,
+        TableStyle,
+    )
 
     from football_analysis.prose.match_editorial import commentary_title
     from football_analysis.prose.prose_hygiene import clean
@@ -2985,7 +2994,9 @@ def render_pdf(article: Article, path: Path | str) -> Path:
         kpi_bg, kpi_bdr = HexColor("#F8FAFC"), HexColor("#CBD5E1")
 
     style = {
-        "strap": ParagraphStyle("strap", fontName=bold, fontSize=8.5, leading=11, textColor=gold, spaceAfter=4),
+        "strap": ParagraphStyle(
+            "strap", fontName=bold, fontSize=8.5, leading=11, textColor=gold, spaceAfter=4
+        ),
         "title": ParagraphStyle(
             "title", fontName=bold, fontSize=22, leading=27, textColor=ink, spaceAfter=8
         ),
@@ -3207,6 +3218,7 @@ def render_pdf(article: Article, path: Path | str) -> Path:
 
         ctx = article.context or {}
         if ctx.get("home_xG") is not None and ctx.get("away_xG") is not None:
+
             def _kpi_cell(k_lbl: str, val_str: str, accent_hex: str) -> Paragraph:
                 return Paragraph(
                     f'<font color="{accent_hex}" size="7.5"><b>{escape(k_lbl)}</b></font><br/>'
@@ -3226,24 +3238,28 @@ def render_pdf(article: Article, path: Path | str) -> Path:
             c_red = "#EF3B2D" if dark else "#C8102E"
             c_blue = "#4A9EFF" if dark else "#1D4ED8"
             kpi_tbl = Table(
-                [[
-                    _kpi_cell("SCORE", f"{hg} — {ag}", c_gold),
-                    _kpi_cell("EXPECTED GOALS", f"{hxg:.2f} — {axg:.2f}", c_red),
-                    _kpi_cell("POSSESSION", f"{hp:.0f}% — {ap:.0f}%", c_blue),
-                    _kpi_cell("FIELD TILT", f"{hft:.0f}% — {aft:.0f}%", c_gold),
-                    _kpi_cell("BOX ACCESS", f"{hbe} — {abe}", c_red),
-                ]],
+                [
+                    [
+                        _kpi_cell("SCORE", f"{hg} — {ag}", c_gold),
+                        _kpi_cell("EXPECTED GOALS", f"{hxg:.2f} — {axg:.2f}", c_red),
+                        _kpi_cell("POSSESSION", f"{hp:.0f}% — {ap:.0f}%", c_blue),
+                        _kpi_cell("FIELD TILT", f"{hft:.0f}% — {aft:.0f}%", c_gold),
+                        _kpi_cell("BOX ACCESS", f"{hbe} — {abe}", c_red),
+                    ]
+                ],
                 colWidths=[frame_w / 5.0] * 5,
             )
             kpi_tbl.setStyle(
-                TableStyle([
-                    ("BACKGROUND", (0, 0), (-1, -1), kpi_bg),
-                    ("BOX", (0, 0), (-1, -1), 0.9, kpi_bdr),
-                    ("INNERGRID", (0, 0), (-1, -1), 0.5, kpi_bdr),
-                    ("TOPPADDING", (0, 0), (-1, -1), 7),
-                    ("BOTTOMPADDING", (0, 0), (-1, -1), 7),
-                    ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-                ])
+                TableStyle(
+                    [
+                        ("BACKGROUND", (0, 0), (-1, -1), kpi_bg),
+                        ("BOX", (0, 0), (-1, -1), 0.9, kpi_bdr),
+                        ("INNERGRID", (0, 0), (-1, -1), 0.5, kpi_bdr),
+                        ("TOPPADDING", (0, 0), (-1, -1), 7),
+                        ("BOTTOMPADDING", (0, 0), (-1, -1), 7),
+                        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                    ]
+                )
             )
             story.extend([kpi_tbl, Spacer(1, 10)])
 
@@ -3285,7 +3301,9 @@ def render_pdf(article: Article, path: Path | str) -> Path:
             canvas.rect(0, 0, letter[0], letter[1], stroke=0, fill=1)
             canvas.setStrokeColor(crimson)
             canvas.setLineWidth(1.2)
-            canvas.line(margin, letter[1] - 0.65 * inch, letter[0] - margin, letter[1] - 0.65 * inch)
+            canvas.line(
+                margin, letter[1] - 0.65 * inch, letter[0] - margin, letter[1] - 0.65 * inch
+            )
             canvas.setFont(bold, 8.5)
             canvas.setFillColor(teal)
             canvas.drawString(margin, letter[1] - 0.54 * inch, "MOSTAFA SAAD  ·  MATCH STUDY")

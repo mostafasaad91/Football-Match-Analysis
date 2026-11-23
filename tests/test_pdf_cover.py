@@ -230,8 +230,18 @@ def test_the_card_sits_between_its_rules_with_equal_air(tmp_path):
     )
 
 
-def test_the_cover_carries_both_crests(tmp_path):
+def test_the_cover_carries_both_crests(tmp_path, monkeypatch):
     """The report was the last part of the package without them."""
+    import numpy as np
+    from PIL import Image
+
+    # assets/crests is gitignored and CI cannot download crests, so stand one in.
+    png = tmp_path / "crest.png"
+    Image.new("RGBA", (8, 8), (200, 30, 30, 255)).save(png)
+    monkeypatch.setattr(report.crests, "cache_path", lambda team_id: png)
+    monkeypatch.setattr(
+        report.crests, "crest_image", lambda team_id, **_: np.zeros((8, 8, 4), np.uint8)
+    )
     context = _context()
     pdf = TacticalPDF.__new__(TacticalPDF)
     assert pdf._crest_reader(context["home_id"]) is not None

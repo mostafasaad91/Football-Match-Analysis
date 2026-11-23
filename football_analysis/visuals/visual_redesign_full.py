@@ -7116,7 +7116,10 @@ def creation_corridors_map(events):
     live_ok = (
         live_event_mask(events)
         & _bool_series(events, "is_pass")
-        & events.get("outcome", pd.Series("", index=events.index)).astype(str).str.lower().eq("successful")
+        & events.get("outcome", pd.Series("", index=events.index))
+        .astype(str)
+        .str.lower()
+        .eq("successful")
     )
 
     for tid, tcol, tname, left in panels:
@@ -7136,8 +7139,9 @@ def creation_corridors_map(events):
         cb_df = get_cutbacks(events, tid)
         own_live = events[events["team_id"].eq(tid) & live_event_mask(events)]
         tb_df = own_live[
-            own_live.get("qualifier_names", pd.Series("", index=own_live.index))
-            .map(lambda v: "throughball" in _qualifier_tokens(v))
+            own_live.get("qualifier_names", pd.Series("", index=own_live.index)).map(
+                lambda v: "throughball" in _qualifier_tokens(v)
+            )
             & _bool_series(own_live, "is_pass")
         ].dropna(subset=["x", "y", "end_x", "end_y"])
 
@@ -7179,7 +7183,9 @@ def creation_corridors_map(events):
             )
 
         # Plot completed corridor passes (clipped strictly inside the cropped pitch)
-        t_passes = events[events["team_id"].eq(tid) & live_ok].dropna(subset=["x", "y", "end_x", "end_y"])
+        t_passes = events[events["team_id"].eq(tid) & live_ok].dropna(
+            subset=["x", "y", "end_x", "end_y"]
+        )
         ex_v = _numeric_series(t_passes, "end_x", np.nan)
         ey_v = _numeric_series(t_passes, "end_y", np.nan)
         in_z = ex_v.ge(FINAL_THIRD_X) & ex_v.lt(BOX_X)
@@ -7209,7 +7215,9 @@ def creation_corridors_map(events):
                 )
                 arr.set_clip_path(pitch_clip)
                 pitch.add_patch(arr)
-            pitch.scatter(dx, dy, s=16, color=col, edgecolors=BG, linewidths=0.5, alpha=0.95, zorder=zo + 1)
+            pitch.scatter(
+                dx, dy, s=16, color=col, edgecolors=BG, linewidths=0.5, alpha=0.95, zorder=zo + 1
+            )
 
         # Overlay cutbacks & through-balls
         for extra_df, col, zo in ((cb_df, cut_col, 5), (tb_df, tb_col, 5)):
@@ -7236,7 +7244,9 @@ def creation_corridors_map(events):
                 )
                 arr.set_clip_path(pitch_clip)
                 pitch.add_patch(arr)
-            pitch.scatter(dx, dy, s=30, marker="D", color=col, edgecolors=BG, linewidths=0.7, zorder=zo + 1)
+            pitch.scatter(
+                dx, dy, s=30, marker="D", color=col, edgecolors=BG, linewidths=0.7, zorder=zo + 1
+            )
 
         pitch.set_title(
             f"{tname}  ·  Z14: {ch['zone14_passes']}  ·  Half-spaces: {ch['half_space_passes']} (L {ch['left_half_space_passes']} / R {ch['right_half_space_passes']})  ·  Cutbacks: {len(cb_df)}  ·  Through-balls: {len(tb_df)}",
@@ -7262,11 +7272,27 @@ def creation_corridors_map(events):
     xs = np.linspace(0.04, 0.80, len(items))
     for x0, (mk, col, lab) in zip(xs, items):
         leg.scatter([x0], [0.5], s=55, marker=mk, color=col, edgecolors=BG, linewidths=0.8)
-        leg.text(x0 + 0.015, 0.5, lab, color=TEXT, fontsize=8.4, fontweight="bold", va="center", ha="left")
+        leg.text(
+            x0 + 0.015,
+            0.5,
+            lab,
+            color=TEXT,
+            fontsize=8.4,
+            fontweight="bold",
+            va="center",
+            ha="left",
+        )
     leg.set_xlim(0, 1)
     leg.set_ylim(0, 1)
 
-    fig.text(0.945, 0.035, "FULL VISUAL REDESIGN · REAL MATCH DATA", ha="right", fontsize=8, color=NEUTRAL)
+    fig.text(
+        0.945,
+        0.035,
+        "FULL VISUAL REDESIGN · REAL MATCH DATA",
+        ha="right",
+        fontsize=8,
+        color=NEUTRAL,
+    )
     return save(fig, "72_creation_corridors.png")
 
 
@@ -7298,7 +7324,10 @@ def shot_zones_map(events):
         & ~_bool_series(events, "is_penalty_shootout")
     )
 
-    for tid, tcol, tname, left in ((HOME_ID, HOME, HOME_NAME, 0.045), (AWAY_ID, AWAY, AWAY_NAME, 0.525)):
+    for tid, tcol, tname, left in (
+        (HOME_ID, HOME, HOME_NAME, 0.045),
+        (AWAY_ID, AWAY, AWAY_NAME, 0.525),
+    ):
         pitch = fig.add_axes([left, 0.21, 0.43, 0.57])
         pitch.set_facecolor(BG)
         draw_long_pitch(pitch)
@@ -7339,11 +7368,25 @@ def shot_zones_map(events):
             xg_v = _numeric_series(shots, "xG", 0.0).clip(lower=0.0)
             x_v = _numeric_series(shots, "x", np.nan)
             y_v = _numeric_series(shots, "y", np.nan)
-            tokens = shots.get("qualifier_names", pd.Series("", index=shots.index)).map(_qualifier_tokens)
+            tokens = shots.get("qualifier_names", pd.Series("", index=shots.index)).map(
+                _qualifier_tokens
+            )
             is_pen = _bool_series(shots, "is_penalty") | tokens.map(lambda s: "penalty" in s)
-            q_small = tokens.map(lambda s: bool(s & {"smallboxcentre", "smallboxleft", "smallboxright"}))
-            q_box = q_small | tokens.map(lambda s: bool(s & {"boxcentre", "boxleft", "boxright", "deepboxleft", "deepboxright"})) | is_pen
-            q_out = tokens.map(lambda s: bool(s & {"outofboxcentre", "outofboxleft", "outofboxright"}))
+            q_small = tokens.map(
+                lambda s: bool(s & {"smallboxcentre", "smallboxleft", "smallboxright"})
+            )
+            q_box = (
+                q_small
+                | tokens.map(
+                    lambda s: bool(
+                        s & {"boxcentre", "boxleft", "boxright", "deepboxleft", "deepboxright"}
+                    )
+                )
+                | is_pen
+            )
+            q_out = tokens.map(
+                lambda s: bool(s & {"outofboxcentre", "outofboxleft", "outofboxright"})
+            )
             small_box = q_small | (~q_out & ~q_box & x_v.ge(94.2) & y_v.between(36.8, 63.2))
             in_box = q_box | small_box | (~q_out & x_v.ge(BOX_X) & y_v.between(21.1, 78.9))
             is_head = _bool_series(shots, "is_header") | tokens.map(lambda s: "head" in s)
@@ -7394,8 +7437,26 @@ def shot_zones_map(events):
         ]
         for ci, (clab, cval, ccol) in enumerate(cols_info):
             cx = (ci + 0.5) / len(cols_info)
-            card.text(cx, 0.68, clab, color=MUTED, fontsize=7.0, fontweight="bold", ha="center", va="center")
-            card.text(cx, 0.28, cval, color=ccol, fontsize=8.4, fontweight="bold", ha="center", va="center")
+            card.text(
+                cx,
+                0.68,
+                clab,
+                color=MUTED,
+                fontsize=7.0,
+                fontweight="bold",
+                ha="center",
+                va="center",
+            )
+            card.text(
+                cx,
+                0.28,
+                cval,
+                color=ccol,
+                fontsize=8.4,
+                fontweight="bold",
+                ha="center",
+                va="center",
+            )
         card.set_xlim(0, 1)
         card.set_ylim(0, 1)
 
@@ -7416,11 +7477,27 @@ def shot_zones_map(events):
     xs = np.linspace(0.05, 0.84, len(items))
     for x0, (mk, fc, ec, lab) in zip(xs, items):
         leg.scatter([x0], [0.5], s=60, marker=mk, facecolors=fc, edgecolors=ec, linewidths=1.5)
-        leg.text(x0 + 0.014, 0.5, lab, color=TEXT, fontsize=8.3, fontweight="bold", va="center", ha="left")
+        leg.text(
+            x0 + 0.014,
+            0.5,
+            lab,
+            color=TEXT,
+            fontsize=8.3,
+            fontweight="bold",
+            va="center",
+            ha="left",
+        )
     leg.set_xlim(0, 1)
     leg.set_ylim(0, 1)
 
-    fig.text(0.945, 0.025, "FULL VISUAL REDESIGN · REAL MATCH DATA", ha="right", fontsize=8, color=NEUTRAL)
+    fig.text(
+        0.945,
+        0.025,
+        "FULL VISUAL REDESIGN · REAL MATCH DATA",
+        ha="right",
+        fontsize=8,
+        color=NEUTRAL,
+    )
     return save(fig, "73_shot_zones_map.png")
 
 
@@ -7453,8 +7530,24 @@ def high_turnovers_errors_map(events, match_info=None):
     goal_col = SHOT_GOAL
 
     side_specs = [
-        (HOME_ID, AWAY_ID, HOME, HOME_NAME, float(xp.get("home_xpts") or 0.0), ages.get("home"), 0.045),
-        (AWAY_ID, HOME_ID, AWAY, AWAY_NAME, float(xp.get("away_xpts") or 0.0), ages.get("away"), 0.525),
+        (
+            HOME_ID,
+            AWAY_ID,
+            HOME,
+            HOME_NAME,
+            float(xp.get("home_xpts") or 0.0),
+            ages.get("home"),
+            0.045,
+        ),
+        (
+            AWAY_ID,
+            HOME_ID,
+            AWAY,
+            AWAY_NAME,
+            float(xp.get("away_xpts") or 0.0),
+            ages.get("away"),
+            0.525,
+        ),
     ]
 
     for tid, oid, tcol, tname, side_xp, side_age, left in side_specs:
@@ -7476,7 +7569,14 @@ def high_turnovers_errors_map(events, match_info=None):
                 zorder=0,
             )
         )
-        pitch.plot([-PITCH_WIDTH / 2, PITCH_WIDTH / 2], [third_y, third_y], color=EVENT_HIGHLIGHT, lw=1.3, ls="--", zorder=1)
+        pitch.plot(
+            [-PITCH_WIDTH / 2, PITCH_WIDTH / 2],
+            [third_y, third_y],
+            color=EVENT_HIGHLIGHT,
+            lw=1.3,
+            ls="--",
+            zorder=1,
+        )
         pitch.text(
             -PITCH_WIDTH / 2 + 1.0,
             third_y + 1.0,
@@ -7520,7 +7620,15 @@ def high_turnovers_errors_map(events, match_info=None):
                     ].dropna(subset=["x", "y"])
                     for _, srow in sh_rows.iterrows():
                         sx, sy = attack_xy([srow["x"]], [srow["y"]])
-                        pitch.plot([px[0], sx[0]], [py[0], sy[0]], color=tcol, lw=1.3, ls=":", alpha=0.85, zorder=4)
+                        pitch.plot(
+                            [px[0], sx[0]],
+                            [py[0], sy[0]],
+                            color=tcol,
+                            lw=1.3,
+                            ls=":",
+                            alpha=0.85,
+                            zorder=4,
+                        )
                         pitch.scatter(
                             sx,
                             sy,
@@ -7533,10 +7641,17 @@ def high_turnovers_errors_map(events, match_info=None):
                         )
 
         # Opposition individual errors (flipped into our attacking view: 100 - x, 100 - y)
-        opp_err = live_ev[live_ev["type"].astype(str).eq("Error") & live_ev["team_id"].eq(oid)].dropna(subset=["x", "y"])
+        opp_err = live_ev[
+            live_ev["type"].astype(str).eq("Error") & live_ev["team_id"].eq(oid)
+        ].dropna(subset=["x", "y"])
         if not opp_err.empty:
-            ex, ey = attack_xy(100.0 - pd.to_numeric(opp_err["x"], errors="coerce"), 100.0 - pd.to_numeric(opp_err["y"], errors="coerce"))
-            pitch.scatter(ex, ey, s=110, marker="X", color=err_col, edgecolors=BG, linewidths=0.8, zorder=7)
+            ex, ey = attack_xy(
+                100.0 - pd.to_numeric(opp_err["x"], errors="coerce"),
+                100.0 - pd.to_numeric(opp_err["y"], errors="coerce"),
+            )
+            pitch.scatter(
+                ex, ey, s=110, marker="X", color=err_col, edgecolors=BG, linewidths=0.8, zorder=7
+            )
 
         ht = high_turnovers_forced(events, tid)
         own_err = team_errors_summary(events, tid)
@@ -7556,15 +7671,41 @@ def high_turnovers_errors_map(events, match_info=None):
             sp.set_color(GRID)
         cols_info = [
             ("HIGH TO", f"{ht['high_turnovers']} -> {ht['high_turnovers_to_shot']} sh", tcol),
-            ("TO GOALS/xG", f"{ht['high_turnover_goals']}G / {ht['high_turnover_xG']:.2f}", EVENT_HIGHLIGHT),
-            ("OWN ERRORS", f"{own_err['errors']} ({own_err['errors_to_shot']} sh/{own_err['errors_to_goal']}G)", err_col),
+            (
+                "TO GOALS/xG",
+                f"{ht['high_turnover_goals']}G / {ht['high_turnover_xG']:.2f}",
+                EVENT_HIGHLIGHT,
+            ),
+            (
+                "OWN ERRORS",
+                f"{own_err['errors']} ({own_err['errors_to_shot']} sh/{own_err['errors_to_goal']}G)",
+                err_col,
+            ),
             ("xPTS", f"{side_xp:.2f}", TEXT),
             ("AVG AGE", f"{float(side_age):.1f}" if side_age is not None else "N/A", TEXT),
         ]
         for ci, (clab, cval, ccol) in enumerate(cols_info):
             cx = (ci + 0.5) / len(cols_info)
-            card.text(cx, 0.68, clab, color=MUTED, fontsize=7.0, fontweight="bold", ha="center", va="center")
-            card.text(cx, 0.28, cval, color=ccol, fontsize=8.0, fontweight="bold", ha="center", va="center")
+            card.text(
+                cx,
+                0.68,
+                clab,
+                color=MUTED,
+                fontsize=7.0,
+                fontweight="bold",
+                ha="center",
+                va="center",
+            )
+            card.text(
+                cx,
+                0.28,
+                cval,
+                color=ccol,
+                fontsize=8.0,
+                fontweight="bold",
+                ha="center",
+                va="center",
+            )
         card.set_xlim(0, 1)
         card.set_ylim(0, 1)
 
@@ -7583,11 +7724,27 @@ def high_turnovers_errors_map(events, match_info=None):
     xs = np.linspace(0.05, 0.82, len(items))
     for x0, (mk, fc, ec, lab) in zip(xs, items):
         leg.scatter([x0], [0.5], s=65, marker=mk, facecolors=fc, edgecolors=ec, linewidths=0.9)
-        leg.text(x0 + 0.015, 0.5, lab, color=TEXT, fontsize=8.3, fontweight="bold", va="center", ha="left")
+        leg.text(
+            x0 + 0.015,
+            0.5,
+            lab,
+            color=TEXT,
+            fontsize=8.3,
+            fontweight="bold",
+            va="center",
+            ha="left",
+        )
     leg.set_xlim(0, 1)
     leg.set_ylim(0, 1)
 
-    fig.text(0.945, 0.025, "FULL VISUAL REDESIGN · REAL MATCH DATA", ha="right", fontsize=8, color=NEUTRAL)
+    fig.text(
+        0.945,
+        0.025,
+        "FULL VISUAL REDESIGN · REAL MATCH DATA",
+        ha="right",
+        fontsize=8,
+        color=NEUTRAL,
+    )
     return save(fig, "74_high_turnovers_errors.png")
 
 

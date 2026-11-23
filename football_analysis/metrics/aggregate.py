@@ -283,7 +283,11 @@ TEAM_RATIOS = {
     "high_turnover_shot_rate": ("high_turnovers_to_shot", "high_turnovers", 100.0),
     "counterpress_success_rate": ("counterpress_regains", "counterpress_attempts", 100.0),
     "build_up_success_rate": ("build_up_successes", "build_up_attempts", 100.0),
-    "rest_defence_vulnerability": ("rest_defence_dangerous_counters", "rest_defence_exposures", 100.0),
+    "rest_defence_vulnerability": (
+        "rest_defence_dangerous_counters",
+        "rest_defence_exposures",
+        100.0,
+    ),
     "sequence_xT_per_possession": ("sequence_xT", "possession_count", 1.0),
 }
 
