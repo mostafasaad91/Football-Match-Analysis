@@ -8533,6 +8533,77 @@ def build_pdf(
     )
 
 
+_CATALOG_DISPLAY_TITLES = {
+    "xg_flow": "xG Flow",
+    "match_statistics": "Match Statistics",
+    "goalkeeper_saves": "Goalkeeper Saves & Goals Prevented",
+    "dominating_zones": "Territory Dominance (15-Zone Pitch)",
+    "transition_outcomes": "Transition Outcomes",
+    "game_state_splits": "Game State Splits",
+    "match_momentum": "Match Momentum",
+    "set_pieces": "Set-Piece Summary",
+    "defensive_shape": "Defensive Shape Over Time",
+    "action_value": "Action Value (VAEP)",
+    "finishing_quality": "Finishing Quality (xG vs. xGOT)",
+    "goal_origins": "Goal Origins & Buildup",
+    "press_triggers": "Pressing Triggers & Rest Defence",
+    "player_progression_creation": "Player Progression & Creation",
+    "possession_funnel": "Possession Funnel",
+    "entry_routes": "Entry Routes & Corridors",
+    "history_territory_chances": "Season Context: Territory vs. Chances",
+    "history_pressing_risk": "Season Context: Pressing & Risk",
+    "pressing_timeline": "Pressing Timeline (PPDA)",
+    "control_and_points": "Field Control & Expected Points",
+    "creation_corridors": "Creation Corridors & Half-Spaces",
+    "shot_zones_map": "Shot Zones & Finishing Map",
+    "high_turnovers_errors": "High Turnovers & Forced Errors",
+    "xpass_risk_reward": "xPass Risk vs. Reward Matrix",
+    "crosses_cutbacks": "Crosses & Cutbacks Atlas",
+    "carries_progression": "Inferred Carries vs. Passes Progression",
+    "pass_archetypes": "Pass Archetypes Share (8 Clusters)",
+    "counterpress_5s": "Counterpress 5-Second Window",
+    "buildup_tempo": "Build-Up Speed, Directness & Phase Flow",
+    "set_piece_routines": "Set-Piece Routine Map",
+    "gk_distribution": "GK Sweeper & Distribution Map",
+}
+
+_ACRONYMS = {
+    "xg": "xG",
+    "xt": "xT",
+    "xa": "xA",
+    "xgot": "xGOT",
+    "xpass": "xPass",
+    "vaep": "VAEP",
+    "ppda": "PPDA",
+    "gk": "GK",
+    "fk": "FK",
+    "1h": "(1H)",
+    "2h": "(2H)",
+    "and": "&",
+}
+
+
+def _format_catalog_title(title_source: str) -> str:
+    key = title_source.lower().strip()
+    if key in _CATALOG_DISPLAY_TITLES:
+        return _CATALOG_DISPLAY_TITLES[key]
+    for prefix, label in (
+        ("shot_map_", "Shot Map — "),
+        ("xt_map_", "xT Map — "),
+        ("pass_map_", "Pass Map — "),
+        ("pass_network_", "Pass Network — "),
+        ("defensive_activity_", "Defensive Activity — "),
+        ("box_entries_", "Box Entries — "),
+        ("high_regains_", "High Regains — "),
+    ):
+        if key.startswith(prefix):
+            raw_rest = title_source[len(prefix) :].replace("_", " ").replace("-", " ").split()
+            rest = " ".join(_ACRONYMS.get(tok.lower(), tok.capitalize()) for tok in raw_rest)
+            return f"{label}{rest}"
+    words = title_source.replace("_", " ").replace("-", " ").split()
+    return " ".join(_ACRONYMS.get(w.lower(), w.title()) for w in words)
+
+
 def build_catalog(paths: list[Path]):
     rows = []
     for order, path in enumerate(paths, start=1):
@@ -8542,10 +8613,7 @@ def build_catalog(paths: list[Path]):
             number = prefix
             title_source = remainder
         else:
-            # Player radar exports use the player's display name directly
-            # (for example ``Pedri.png``), so they have no numbered prefix.
-            # Give them a stable catalogue reference without assuming that
-            # every filename contains a separator.
+            # Player radar/dossier exports use the player's display name directly.
             number = f"P{order:02d}"
             title_source = stem
         try:
@@ -8556,7 +8624,7 @@ def build_catalog(paths: list[Path]):
             {
                 "_order": order,
                 "number": number,
-                "title": title_source.replace("_", " ").replace("-", " ").title(),
+                "title": _format_catalog_title(title_source),
                 "file": file_name,
                 "has_pitch": any(
                     token in stem
@@ -8579,6 +8647,10 @@ def build_catalog(paths: list[Path]):
                         "creation_corridors",
                         "shot_zones_map",
                         "high_turnovers",
+                        "carries_progression",
+                        "counterpress_5s",
+                        "set_piece_routines",
+                        "gk_distribution",
                     ]
                 ),
             }
@@ -8802,6 +8874,24 @@ def generate_match_package(
             Path(path).unlink(missing_ok=True)
             new_paths.remove(path)
     paths.extend(new_paths)
+    # 8 event-data tactical extension visuals (xPass risk/reward, crosses & cutbacks,
+    # inferred carries, pass archetypes, 5s counterpress, build-up tempo & phase flow,
+    # set-piece routines, GK sweeper & distribution).
+    try:
+        from football_analysis.visuals.tactical_extensions import build_extension_visuals
+
+        ext_info = dict(match_info or {})
+        ext_info.setdefault("home_id", HOME_ID)
+        ext_info.setdefault("away_id", AWAY_ID)
+        ext_info.setdefault("home_name", HOME_NAME)
+        ext_info.setdefault("away_name", AWAY_NAME)
+        ext_info.setdefault("home_color", HOME)
+        ext_info.setdefault("away_color", AWAY)
+        ext_info.setdefault("score", MATCH_SCORE)
+        ext_paths = build_extension_visuals(events, players, ext_info, OUT)
+        paths.extend(ext_paths)
+    except Exception as exc:
+        print(f"  ! tactical extensions skipped — {type(exc).__name__}: {exc}")
     events.attrs["match_date"] = match_info.get("date", "")
     paths = sorted({path.resolve() for path in paths}, key=lambda path: path.name)
     from football_analysis.visuals.visual_numbering import number_visuals
@@ -8914,13 +9004,14 @@ def generate_match_package(
     # this runs in a child process. That child is given LIGHT_COPY=0, which is
     # what stops this from recursing. A failure here never costs the package
     # that is already written.
-    # Normal renders always publish both themes.  The light child sets this to
-    # 0 so it does not recursively launch another child process.
-    if os.environ.get("MATCH_ANALYSIS_LIGHT_COPY", "1").strip().lower() not in {
+    # Light copy generation is disabled by default; opt in explicitly via
+    # MATCH_ANALYSIS_LIGHT_COPY=1 if a light package is ever needed.
+    if os.environ.get("MATCH_ANALYSIS_LIGHT_COPY", "0").strip().lower() not in {
         "0",
         "false",
         "no",
         "off",
+        "",
     }:
         # Release the dark render before the light one starts.
         #

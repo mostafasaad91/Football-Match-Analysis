@@ -44,8 +44,8 @@ def rebuild(folder: Path) -> None:
 
 
 def main(argv: list[str]) -> int:
-    dark_only = "--dark-only" in argv
-    argv = [a for a in argv if a != "--dark-only"]
+    dark_only = "--with-light" not in argv
+    argv = [a for a in argv if a not in {"--dark-only", "--with-light"}]
     if argv[:1] == ["--list"]:
         argv = [ln.strip() for ln in Path(argv[1]).read_text().splitlines() if ln.strip()]
     if argv[:1] == ["--one"]:
@@ -57,8 +57,7 @@ def main(argv: list[str]) -> int:
         folder = Path(arg.strip())
         started = time.time()
         env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
-        if dark_only:
-            env["MATCH_ANALYSIS_LIGHT_COPY"] = "0"
+        env["MATCH_ANALYSIS_LIGHT_COPY"] = "0" if dark_only else "1"
         done = subprocess.run(
             [sys.executable, str(Path(__file__)), "--one", str(folder)],
             cwd=ROOT,

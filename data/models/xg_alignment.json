@@ -1,30 +1,38 @@
 {
   "method": "opta_reference_fitted_v1",
   "reference": "Opta via FotMob shot maps",
-  "fitted_utc": "2026-11-10T13:04:16+00:00",
-  "shots": 17409,
-  "matches": 626,
+  "fitted_utc": "2026-12-21T11:24:35+00:00",
+  "shots": 25193,
+  "matches": 894,
   "terms": [
     "const",
     "logit",
     "big_chance",
     "log_angle",
     "from_corner",
-    "header",
+    "bc_header",
     "bc_dist",
+    "first_touch",
     "block_known",
-    "first_touch"
+    "header",
+    "angle",
+    "dist2",
+    "block_dist"
   ],
-  "rmse_vs_reference": 0.07434976106279763,
+  "rmse_vs_reference": 0.07276520183664208,
   "weights": {
-    "const": -0.3231195481398492,
-    "logit": 0.28795314320720045,
-    "big_chance": 0.33213056059333235,
-    "log_angle": 1.4284236904050598,
-    "from_corner": -0.4905996522970074,
-    "header": -0.49211413505289875,
-    "bc_dist": 1.7250849517723958,
-    "block_known": -0.23781352649034554,
-    "first_touch": -0.2063117208395539
+    "const": -0.8954741030833598,
+    "logit": 0.22860126275047793,
+    "big_chance": 0.2704639628617998,
+    "log_angle": 0.998845311601542,
+    "from_corner": -0.5061931681929498,
+    "bc_header": -0.09924155781781081,
+    "bc_dist": 1.998908822200459,
+    "first_touch": -0.2260052364546374,
+    "block_known": -0.41861653820189576,
+    "header": -0.49272689824202465,
+    "angle": 1.8113634146784476,
+    "dist2": -1.0385211055578185,
+    "block_dist": 0.6800148341554152
   }
 }

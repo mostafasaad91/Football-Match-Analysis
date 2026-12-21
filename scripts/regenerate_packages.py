@@ -177,7 +177,7 @@ def main() -> int:
             failed.append((out.name, _reason(dark)))
             print(f"{label}  FAILED  {_reason(dark)}")
             continue
-        if theme != "light":
+        if theme != "light" and "--with-light" in sys.argv:
             light = _run(
                 [
                     sys.executable,

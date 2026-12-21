@@ -1028,7 +1028,7 @@ def build_insight_visuals(events, players, info, out):
     _funnel_board(charts, p)
     routes = data["routes"]
     fig, axes = charts.figure(
-        "Box-entry routes and their next outcome",
+        "Entry Routes & Box-Entry Outcomes",
         "A shot must follow the entry in the same possession; multiple entries can precede one shot",
         columns=2,
     )
@@ -1281,7 +1281,7 @@ def build_insight_visuals(events, players, info, out):
     # Ten matches means at least twenty team observations, not ten points.
     if len(hist) >= 20:
         fig, axes = charts.figure(
-            "Territory and chances across the competition",
+            "Season Context: Territory vs. Chances",
             "Comparable metric version; one point per team-match, not the two teams of one fixture",
         )
         ax = axes[0]
@@ -1301,7 +1301,7 @@ def build_insight_visuals(events, players, info, out):
         valid = hist.dropna(subset=["ppda", "risk"])
         if len(valid) >= 20:
             fig, axes = charts.figure(
-                "Pressing frequency and danger after losses",
+                "Season Context: Pressing & Risk",
                 "Same competition and metric version | one point per team-match",
             )
             ax = axes[0]

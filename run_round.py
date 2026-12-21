@@ -278,17 +278,12 @@ def _took(child: dict) -> str:
     return took
 
 
-def run_one(url: str, round_name: str, dark_only: bool) -> tuple[bool, str]:
+def run_one(url: str, round_name: str, dark_only: bool = True) -> tuple[bool, str]:
     environment = dict(os.environ)
     environment["MATCH_ANALYSIS_URL"] = url
     environment["MATCH_ANALYSIS_ROUND"] = round_name
-    # The package builds the light copy unless told otherwise - the default in
-    # visual_redesign_full is "1". Writing "0" here turned it off for every
-    # fixture in a round, silently, because the flag looked like it was opting
-    # in to something rather than out of it. Only an explicit --dark-only says
-    # anything now; otherwise the pipeline's own default stands.
-    if dark_only:
-        environment["MATCH_ANALYSIS_LIGHT_COPY"] = "0"
+    # Light copy generation is disabled by default; pass --with-light to opt in.
+    environment["MATCH_ANALYSIS_LIGHT_COPY"] = "0" if dark_only else "1"
     # The pipeline prints Arabic, and text=True decodes with the console's
     # code page, which on Windows is cp1252. The reader thread then dies with
     # a UnicodeDecodeError and the child's output is lost - so a fixture that
@@ -422,7 +417,16 @@ def main() -> int:
     parser.add_argument("--url", action="append", help="One fixture URL; repeatable")
     parser.add_argument("--urls", action="append", help="A file holding fixture URLs; repeatable")
     parser.add_argument(
-        "--dark-only", action="store_true", help="Skip the light copy (it is built by default)"
+        "--dark-only",
+        action="store_true",
+        default=True,
+        help="Skip the light copy (default)",
+    )
+    parser.add_argument(
+        "--with-light",
+        action="store_false",
+        dest="dark_only",
+        help="Also build the light copy",
     )
     parser.add_argument(
         "--dry-run", action="store_true", help="List what would run, and where it would be shelved"

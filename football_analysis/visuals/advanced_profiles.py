@@ -670,6 +670,7 @@ def compact_profiles(charts, players, events):
     # overwritten. They are far apart -- twenty-three of twenty-six players in
     # one fixture, and 18 against 3 for a centre back who played out a lot --
     # so which one the label names is not a detail.
+    # Keep match_metrics line-breaking passes consistent with team boards.
     from football_analysis.metrics.match_metrics import line_breaking_passes
 
     people["line_breaking_passes"] = 0
@@ -682,6 +683,16 @@ def compact_profiles(charts, players, events):
                 people.loc[people.team_id.eq(tid), "line_breaking_passes"] = (
                     people.loc[people.team_id.eq(tid), "player"].map(counts).fillna(0)
                 )
+
+    # Render next-generation "The Player Dossier" cards (with Season Role Pool,
+    # xPass Δ, VAEP, Action Clock, Dual-Layer Pitch & Mini Phase Flow).
+    import os
+
+    if os.environ.get("PLAYER_CARD_STYLE", "dossier").lower() != "legacy":
+        from football_analysis.visuals.player_dossier import render_player_dossiers
+
+        render_player_dossiers(charts, people, events)
+        return
     # Eight wedges: four that belong to the role, four every outfielder is
     # asked the same question on.
     #

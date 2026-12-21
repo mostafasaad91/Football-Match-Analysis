@@ -5,6 +5,38 @@ GUIDES = [
     # file name, and "defensive_shape" was answered by "defensive_activity"'s
     # text about tackles, while three pages fell through to the generic line.
     (
+        "xpass_risk_reward",
+        "Each bubble plots a player's average pass difficulty (1 − xPass) against total positive threat added (+xT), sized by pass volume. The right panel ranks players by xPass Δ (actual minus expected completion rate).",
+    ),
+    (
+        "crosses_cutbacks",
+        "Attacking-half delivery map classifying every cross and cutback into Cutback, Low / Driven, Aerial, Early Cross, or Set-Piece. Thicker bright arrows completed or produced a shot within 6 seconds; bars count target box zones.",
+    ),
+    (
+        "carries_progression",
+        "Progressive ball carries inferred between consecutive live same-team events (≥5 m, ≤15 s), gold when entering the penalty area. Compare carry vs. pass progressive metres and top individual carriers on the right.",
+    ),
+    (
+        "pass_archetypes",
+        "Compares how each team distributes its passes across 8 K-Means spatial/directional archetypes (with Wide Cross and Set-Piece overrides). The right panel shows percentage-point differences between the two sides.",
+    ),
+    (
+        "counterpress_5s",
+        "Links every open-play ball loss (x ≥ 15) to the losing side's first defensive action or regain within 5 seconds. Green links won the ball back in ≤2.5s, gold in 2.5–5.0s, red marks a challenge/foul without regain.",
+    ),
+    (
+        "buildup_tempo",
+        "Plots each possession's forward build-up speed (m/s) against directness (forward m/pass), highlighting shot sequences with gold rings. The Sankey flows trace Origin → Phase → Outcome for both teams.",
+    ),
+    (
+        "set_piece_routines",
+        "Maps corners and attacking-half free kicks by delivery type (In-swinger, Out-swinger, Short, Delivered FK), target box zone, first contact won, and shots produced within 10 seconds.",
+    ),
+    (
+        "gk_distribution",
+        "Maps each goalkeeper's defensive/handling footprint (sweeps, claims, punches, pickups, saves) and pass distribution split into Short (<25m), Medium (25–45m), and Long (45m+) with xPass comparison.",
+    ),
+    (
         "defensive_shape",
         "Lines are a rolling median of five-minute windows: how high each side made its defensive actions, and how far apart its touches were spread up the pitch. Higher on the first panel is a higher block; lower on the second is a more compact team.",
     ),
