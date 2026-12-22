@@ -408,7 +408,7 @@ def test_the_article_caption_names_the_same_side(home, away, filename, owner):
 
 @pytest.mark.slow
 @pytest.mark.parametrize("shape", ["unnamed_scorers", "no_shots_one_side", "goalless"])
-def test_the_whole_package_builds_for_a_hostile_fixture(shape, tmp_path):
+def test_the_whole_package_builds_for_a_hostile_fixture(shape, tmp_path, capsys):
     """Everything above tests the prose. This tests the charts too.
 
     A paragraph that cannot name a scorer is a bad sentence; a chart that
@@ -419,6 +419,7 @@ def test_the_whole_package_builds_for_a_hostile_fixture(shape, tmp_path):
 
     events, xg, team_metrics, player_metrics, info, out = _shaped(shape)
     players = pd.read_csv(out / "players.csv")
+    from football_analysis.pipeline.match_sanity import check_goals_match_the_score
     from football_analysis.visuals.visual_redesign_full import generate_match_package
 
     target = tmp_path / shape
@@ -426,11 +427,18 @@ def test_the_whole_package_builds_for_a_hostile_fixture(shape, tmp_path):
     try:
         generate_match_package(events, players, xg, team_metrics, player_metrics, info, target)
         assert len(list(target.glob("*.png"))) > 40, shape
-        # The report and the article are not produced any more -- their prose
-        # was invented -- so their absence is the package being correct rather
-        # than the render having failed. The boards are what a package is.
-        assert not list(target.glob("*.pdf")), shape
-        assert not list(target.glob("*.docx")), shape
+        # The article and its two documents are part of a package again; a
+        # fixture that breaks one of them must not pass on its boards alone.
+        assert (target / "full_visual_redesign_real_data.pdf").stat().st_size > 0, shape
+        # Clearing one side's row in xg.csv leaves its goals in the events, and
+        # an article is refused for a match whose own files disagree. A base
+        # match in which that side did not score has nothing to disagree about.
+        refused = bool(check_goals_match_the_score(events, xg, info))
+        for name in ("match_article.md", "match_article.docx"):
+            size = (target / name).stat().st_size if (target / name).exists() else 0
+            assert (size == 0) == refused, (shape, name)
+        # The board-by-board report stands in for an article PDF that failed.
+        assert ("article PDF missing" in capsys.readouterr().out) == refused, shape
     finally:
         shutil.rmtree(target, ignore_errors=True)
 
