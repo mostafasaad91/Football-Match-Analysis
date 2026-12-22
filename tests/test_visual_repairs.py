@@ -723,3 +723,9 @@ def test_the_season_boards_tell_other_teams_from_a_side_in_grey():
     plt.close(fig)
     assert dots["Other teams"] == (3, 0), "hollow, and only the teams that did not play this match"
     assert dots["Ferencvaros · other matches"] == (1, 1)
+
+
+def test_the_game_state_caption_gives_the_rule_the_board_uses():
+    from football_analysis.visuals.visual_guide import guide
+
+    assert "possession starts" in guide("22_game_state_splits.png")

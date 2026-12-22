@@ -130,7 +130,7 @@ GUIDES = [
     ),
     (
         "game_state",
-        "The score at the time of each event defines the state. Compare output with the minutes spent level, leading or trailing, including added time.",
+        "The score when a possession starts defines its state. Compare output with the minutes spent level, leading or trailing, including added time.",
     ),
     (
         "player_sequence",
