@@ -787,24 +787,10 @@ def gk_actions_profile(events: pd.DataFrame, players: pd.DataFrame, team_id: Any
 # 7. Season Role Pool (from output/match_history.db)
 # ─────────────────────────────────────────────────────────────────────────────
 def _role_group_simple(raw_role: Any) -> str:
-    txt = str(raw_role or "").strip().lower()
-    if not txt or txt in ("nan", "sub", "none"):
-        return "Unknown"
-    if txt in ("gk",) or any(k in txt for k in ("gk", "goal")):
-        return "Goalkeeper"
-    if txt in ("dc", "dl", "dr", "cb", "lb", "rb", "lwb", "rwb", "dml", "dmr") or any(
-        k in txt for k in ("cb", "lb", "rb", "lwb", "rwb", "def", "back", "wb")
-    ):
-        return "Defender"
-    if txt in ("fw", "fwr", "fwl", "st", "cf", "lw", "rw", "amr", "aml") or any(
-        k in txt for k in ("fw", "st", "cf", "lw", "rw", "att", "forw", "striker", "wing")
-    ):
-        return "Forward"
-    if txt in ("dm", "dmc", "mc", "cm", "mr", "ml", "am", "amc", "lm", "rm") or any(
-        k in txt for k in ("dm", "cm", "am", "lm", "rm", "mid")
-    ):
-        return "Midfielder"
-    return "Unknown"
+    """The group the match boards file a role under, for the season pool beside them."""
+    from football_analysis.visuals.insight_visuals import role_group
+
+    return role_group(raw_role)
 
 
 @lru_cache(maxsize=16)

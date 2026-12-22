@@ -141,3 +141,10 @@ def test_the_red_card_sentence_agrees_with_the_numbers_it_prints():
 def test_a_side_that_drew_is_not_said_to_have_been_chasing():
     assert "chasing" not in _sent_off(before=(0.4, 1.0), after=(0.9, 0.3))
     assert "chasing" in _sent_off(before=(0.4, 1.0), after=(0.9, 0.3), winner="away")
+
+
+@pytest.mark.parametrize("role", ["DML", "DMR", "DMC", "DC", "AML", "FWL", "SS", "GK", "Sub", None])
+def test_a_role_belongs_to_one_group_everywhere(role):
+    from football_analysis.visuals.insight_visuals import role_group
+
+    assert ae._role_group_simple(role) == role_group(role)
