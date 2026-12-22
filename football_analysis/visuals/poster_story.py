@@ -838,7 +838,7 @@ class Story:
                         )
                     )
                     if share >= 0.14:
-                        fig.text(
+                        text = fig.text(
                             left + width / 2,
                             my + 0.013,
                             f"{label} {share:.0%}",
@@ -848,6 +848,13 @@ class Story:
                             fontweight="bold",
                             color="#111111" if _light(colour) else "white",
                         )
+                        # A long name ran over the next part and off the end of the bar.
+                        name = label.removesuffix(" win")
+                        for shorter, size in ((name, 10), (name, 8), ("", 10)):
+                            if text.get_window_extent().width <= 0.94 * width * fig.bbox.width:
+                                break
+                            text.set_text(f"{shorter} {share:.0%}".strip())
+                            text.set_fontsize(size)
                     left += width
             elif len(table):
                 top = table.head(3)

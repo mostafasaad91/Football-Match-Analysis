@@ -652,3 +652,55 @@ def test_story_slide4_labels_clear_other_discs_and_have_leaders(monkeypatch, tmp
                 assert (dx - nx) ** 2 + (dy - ny) ** 2 >= r**2, label.get_text()
     finally:
         plt.close(fig)
+
+
+def test_story_slide5_keeps_each_label_inside_its_part_of_the_bar(monkeypatch, tmp_path):
+    from football_analysis.visuals import poster_story as ps
+
+    info = {
+        "home_id": 1,
+        "away_id": 2,
+        "home_name": "Bournemouth",
+        "away_name": "Nottingham Forest",
+    }
+    story = ps.Story(
+        _rows({"type": "Pass"}),
+        pd.DataFrame(),
+        info,
+        tmp_path,
+        "#D8261C",
+        "#EFB017",
+        "2-0",
+        "Cup",
+        "2026-01-01",
+    )
+    kept = {}
+    monkeypatch.setattr(story, "save", lambda fig, name: kept.setdefault("fig", fig))
+    situations = ("Open play", "Counter", "Corner", "Free kick", "Throw-in", "Penalty")
+    side = {
+        "xg_by_situation": {name: {"xG": 0.0} for name in situations},
+        "set_pieces": {
+            "set_piece_xg": 0.0,
+            "set_piece_goals": 0,
+            "set_piece_shots": 0,
+            "corners": 0,
+        },
+    }
+    extras = {
+        "home": side,
+        "away": side,
+        "expected_points": {"home_win": 0.57, "draw": 0.20, "away_win": 0.23},
+        "game_control": {"home": 80, "level": 5, "away": 15},
+    }
+    lines = ["Bournemouth deserved it.", "Bournemouth were the likelier winner."]
+    story.takeaways(lines, extras, pd.DataFrame())
+    fig = kept["fig"]
+    parts = [p.get_window_extent() for p in fig.artists if type(p) is plt.Rectangle]
+    labels = [t for t in fig.texts if t.get_text().endswith("%")]
+    spans = {t.get_text(): t.get_window_extent() for t in labels}
+    plt.close(fig)
+    assert len(spans) == 5, "every part of 14% or more says its share"
+    for text, box in spans.items():
+        assert any(p.x0 <= box.x0 and box.x1 <= p.x1 and p.y0 <= box.y0 <= p.y1 for p in parts), (
+            text
+        )
