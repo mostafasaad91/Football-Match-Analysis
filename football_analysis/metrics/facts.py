@@ -34,7 +34,7 @@ _FINGERPRINT_COLUMNS = ("event_id", "minute", "second", "team_id", "type", "outc
 
 # What a revision by the provider can also change. Kept apart from the columns
 # above, because every facts.json already written holds the hash of those.
-_DETAIL_COLUMNS = ("end_x", "end_y", "player_id", "is_own_goal", "period_code", "qualifiers")
+_DETAIL_COLUMNS = ("end_x", "end_y", "player_id", "is_own_goal", "period_code", "qualifier_names")
 
 
 def events_sha1(events: pd.DataFrame, columns: tuple[str, ...] = _FINGERPRINT_COLUMNS) -> str:

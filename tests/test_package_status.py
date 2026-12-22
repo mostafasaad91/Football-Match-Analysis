@@ -204,3 +204,9 @@ def test_a_package_without_its_manifest_or_its_facts_is_incomplete(tmp_path):
     (folder / "package_manifest.json").unlink()
     status, found = verify_structural.check(folder, frozenset())
     assert status == "INCOMPLETE" and "package_manifest.json" in [p.artefact for p in found]
+
+
+def test_a_revised_qualifier_changes_the_events_record():
+    events = pd.DataFrame({"event_id": [1], "qualifier_names": ["[]"]})
+    corner = events.assign(qualifier_names="['CornerTaken']")
+    assert events_record(corner)["detail"] != events_record(events)["detail"]
