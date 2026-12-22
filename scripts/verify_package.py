@@ -64,7 +64,12 @@ def _sentence(body: str, *needles: str) -> str:
     return ""
 
 
-def verify(folder: Path) -> Report:
+def _quotes(body: str, figure: str) -> bool:
+    """``figure`` stands in the text as a whole number: 5.4 is not found in 15.4 or 5.43."""
+    return re.search(rf"(?<![\d.]){re.escape(figure)}(?!\.?\d)", body) is not None
+
+
+def verify(folder: Path, removed: frozenset[str] = frozenset()) -> Report:
     from football_analysis.metrics.expected_threat import rescore
     from football_analysis.metrics.match_extras import match_extras
     from football_analysis.metrics.match_metrics import (
@@ -144,10 +149,10 @@ def verify(folder: Path) -> Report:
         name = name_of[tid]
         pos = round(float(tm[side]["possession_share"]))
         if re.search(r"\d% of the ball|\d% of possession(?! regains)", body):
-            rep.check(f"possession {name}", f"{pos}%" in body, f"{pos}%")
+            rep.check(f"possession {name}", _quotes(body, f"{pos}%"), f"{pos}%")
         ppda = calculate_ppda(events, tid, oid)["ppda"]
         if ppda:
-            rep.check(f"PPDA {name}", f"{ppda:.1f}" in body, f"{ppda:.1f}")
+            rep.check(f"PPDA {name}", _quotes(body, f"{ppda:.1f}"), f"{ppda:.1f}")
 
     # ---- Box entries: board count, article, halves ---------------------------
     for side, tid in (("home", HID), ("away", AID)):
@@ -366,6 +371,8 @@ def verify(folder: Path) -> Report:
 
     # ---- The PDF carries the article -----------------------------------------
     pdf = folder / "full_visual_redesign_real_data.pdf"
+    if pdf.name in removed and not pdf.exists():
+        return rep
     try:
         import fitz
 
@@ -510,14 +517,20 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--all", metavar="ROOT")
     parser.add_argument("--json", metavar="FILE")
     parser.add_argument("--light", action="store_true", help="include light/ copies")
+    parser.add_argument("--removed", metavar="FILE", help="record of files removed on purpose")
     args = parser.parse_args(argv)
     folders = [Path(p) for p in args.paths]
     if args.all:
         folders += [p for p in packages(Path(args.all)) if args.light or p.name != "light"]
+    removals = {}
+    if args.removed:
+        from football_analysis.verify.structural import load_removed
+
+        removals = load_removed(args.removed)
     results, bad = [], 0
     for folder in folders:
         try:
-            rep = verify(folder)
+            rep = verify(folder, removals.get(folder.resolve(), frozenset()))
         except Exception:  # noqa: BLE001
             rep = Report(
                 str(folder),
