@@ -98,6 +98,9 @@ def _write_package(folder: Path, *, with_facts: bool = True, with_printed: bool 
             "players": {},
         }
         (folder / "facts.json").write_text(json.dumps(facts), encoding="utf-8")
+        # The builder writes both files; one without the other is an incomplete package.
+        manifest = json.dumps({"outputs": [], "inputs": {}})
+        (folder / "package_manifest.json").write_text(manifest, encoding="utf-8")
     artefacts = [b[0] for b in BOARDS] + [b[0] for b in BOTH_SIDES]
     for name in artefacts:
         if name.endswith(".png"):
