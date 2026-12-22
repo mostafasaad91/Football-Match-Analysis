@@ -169,7 +169,6 @@ def enrich_team_store_frame(
                 row["average_age"] = age
 
         goals_for = away_goals if side == "away" else home_goals if side == "home" else None
-        goals_against = home_goals if side == "away" else away_goals if side == "home" else None
         if row.get("xG") is not None and row.get("xG_against") is not None:
             row["xG_difference"] = round(float(row["xG"]) - float(row["xG_against"]), 3)
         if row.get("npxG") is not None and row.get("npxG_against") is not None:
