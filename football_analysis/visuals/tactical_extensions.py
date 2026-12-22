@@ -1375,18 +1375,19 @@ def plot_gk_distribution(
                     [r.x], [r.y], s=68, marker=m, color=c, edgecolor=pal["bg"], lw=0.8, zorder=6
                 )
 
-        if np.isfinite(prof.get("avg_dist_m", np.nan)):
-            avg_x = prof["avg_dist_m"] / 1.05
-            ax.axvline(avg_x, color=pal["coral"], lw=1.3, ls=":", alpha=0.85, zorder=5)
-            ax.text(
-                avg_x + 1.0,
-                96,
-                f"avg {prof['avg_dist_m']:.1f}m",
-                color=pal["coral"],
-                fontsize=7.6,
-                weight="bold",
-                va="top",
-            )
+        if np.isfinite(prof.get("avg_dist_m", np.nan)) and not k_act.empty:
+            avg_x = float(pd.to_numeric(k_act["x"], errors="coerce").dropna().mean())
+            if np.isfinite(avg_x):
+                ax.axvline(avg_x, color=pal["coral"], lw=1.3, ls=":", alpha=0.85, zorder=5)
+                ax.text(
+                    avg_x + 1.0,
+                    96,
+                    f"avg {prof['avg_dist_m']:.1f}m",
+                    color=pal["coral"],
+                    fontsize=7.6,
+                    weight="bold",
+                    va="top",
+                )
 
         n_att = len(k_pass)
         n_ok = int(k_pass["actual"].sum()) if n_att else 0

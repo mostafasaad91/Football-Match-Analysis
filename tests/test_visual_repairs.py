@@ -328,3 +328,43 @@ def test_f17_carries_progression_uses_canonical_progressive_pass_mask(monkeypatc
         assert pass_bars[0].get_width() == pytest.approx(12.6)
     finally:
         plt.close(fig)
+
+
+def test_f18_gk_distribution_line_sits_at_mean_action_x(monkeypatch, tmp_path):
+    info = _configure(tmp_path)
+    events = _rows(
+        {
+            "team_id": 1,
+            "player": "Keeper",
+            "type": "KeeperSweeper",
+            "x": 10.0,
+            "y": 90.0,
+        }
+    )
+    players = pd.DataFrame(
+        [{"team_id": 1, "player": "Keeper", "role": "Goalkeeper", "minutes": 90}]
+    )
+    captured = {}
+
+    def fake_save(fig, out_dir, filename, pal):
+        captured["fig"] = fig
+        return tmp_path / filename
+
+    monkeypatch.setattr(te, "_save", fake_save)
+    te.plot_gk_distribution(events, players, info, tmp_path)
+    fig = captured["fig"]
+    try:
+        dotted = [
+            line
+            for ax in fig.axes
+            for line in ax.lines
+            if line.get_linestyle() == ":"
+            and mcolors.to_hex(line.get_color()).lower() == "#fb7185"
+            and line.get_xdata()[0] == line.get_xdata()[1]
+        ]
+        assert len(dotted) == 1
+        assert dotted[0].get_xdata()[0] == pytest.approx(10.0)
+        texts = [t.get_text() for ax in fig.axes for t in ax.texts]
+        assert "avg 29.2m" in texts
+    finally:
+        plt.close(fig)
