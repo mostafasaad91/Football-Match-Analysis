@@ -56,17 +56,22 @@ from football_analysis.visuals.visualization_components import (
 from football_analysis.visuals import visual_redesign_preview as base
 from football_analysis.visuals.typography import display
 from football_analysis.metrics.match_metrics import (
+    BOX_X,
+    FINAL_THIRD_X,
     LABEL_BALL_WINNING,
     ball_won_events,
     defensive_height_m,
     advanced_metrics_frames,
     defensive_line_height,
     duel_map,
+    elapsed_match_seconds,
+    event_period_order,
     goalkeeper_distribution,
     goalkeeper_shot_stopping,
     line_breaking_passes,
     network_centrality,
     pass_length_profile,
+    play_order,
     average_positions as team_average_positions,
     field_tilt_timeline,
     goal_origin_chains,
@@ -1183,7 +1188,8 @@ def goals_breakdown(events):
     ax.set_yticks([0.75, -0.75])
     ax.set_yticklabels([HOME_NAME, AWAY_NAME], fontsize=11)
     ax.set_xlabel("Match minute")
-    ordered = events.sort_values(["minute", "second", "event_id"], kind="stable").copy()
+    ordered = play_order(events).copy()
+    ordered["_period_ord"] = event_period_order(ordered)
     ordered["_clock"] = pd.to_numeric(ordered["minute"], errors="coerce").fillna(
         0
     ) * 60 + pd.to_numeric(ordered["second"], errors="coerce").fillna(0)
@@ -1196,6 +1202,7 @@ def goals_breakdown(events):
         key_pass = as_bool(ordered.get("is_key_pass", pd.Series(False, index=ordered.index)))
         candidates = ordered[
             ordered["team_id"].eq(goal["team_id"])
+            & ordered["_period_ord"].eq(int(goal["_period_ord"]))
             & ordered["type"].astype(str).eq("Pass")
             & ordered["outcome"].astype(str).str.lower().eq("successful")
             & key_pass
@@ -1204,7 +1211,7 @@ def goals_breakdown(events):
         ]
         return str(candidates.iloc[-1]["player"]) if not candidates.empty else "UNASSISTED"
 
-    goals = ordered.loc[goals.index].sort_values(["minute", "second"], kind="stable").copy()
+    goals = play_order(ordered.loc[goals.index]).copy()
     # An own goal is logged on the scorer's own team_id; it belongs on the
     # opponent's side of this timeline.
     goals["_credited_team"] = base.credited_team(goals)
@@ -2408,9 +2415,19 @@ def gk_saves(events, xg, players):
         "Every shot faced, plotted where it crossed the goal line · colour = outcome · shape = body part · marker size = xG",
     )
 
+    is_pso = pd.Series(False, index=events.index, dtype=bool)
+    if "is_penalty_shootout" in events.columns:
+        is_pso |= as_bool(events["is_penalty_shootout"])
+    if "period_code" in events.columns:
+        is_pso |= (
+            events["period_code"]
+            .astype(str)
+            .str.strip()
+            .str.lower()
+            .isin(("pso", "penaltyshootout"))
+        )
+    events = events[~is_pso]
     shots = events[as_bool(events["is_shot"])].copy()
-    if "is_penalty_shootout" in shots.columns:
-        shots = shots[~as_bool(shots["is_penalty_shootout"])]
     shots["xG"] = pd.to_numeric(shots["xG"], errors="coerce").fillna(0).clip(lower=0)
     # Which goal a shot was heading for is the credited team's opponent's goal,
     # not the striker's opponent's. An own goal is logged on the scorer's own
@@ -2672,8 +2689,10 @@ def zone14(events, team_id, number):
     successful = team["outcome"].astype(str).str.lower().eq("successful")
     zone = (
         successful
-        & pd.to_numeric(team["end_x"], errors="coerce").between(70, 83)
-        & pd.to_numeric(team["end_y"], errors="coerce").between(35, 65)
+        & pd.to_numeric(team["end_x"], errors="coerce").between(
+            FINAL_THIRD_X, BOX_X, inclusive="left"
+        )
+        & pd.to_numeric(team["end_y"], errors="coerce").between(36.8, 63.2)
     )
     actions = team[zone].dropna(subset=["x", "y", "end_x", "end_y"])
     final_third = team[successful & (pd.to_numeric(team["end_x"], errors="coerce") >= 66.7)].copy()
@@ -2732,8 +2751,8 @@ def zone14(events, team_id, number):
             bbox=dict(boxstyle="round,pad=0.28", fc=PANEL, ec=color, lw=1.15, alpha=0.97),
             zorder=6,
         )
-    zx1, zy1 = attack_xy([70], [35])
-    zx2, zy2 = attack_xy([83], [65])
+    zx1, zy1 = attack_xy([FINAL_THIRD_X], [36.8])
+    zx2, zy2 = attack_xy([BOX_X], [63.2])
     pitch.add_patch(
         Rectangle(
             (min(zx1[0], zx2[0]), min(zy1[0], zy2[0])),
@@ -5363,17 +5382,19 @@ def _momentum_rolling(events, column, mask, window=8.0, step=0.25):
     every point is the same length of football measured from where it actually
     happened.
     """
-    frame = events[mask].copy()
-    frame["minute"] = pd.to_numeric(frame.get("minute"), errors="coerce")
+    elapsed = elapsed_match_seconds(events) / 60.0
+    frame = events.assign(elapsed_min=elapsed)[mask].copy()
     frame[column] = pd.to_numeric(frame.get(column), errors="coerce").fillna(0.0)
-    frame = frame.dropna(subset=["minute"])
-    last = float(pd.to_numeric(events.get("minute"), errors="coerce").max() or 90.0)
+    frame = frame.dropna(subset=["elapsed_min"])
+    last = float(elapsed.max()) if len(elapsed) else 90.0
+    if not np.isfinite(last) or last <= 0:
+        last = 90.0
     grid = np.arange(0.0, last + step, step)
     series = {}
     for team_id in (HOME_ID, AWAY_ID):
         side = frame[frame["team_id"].eq(team_id)]
         totals = np.zeros_like(grid)
-        for minute, value in zip(side["minute"].to_numpy(), side[column].to_numpy()):
+        for minute, value in zip(side["elapsed_min"].to_numpy(), side[column].to_numpy()):
             totals += np.clip(1.0 - np.abs(grid - minute) / (window / 2.0), 0, None) * float(value)
         series[team_id] = totals
     return grid, series[HOME_ID], series[AWAY_ID], last
@@ -5455,7 +5476,25 @@ def momentum(events):
     close match -- which a solid fill could not tell from a rout -- reads as
     slivers either side of the middle.
     """
-    threat = pd.to_numeric(events.get("xT"), errors="coerce").fillna(0.0)
+    elapsed = elapsed_match_seconds(events) / 60.0
+    order = event_period_order(events)
+    raw_min = pd.to_numeric(events.get("minute"), errors="coerce").fillna(0.0) + (
+        pd.to_numeric(events.get("second", 0.0), errors="coerce").fillna(0.0).clip(0.0, 59.999)
+        / 60.0
+    )
+    if order.eq(2).any():
+        p2_mask = order.eq(2)
+        p2_shift = float((elapsed[p2_mask] - raw_min[p2_mask]).min())
+        ht_x = 45.0 + p2_shift
+    elif "period_code" in events.columns and order.eq(1).any():
+        p2_shift = max(0.0, float(elapsed[order.eq(1)].max()) - 45.0)
+        ht_x = 45.0 + p2_shift
+    else:
+        p2_shift = 0.0
+        ht_x = 45.0
+    work = events.assign(elapsed_min=elapsed, _period_ord=order)
+
+    threat = pd.to_numeric(work.get("xT"), errors="coerce").fillna(0.0)
     grid, home, away, last = _momentum_rolling(events, "xT", threat > 0)
     if not len(grid) or float(np.max(home) + np.max(away)) <= 0:
         fig, ax = base.page("Match Momentum", "No recorded movement to measure")
@@ -5471,27 +5510,27 @@ def momentum(events):
     share = np.divide(slow_home, pair, out=np.full_like(slow_home, 0.5), where=pair > 0)
     runs = _momentum_spells(grid, share - float(share.mean()), last)
 
-    is_shot = events.get("is_shot", pd.Series(False, index=events.index))
+    is_shot = work.get("is_shot", pd.Series(False, index=work.index))
     is_own = (
-        events.get("is_own_goal", pd.Series(False, index=events.index))
+        work.get("is_own_goal", pd.Series(False, index=work.index))
         .astype(str)
         .str.lower()
         .isin(("true", "1"))
     )
     is_pso = (
-        events.get("is_penalty_shootout", pd.Series(False, index=events.index))
+        work.get("is_penalty_shootout", pd.Series(False, index=work.index))
         .astype(str)
         .str.lower()
         .isin(("true", "1"))
     )
-    shots = events[is_shot.astype(str).str.lower().isin(("true", "1")) & ~is_own & ~is_pso].copy()
+    shots = work[is_shot.astype(str).str.lower().isin(("true", "1")) & ~is_own & ~is_pso].copy()
     shots["minute"] = pd.to_numeric(shots.get("minute"), errors="coerce")
     shots["xG"] = pd.to_numeric(shots.get("xG"), errors="coerce").fillna(0.0)
 
-    is_goal = events.get("is_goal", pd.Series(False, index=events.index))
-    goals = events[is_goal.astype(str).str.lower().isin(("true", "1")) & ~is_pso].copy()
+    is_goal = work.get("is_goal", pd.Series(False, index=work.index))
+    goals = work[is_goal.astype(str).str.lower().isin(("true", "1")) & ~is_pso].copy()
     goals["minute"] = pd.to_numeric(goals.get("minute"), errors="coerce")
-    goals = goals.dropna(subset=["minute"])
+    goals = goals.dropna(subset=["minute", "elapsed_min"])
 
     home_colour = _team_mark_color(HOME_ID)
     away_colour = _team_mark_color(AWAY_ID)
@@ -5525,8 +5564,8 @@ def momentum(events):
     ax.plot(grid, home, color=home_colour, lw=1.2, zorder=4)
     ax.plot(grid, -away, color=away_colour, lw=1.2, zorder=4)
     ax.axhline(0, color=TEXT, lw=1.2, alpha=0.75, zorder=5)
-    ax.axvline(45, color=MUTED, lw=0.9, ls=(0, (3, 4)), zorder=2)
-    ax.text(45.5, top * 0.95, "HT", color=MUTED, fontsize=7.5, va="top")
+    ax.axvline(ht_x, color=MUTED, lw=0.9, ls=(0, (3, 4)), zorder=2)
+    ax.text(ht_x + 0.5, top * 0.95, "HT", color=MUTED, fontsize=7.5, va="top")
     ax.grid(axis="y", color=GRID, lw=0.7, alpha=0.55, zorder=0)
     # Round steps, not the limit split in four: the axis read 4.1 / 2.0 / 0.0.
     step = 0.5 if top <= 2.5 else (1.0 if top <= 6 else 2.0)
@@ -5564,16 +5603,15 @@ def momentum(events):
 
     for row in goals.itertuples():
         colour = home_colour if row.team_id == HOME_ID else away_colour
-        y = float(np.interp(row.minute, grid, home if row.team_id == HOME_ID else -away))
-        ax.scatter(
-            [row.minute], [y], s=95, marker="o", color=colour, edgecolor=BG, lw=1.8, zorder=7
-        )
+        gx = float(row.elapsed_min)
+        y = float(np.interp(gx, grid, home if row.team_id == HOME_ID else -away))
+        ax.scatter([gx], [y], s=95, marker="o", color=colour, edgecolor=BG, lw=1.8, zorder=7)
         # An early goal's label, centred on its dot, sat on the team names
         # printed in the corners: push those to the right of the dot.
-        early = row.minute < 12
+        early = gx < 12
         ax.annotate(
             f"{_surname(str(row.player))} {int(row.minute)}'",
-            (row.minute, y),
+            (gx, y),
             textcoords="offset points",
             xytext=(10 if early else 0, 15 if y >= 0 else -21),
             ha="left" if early else "center",
@@ -5586,14 +5624,14 @@ def momentum(events):
     # Sendings-off and substitutions on the same clock: a surge after a red
     # card or a double change is the first thing a reader asks about, and the
     # curve gave no way to see either.
-    kinds = events.get("type", pd.Series("", index=events.index)).astype(str)
-    q = events.get("qualifier_names", pd.Series("", index=events.index)).astype(str)
-    reds = events[
+    kinds = work.get("type", pd.Series("", index=work.index)).astype(str)
+    q = work.get("qualifier_names", pd.Series("", index=work.index)).astype(str)
+    reds = work[
         kinds.eq("Card")
         & (q.str.contains("SecondYellow") | q.str.contains(r"['\"]Red['\"]", regex=True))
-    ]
+    ].dropna(subset=["elapsed_min"])
     for row in reds.itertuples():
-        minute = float(row.minute)
+        minute = float(row.elapsed_min)
         home_side = row.team_id == HOME_ID
         ax.axvline(minute, color="#EF4444", lw=1.3, ls=(0, (4, 3)), alpha=0.9, zorder=6)
         ax.text(
@@ -5606,12 +5644,15 @@ def momentum(events):
             va="center",
             zorder=9,
         )
-    subs = events[kinds.eq("SubstitutionOn")]
-    for minute, cluster in subs.groupby(subs["minute"].astype(float)):
+    subs = work[kinds.eq("SubstitutionOn")].copy()
+    subs["minute"] = pd.to_numeric(subs.get("minute"), errors="coerce")
+    subs = subs.dropna(subset=["minute", "elapsed_min"])
+    for (_period, _minute), cluster in subs.groupby(["_period_ord", "minute"]):
+        sx = float(cluster["elapsed_min"].iloc[0])
         for tid, part in cluster.groupby("team_id"):
             home_side = tid == HOME_ID
             ax.scatter(
-                [minute],
+                [sx],
                 [top * (0.97 if home_side else -0.97)],
                 marker="v" if home_side else "^",
                 s=34,
@@ -5622,7 +5663,7 @@ def momentum(events):
             )
             if len(part) > 1:
                 ax.text(
-                    minute + 0.7,
+                    sx + 0.7,
                     top * (0.97 if home_side else -0.97),
                     f"×{len(part)}",
                     color=MUTED,
@@ -5652,7 +5693,7 @@ def momentum(events):
         away_threat = float(slow_away[window].sum()) if window.any() else 0.0
         both = home_threat + away_threat
         held = home_threat / both if both else 0.5
-        segment = shots[(shots["minute"] >= lo) & (shots["minute"] < hi)]
+        segment = shots[(shots["elapsed_min"] >= lo) & (shots["elapsed_min"] < hi)]
         home_xg = float(segment.loc[segment["team_id"].eq(HOME_ID), "xG"].sum())
         away_xg = float(segment.loc[segment["team_id"].eq(AWAY_ID), "xG"].sum())
 
@@ -5666,7 +5707,9 @@ def momentum(events):
         )
         band.plot([hi, hi], [0, 1], color=BG, lw=1.4, zorder=6)
 
-        span = f"{int(round(lo))}–{int(round(hi))}'"
+        lo_lbl = int(round(lo - p2_shift)) if lo > ht_x else int(round(lo))
+        hi_lbl = int(round(hi - p2_shift)) if hi > ht_x else int(round(hi))
+        span = f"{lo_lbl}–{hi_lbl}'"
         split = f"{100 * held:.0f} / {100 * (1 - held):.0f}"
         figures = f"{home_xg:.2f} – {away_xg:.2f} xG"
         if (hi - lo) >= 11.0:
@@ -5743,9 +5786,11 @@ def momentum(events):
         va="center",
         ha="right",
     )
-    ticks = [t for t in (0, 15, 30, 45, 60, 75, 90) if t <= last]
-    band.set_xticks(ticks)
-    band.set_xticklabels([str(t) for t in ticks], fontsize=8)
+    tick_pairs = [(float(t), str(t)) for t in (0, 15, 30, 45) if t <= last] + [
+        (t + p2_shift, str(t)) for t in (60, 75, 90) if t + p2_shift <= last
+    ]
+    band.set_xticks([pos for pos, _ in tick_pairs])
+    band.set_xticklabels([lbl for _, lbl in tick_pairs], fontsize=8)
     band.tick_params(colors=MUTED, labelsize=8, pad=44)
     band.set_xlabel("Match minute", fontsize=9, color=MUTED, labelpad=16)
     return save(fig, "35_match_momentum.png")
@@ -8052,7 +8097,7 @@ def goal_origins(events):
 
     annotated, possessions = build_possessions(events)
     goals = annotated[as_bool(annotated["is_goal"]) & ~as_bool(annotated["is_own_goal"])]
-    goals = goals.dropna(subset=["possession_id"]).sort_values(["minute", "second"], kind="stable")
+    goals = play_order(goals.dropna(subset=["possession_id"]))
 
     count = len(chains)
     # Rows as even as the count allows: six goals in fours left two empty

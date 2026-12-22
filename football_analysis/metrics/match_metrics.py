@@ -3309,11 +3309,8 @@ def goal_origin_chains(events: pd.DataFrame, home_id: Any, away_id: Any) -> pd.D
                 "started_from": str(possession.start_reason),
             }
         )
-    return (
-        pd.DataFrame(rows, columns=columns)
-        .sort_values("minute", kind="stable")
-        .reset_index(drop=True)
-    )
+    # Already in play order; sorting by minute would mix the two halves' 45-49.
+    return pd.DataFrame(rows, columns=columns)
 
 
 def substitution_impact(events: pd.DataFrame, home_id: Any, away_id: Any) -> pd.DataFrame:

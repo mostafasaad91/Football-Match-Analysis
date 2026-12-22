@@ -31,7 +31,7 @@ THIRD = 100.0 / 3.0
 FINAL_THIRD = 2 * THIRD
 BOX_X = 83.0
 BOX_Y = (21.1, 78.9)
-ZONE14 = ((FINAL_THIRD, 83.3), (THIRD, 2 * THIRD))
+ZONE14 = ((66.7, 83.0), (36.8, 63.2))
 
 DEFENSIVE_ACTIONS = (
     "Tackle",

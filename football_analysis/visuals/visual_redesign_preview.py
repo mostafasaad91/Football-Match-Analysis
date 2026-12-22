@@ -37,6 +37,7 @@ from football_analysis.visuals.visualization_components import (
 from football_analysis.metrics.match_metrics import (
     advanced_metrics_frames,
     high_regain_events,
+    play_order,
     progressive_pass_mask,
     team_post_shot_xg,
     touch_mask,
@@ -898,11 +899,9 @@ def xg_flow(events: pd.DataFrame) -> Path:
     )
     home_total = float(totals.get(HOME_ID, 0.0))
     away_total = float(totals.get(AWAY_ID, 0.0))
-    match_goals = (
+    match_goals = play_order(
         shots[_bool(shots.get("is_goal", pd.Series(False, index=shots.index)))]
-        .sort_values(["minute", "second"])
-        .copy()
-    )
+    ).copy()
     # Own goals count for the opponent, so the scoreline, the match-state band
     # and the timeline all read from the credited team rather than team_id.
     match_goals["_credited_team"] = credited_team(match_goals)

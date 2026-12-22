@@ -209,25 +209,39 @@ def _action_clock(
         else np.array([])
     )
     v_vals = p_vaep["vaep"].to_numpy() if not p_vaep.empty else np.array([])
+    v_pc = (
+        p_vaep["period_code"].astype(str).str.lower().to_numpy()
+        if (not p_vaep.empty and "period_code" in p_vaep.columns)
+        else None
+    )
 
     for lo, hi, _lbl in bins:
         if lo == 30:
             # include 45' first-half stoppage time in 30-45'
             mask = (mins >= lo) & (mins < 45.01)
+            vm = (v_mins >= lo) & (v_mins < 45.01) if len(v_mins) else None
             if "period_code" in p_ev.columns:
                 pc = p_ev["period_code"].astype(str).str.lower().to_numpy()
                 mask = ((mins >= lo) & (mins < 45.0)) | ((mins >= 45.0) & (pc == "1h"))
+            if v_pc is not None:
+                vm = ((v_mins >= lo) & (v_mins < 45.0)) | ((v_mins >= 45.0) & (v_pc == "1h"))
         elif lo == 45:
             if "period_code" in p_ev.columns:
                 pc = p_ev["period_code"].astype(str).str.lower().to_numpy()
                 mask = (mins >= 45.0) & (mins < 60.0) & (pc != "1h")
             else:
                 mask = (mins >= 45.0) & (mins < 60.0)
+            if v_pc is not None:
+                vm = (v_mins >= 45.0) & (v_mins < 60.0) & (v_pc != "1h")
+            elif len(v_mins):
+                vm = (v_mins >= 45.0) & (v_mins < 60.0)
+            else:
+                vm = None
         else:
             mask = (mins >= lo) & (mins < hi)
+            vm = (v_mins >= lo) & (v_mins < hi) if len(v_mins) else None
         t_counts.append(int(mask.sum()))
-        if len(v_mins):
-            vm = (v_mins >= lo) & (v_mins < hi)
+        if vm is not None:
             v_sums.append(float(v_vals[vm].sum()))
         else:
             v_sums.append(0.0)
@@ -642,8 +656,11 @@ def _mini_phase_flow(ax, p_ev: pd.DataFrame, pal: dict[str, Any], team_col: str)
         ),
     )
     out = valid.get("outcome", pd.Series("", index=valid.index)).astype(str).str.lower()
+    non_goal_shots = types.isin({"SavedShot", "MissedShots", "BlockedShot", "ShotOnPost"})
     valid["res_col"] = np.where(
-        types == "Goal", "Goal", np.where(out == "successful", "Retained", "Lost")
+        types == "Goal",
+        "Goal",
+        np.where((out == "successful") & ~non_goal_shots, "Retained", "Lost"),
     )
 
     total = max(len(valid), 1)
@@ -759,7 +776,7 @@ def _mini_phase_flow(ax, p_ev: pd.DataFrame, pal: dict[str, Any], team_col: str)
                     zorder=3,
                 )
             )
-            lbl_txt = f"Duel\n{v}" if k == "Other" else f"{k}\n{v}"
+            lbl_txt = f"{k}\n{v}"
             ax.text(
                 x + dx,
                 y + h / 2.0,
@@ -941,6 +958,17 @@ def render_player_dossiers(charts, people: pd.DataFrame, events: pd.DataFrame) -
         from football_analysis.metrics import vaep as vaep_mod
 
         vaep_actions = vaep_mod.action_values(events)
+        if (
+            not vaep_actions.empty
+            and "period_code" not in vaep_actions.columns
+            and "period_code" in events.columns
+            and "event_index" in vaep_actions.columns
+            and events.index.is_unique
+        ):
+            vaep_actions = vaep_actions.copy()
+            vaep_actions["period_code"] = (
+                events["period_code"].reindex(vaep_actions["event_index"]).to_numpy()
+            )
     except Exception:
         vaep_actions = pd.DataFrame()
 
