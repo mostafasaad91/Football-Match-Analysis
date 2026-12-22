@@ -285,9 +285,11 @@ def _clock(frame: pd.DataFrame) -> pd.Series:
 
 
 def _goal_summary(events: pd.DataFrame, team_names: dict[int, str]) -> tuple[list[dict], str]:
+    from football_analysis.metrics.match_metrics import play_order
+
     pso = _bool(events.get("is_penalty_shootout", pd.Series(False, index=events.index)))
     goals = events[_bool(events.get("is_goal", pd.Series(False, index=events.index))) & ~pso].copy()
-    goals = goals.sort_values(["minute", "second", "event_id"], kind="stable")
+    goals = play_order(goals)
     rows: list[dict] = []
     running = {team_id: 0 for team_id in team_names}
     for _, goal in goals.iterrows():

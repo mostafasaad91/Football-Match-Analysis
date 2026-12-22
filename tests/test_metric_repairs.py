@@ -197,3 +197,12 @@ def test_an_own_goal_does_not_make_a_leading_scorer():
     leaders = " ".join(str(v) for v in _player_leaders(events, metrics, "H").values())
     assert "Striker" in leaders
     assert "Own Goaler" not in leaders
+
+
+def test_goals_are_listed_in_the_order_they_were_scored():
+    from football_analysis.reports.tactical_pdf_report import _goal_summary
+
+    late = {"type": "Goal", "minute": 47, "player": "First Half"}
+    early = {"type": "Goal", "minute": 46, "player": "Second Half", "period_code": "2h"}
+    rows, _timeline = _goal_summary(_rows(late, early), {1: "H"})
+    assert [row["player"] for row in rows] == ["First Half", "Second Half"]

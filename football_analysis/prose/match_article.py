@@ -293,9 +293,11 @@ class _Match:
         early is exactly the one worth describing precisely, since it is the
         whole reason the two sides never played a level match.
         """
+        from football_analysis.metrics.match_metrics import play_order
+
         try:
             goals = events[events["is_goal"].astype(str).str.lower().eq("true")]
-            goals = goals.sort_values(["minute", "second"], kind="stable")
+            goals = play_order(goals)
             if goals.empty:
                 return None
             row = goals.iloc[0]

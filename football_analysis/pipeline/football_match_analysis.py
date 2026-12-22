@@ -7869,13 +7869,15 @@ def _pdf_section_heading(fig, section_title, subsection_title, accent="#38BDF8")
 
 
 def _pdf_scorers_line(events, info):
+    from football_analysis.metrics.match_metrics import play_order
+
     if events is None or events.empty or "is_goal" not in events.columns:
         return ""
     g = events[events["is_goal"] == True].copy()
     if g.empty:
         return ""
     items = []
-    for _, row in g.sort_values(["minute", "second"]).iterrows():
+    for _, row in play_order(g).iterrows():
         minute = int(_safe_float(row.get("minute"), 0))
         scored_for = (
             info.get("home_name")
