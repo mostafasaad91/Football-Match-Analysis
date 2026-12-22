@@ -215,3 +215,10 @@ def test_the_red_card_verdict_claims_only_what_the_match_shows():
     assert "space" in _sent_off(before=(1.0, 0.2), after=(0.1, 0.5))
     # 0.00 before and 0.00 after is not a collapse.
     assert "no longer" not in _sent_off(before=(0.009, 1.0), after=(0.0, 0.5))
+
+
+def test_extra_time_counts_with_the_second_half():
+    from football_analysis.prose.tactical_article import _half_xg
+
+    shot = {"type": "MissedShots", "xG": 0.2, "period_code": "et1", "minute": 95}
+    assert _half_xg(_rows(shot), 1) == (0.0, pytest.approx(0.2))

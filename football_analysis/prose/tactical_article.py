@@ -225,7 +225,7 @@ def _half_xg(events: pd.DataFrame, team_id: int) -> tuple[float, float]:
         return 0.0, 0.0
     half = event_period_order(sh)
     xgs = pd.to_numeric(sh["xG"], errors="coerce").fillna(0.0)
-    return float(xgs[half.eq(1)].sum()), float(xgs[half.eq(2)].sum())
+    return float(xgs[half.eq(1)].sum()), float(xgs[half.ge(2)].sum())
 
 
 def _cap_headline(prefix: str, hook: str, compact_hook: str, limit: int = 88) -> str:
