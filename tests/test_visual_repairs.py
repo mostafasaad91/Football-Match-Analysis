@@ -270,3 +270,61 @@ def test_f16_mini_phase_flow_marks_non_goal_shots_lost_and_labels_other():
         assert not any(lbl.startswith("Duel") for lbl in labels)
     finally:
         plt.close(fig)
+
+
+def test_f17_carries_progression_uses_canonical_progressive_pass_mask(monkeypatch, tmp_path):
+    info = _configure(tmp_path)
+    events = _rows(
+        {
+            "second": 0,
+            "team_id": 1,
+            "player": "A",
+            "x": 50.0,
+            "y": 50.0,
+            "end_x": 55.0,
+            "end_y": 50.0,
+        },
+        {
+            "second": 3,
+            "team_id": 1,
+            "player": "B",
+            "x": 70.0,
+            "y": 50.0,
+            "end_x": 76.0,
+            "end_y": 50.0,
+        },
+        {
+            "second": 30,
+            "team_id": 1,
+            "player": "C",
+            "x": 40.0,
+            "y": 50.0,
+            "end_x": 70.0,
+            "end_y": 50.0,
+            "qualifier_names": "['FreekickTaken']",
+        },
+        {
+            "second": 60,
+            "team_id": 1,
+            "player": "D",
+            "x": 50.0,
+            "y": 50.0,
+            "end_x": 62.0,
+            "end_y": 50.0,
+        },
+    )
+    captured = {}
+
+    def fake_save(fig, out_dir, filename, pal):
+        captured["fig"] = fig
+        return tmp_path / filename
+
+    monkeypatch.setattr(te, "_save", fake_save)
+    te.plot_carries_progression(events, info, tmp_path)
+    fig = captured["fig"]
+    try:
+        ax_cmp = next(ax for ax in fig.axes if "Progressive Metres" in ax.get_title())
+        pass_bars = [p for p in ax_cmp.patches if p.get_hatch() == "//"]
+        assert pass_bars[0].get_width() == pytest.approx(12.6)
+    finally:
+        plt.close(fig)

@@ -30,6 +30,7 @@ import pandas as pd
 from football_analysis.metrics import advanced_events as ae
 from football_analysis.metrics import xpass as xp
 from football_analysis.metrics.frame_values import short_name
+from football_analysis.metrics.match_metrics import progressive_pass_mask
 from football_analysis.visuals import visualization_components as vc
 from football_analysis.visuals.typography import display
 
@@ -482,17 +483,18 @@ def plot_carries_progression(events: pd.DataFrame, match_info: dict, out_dir: Pa
     hn, an = match_info.get("home_name", "Home"), match_info.get("away_name", "Away")
 
     # Also compute progressive pass distance per team
-    scored = xp.score_passes(events)
-    if not scored.empty:
-        ds = np.hypot((100.0 - scored["x"]) * 1.05, (50.0 - scored["y"]) * 0.68)
-        de = np.hypot((100.0 - scored["end_x"]) * 1.05, (50.0 - scored["end_y"]) * 0.68)
-        scored = scored.copy()
-        scored["prog_m"] = np.maximum((scored["end_x"] - scored["x"]) * 1.05, 0.0)
-        scored["is_prog"] = (scored["actual"] == 1) & (
-            ((ds - de) >= 10.0) | ((scored["x"] < 66.7) & (scored["end_x"] >= 66.7))
+    prog_p = events.loc[progressive_pass_mask(events)].copy()
+    if not prog_p.empty:
+        prog_p["prog_m"] = np.maximum(
+            (
+                pd.to_numeric(prog_p["end_x"], errors="coerce")
+                - pd.to_numeric(prog_p["x"], errors="coerce")
+            )
+            * 1.05,
+            0.0,
         )
     else:
-        scored = pd.DataFrame(columns=["team_id", "is_prog", "prog_m"])
+        prog_p = pd.DataFrame(columns=["team_id", "prog_m"])
 
     fig = _new_fig(
         pal,
@@ -532,10 +534,7 @@ def plot_carries_progression(events: pd.DataFrame, match_info: dict, out_dir: Pa
     # Right column: team comparison bar (Carry vs Pass progressive metres) + Top carriers
     ax_cmp = fig.add_axes([0.755, 0.56, 0.205, 0.23], facecolor=pal["panel"])
     c_m = [float(prog_c[prog_c["team_id"] == tid]["progress_m"].sum()) for tid in (hid, aid)]
-    p_m = [
-        float(scored[(scored["team_id"] == tid) & scored["is_prog"]]["prog_m"].sum())
-        for tid in (hid, aid)
-    ]
+    p_m = [float(prog_p[prog_p["team_id"] == tid]["prog_m"].sum()) for tid in (hid, aid)]
     ys = np.array([1, 0])
     ax_cmp.barh(ys + 0.16, c_m, height=0.30, color=[pal["home"], pal["away"]], label="Carries (m)")
     ax_cmp.barh(
