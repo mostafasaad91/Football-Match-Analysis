@@ -71,6 +71,8 @@ def enrich_team_store_frame(
     xg: pd.DataFrame | None = None,
 ) -> pd.DataFrame | None:
     """Attach xG, opponent conceded metrics, extra counts, and tactical splits onto team_metrics."""
+    from football_analysis.metrics.match_metrics import goalkeeper_shot_stopping
+
     if team_metrics is None or team_metrics.empty:
         return team_metrics
 
@@ -174,8 +176,10 @@ def enrich_team_store_frame(
             row["npxG_difference"] = round(float(row["npxG"]) - float(row["npxG_against"]), 3)
         if goals_for is not None and row.get("xG") is not None:
             row["goals_minus_xG"] = round(goals_for - float(row["xG"]), 3)
-        if goals_against is not None and row.get("xGoT_against") is not None:
-            row["goals_prevented"] = round(float(row["xGoT_against"]) - goals_against, 3)
+        if side and events is not None and not events.empty:
+            row["goals_prevented"] = goalkeeper_shot_stopping(
+                events, (info or {}).get(f"{side}_id")
+            )["goals_prevented"]
 
     return pd.DataFrame(rows)
 

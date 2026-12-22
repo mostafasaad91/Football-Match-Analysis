@@ -307,10 +307,6 @@ def _apply_team_ratios(table: pd.DataFrame, matches: pd.Series | None = None) ->
         table["npxG_difference"] = table["npxG"] - table["npxG_against"]
     if {"goals_for", "xG"} <= set(table.columns):
         table["goals_minus_xG"] = table["goals_for"] - table["xG"]
-    if {"xGoT_against", "goals_against"} <= set(table.columns):
-        # What the side's goalkeeping saved beyond the shots it faced: the post-shot value of
-        # the attempts on target, less the goals actually conceded.
-        table["goals_prevented"] = table["xGoT_against"] - table["goals_against"]
     return table
 
 

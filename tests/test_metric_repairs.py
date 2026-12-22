@@ -159,3 +159,26 @@ def test_a_corner_ending_the_first_half_does_not_lead_to_a_second_half_shot():
     assert (
         set_piece_summary(_rows(corner, {**shot, "period_code": "2h"}), 1)["corners_to_shot"] == 0
     )
+
+
+def test_goals_prevented_in_the_season_store_is_the_keepers_own_figure():
+    from football_analysis.metrics.aggregate import aggregate_teams
+    from football_analysis.metrics.match_metrics import goalkeeper_shot_stopping
+    from football_analysis.metrics.store_enrichment import enrich_team_store_frame
+
+    shot = {"team_id": 2, "type": "Goal", "x": 92.0, "xG": 0.4}
+    events = _rows(
+        shot,
+        {**shot, "team_id": 1, "is_own_goal": True},  # conceded, and not a shot at the keeper
+        {**shot, "is_penalty": True, "xG": 0.79},
+    )
+    events["shot_whoscored_type"] = events["type"]
+    info = {"home_id": 1, "away_id": 2, "home_name": "H", "away_name": "A", "score": "0 - 3"}
+    base = pd.DataFrame([{"side": "home", "team": "H", "team_id": 1, "xGoT_against": 1.3}])
+    row = enrich_team_store_frame(base, events, info).iloc[0]
+    want = goalkeeper_shot_stopping(events, 1)["goals_prevented"]
+    assert row["goals_prevented"] == pytest.approx(want)
+
+    match = {"team": "H", "goals_for": 0, "goals_against": 3, "xGoT_against": 1.3}
+    season = pd.DataFrame([{**match, "match_id": m, "goals_prevented": want} for m in "ab"])
+    assert aggregate_teams(season)[0].iloc[0]["goals_prevented"] == pytest.approx(2 * want)
