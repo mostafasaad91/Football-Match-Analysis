@@ -535,6 +535,17 @@ def profile_caption(events, players, info, player_name):
     )
 
 
+def place_in_pool(pool, value):
+    """The place a value holds in its pool: one more than the values above it.
+
+    It used to be read back from the percentile, which counts half of the player
+    himself: half a place left over, and round() takes a half to the even number.
+    """
+    import pandas as pd
+
+    return 1 + int((pd.to_numeric(pool, errors="coerce") > value).sum())
+
+
 def profile_percentiles(people, row):
     """(radar keys, percentiles, pool, comparison basis, whether it is by role).
 
@@ -825,11 +836,8 @@ def compact_profiles(charts, players, events):
                     else "under 30 min · not ranked"
                 )
             else:
-                ahead = int(round((100 - score) / 100 * max(len(basis), 1)))
-                under = (
-                    f"{max(ahead, 0) + 1} of {len(basis)} in his role"
-                    if compare
-                    else f"{max(ahead, 0) + 1} of {len(basis)}"
+                under = f"{place_in_pool(basis[key], p[key])} of {len(basis)}" + (
+                    " in his role" if compare else ""
                 )
             _tile(0.068 + column * 0.145, figure, name.upper(), under, charts.colors[p.team_id])
         if strip:

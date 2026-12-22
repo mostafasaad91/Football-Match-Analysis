@@ -476,3 +476,16 @@ def test_f25_zone14_bounds_match_channel_creation_breakdown(monkeypatch, tmp_pat
         assert rect.get_width() == pytest.approx((63.2 - 36.8) * 0.68)
     finally:
         plt.close(fig)
+
+
+def test_a_player_card_prints_the_place_he_holds():
+    """Every even place was printed one lower: no card could say "2 of 8"."""
+    from football_analysis.visuals import advanced_profiles as cards
+
+    values = [80, 70, 60, 50, 40, 30, 20, 10]
+    people = pd.DataFrame({"role_group": "Defender", "minutes": 90, "aerials_won": values})
+    places = []
+    for _, row in people.iterrows():
+        _, _, _, basis, _ = cards.profile_percentiles(people, row)
+        places.append(cards.place_in_pool(basis["aerials_won"], row["aerials_won"]))
+    assert places == [1, 2, 3, 4, 5, 6, 7, 8]
