@@ -500,7 +500,8 @@ TOP5_2025_26_TEAM_PALETTES = {
         "#FBE122",
         "#063672",
     ],  # Home: Red | Away: Yellow | Third: Navy
-    "Aston Villa": ["#7A003C", "#95BFE5", "#FEE505"],  # Home: Claret | Away: Light Blue
+    # Sky first: the claret has to be lifted to read on the page, and turns pink.
+    "Aston Villa": ["#95BFE5", "#7A003C", "#FEE505"],
     "Bournemouth": ["#DA291C", "#000000", "#F7C600"],  # Home: Red | Away: Black
     "Brentford": ["#E30613", "#FFFFFF", "#111111"],  # Home: Red | Away: Black
     "Brighton": ["#0057B8", "#FFFFFF", "#FFCD00"],  # Home: Blue | Away: Yellow
@@ -599,11 +600,11 @@ TOP5_2025_26_TEAM_PALETTES = {
     # Serie A 2025/26
     "Atalanta": ["#1D3C6A", "#111111", "#FFFFFF"],  # Home: Navy/Black | Away: White
     "Bologna": ["#1B365D", "#DA291C", "#FFFFFF"],  # Home: Navy/Red | Away: White
-    "Cagliari": ["#0B2B5C", "#B5121B", "#F6D4A1"],  # Home: Navy/Red | Away: Cream
+    "Cagliari": ["#B5121B", "#0B2B5C", "#F6D4A1"],  # Home: Red/Navy | Away: Cream
     "Como": ["#005CA8", "#FFFFFF", "#111111"],  # Home: Blue | Away: Black
     "Cremonese": ["#8A1538", "#A7A8AA", "#FFFFFF"],  # Home: Grey/Red | Away: White
     "Fiorentina": ["#5A1A8B", "#FFFFFF", "#D4AF37"],  # Home: Purple | Away: Gold
-    "Genoa": ["#0E2240", "#B5121B", "#FFFFFF"],  # Home: Navy/Red | Away: White
+    "Genoa": ["#B5121B", "#0E2240", "#FFFFFF"],  # Home: Red/Navy | Away: White
     "Hellas Verona": [
         "#002F6C",
         "#F7C600",
@@ -632,8 +633,8 @@ TOP5_2025_26_TEAM_PALETTES = {
         "#FFFFFF",
     ],  # Home: Yellow/Black | Away: White
     "Dortmund": ["#FDE100", "#111111", "#FFFFFF"],  # Home: Yellow/Black | Away: White
-    "RB Leipzig": ["#FFFFFF", "#DD0741", "#0C2340"],  # Home: White/Red | Away: Navy
-    "Leipzig": ["#FFFFFF", "#DD0741", "#0C2340"],  # Home: White/Red | Away: Navy
+    "RB Leipzig": ["#DD0741", "#FFFFFF", "#0C2340"],  # Red identity | Home: White | Away: Navy
+    "Leipzig": ["#DD0741", "#FFFFFF", "#0C2340"],  # Red identity | Home: White | Away: Navy
     "VfB Stuttgart": ["#FFFFFF", "#E32219", "#111111"],  # Home: White/Red | Away: Black
     "Stuttgart": ["#FFFFFF", "#E32219", "#111111"],  # Home: White/Red | Away: Black
     "Hoffenheim": ["#0057B8", "#FFFFFF", "#111111"],  # Home: Blue | Away: Black
@@ -1051,9 +1052,11 @@ TEAM_ALIASES.update(
         "inter": "Inter Milan",
         "fc bayern munich": "Bayern Munich",
         "leipzig": "RB Leipzig",
+        "rbl": "RB Leipzig",
         "bayer 04 leverkusen": "Bayer Leverkusen",
         "leverkusen": "Bayer Leverkusen",
         "m'gladbach": "Borussia Mönchengladbach",
+        "borussia m.gladbach": "Borussia Mönchengladbach",
         "borussia monchengladbach": "Borussia Mönchengladbach",
         "koln": "Cologne",
         "köln": "Cologne",
@@ -1512,7 +1515,52 @@ def _configured_kit_colour(team_name, kit_type, fallback):
     return _visible_on_dark(team_name, pal[idx], fallback)
 
 
+def _is_dark_grey(color: str) -> bool:
+    channels = _hex_to_rgb01(color)
+    return max(channels) < 0.5 and max(channels) - min(channels) < 0.10
+
+
+def _separate_as_drawn(home_name: str, away_name: str, home: str, away: str) -> tuple[str, str]:
+    """Keep the two sides apart in the colours the boards really draw.
+
+    The boards lift a dark kit until it reads on the page. Atalanta's navy and
+    Inter's blue are far apart as kits and the same blue once lifted, so the
+    distance is measured after the lift. The away side changes first, as it
+    does on the pitch: its own other colours, then a white shirt. The home side
+    changes only when no away colour works.
+    """
+    from football_analysis.visuals.visual_redesign_full import FIXED_PAIR, drawn_apart
+
+    if drawn_apart(home, away):
+        return home, away
+
+    def own_colours(name: str, fallback: str) -> list[str]:
+        shirts = [_white_kit_stand_in(c) or c for c in _team_palette(name, fallback)]
+        # Black lifts to a plain grey, which is nobody's shirt. Navy lifts to blue.
+        return [c for c in shirts if max(_hex_to_rgb01(c)) >= 0.25 and not _is_dark_grey(c)]
+
+    for colour in [*own_colours(away_name, DEFAULT_AWAY), WHITE_KIT_SILVER]:
+        if drawn_apart(home, colour):
+            return home, colour
+    for colour in own_colours(home_name, DEFAULT_HOME):
+        if drawn_apart(colour, away):
+            return colour, away
+    # Neither club owns a second colour that works: sky blue against a side
+    # known only in black and white. The fixed away yellow is better than a guess.
+    blue, yellow = FIXED_PAIR
+    return home, yellow if drawn_apart(home, yellow) else blue
+
+
 def choose_matchup_colors(home_name: str, away_name: str, home_kit_type=None, away_kit_type=None):
+    """Return the two display colours for a fixture, distinct as drawn."""
+    home, away = _kit_pair(home_name, away_name, home_kit_type, away_kit_type)
+    custom = CUSTOM_KIT_COLORS or {}
+    if not USE_REAL_TEAM_KIT_COLORS or (custom.get("home") and custom.get("away")):
+        return home, away  # a fixed pair, or two colours chosen by hand
+    return _separate_as_drawn(home_name, away_name, home, away)
+
+
+def _kit_pair(home_name: str, away_name: str, home_kit_type=None, away_kit_type=None):
     """
     Return the two display colours for a fixture.
 

@@ -43,6 +43,21 @@ OUTSIDE_THE_TOP_FIVE = [
     "Lincoln City",
     "Malaga",
     "Casa Pia AC",
+    "RBL",
+    "Schalke",
+    "Paderborn",
+    "Elversberg",
+    "Deportivo",
+    "Racing Santander",
+    "Monza",
+    "Frosinone",
+    "Venezia",
+    "Le Mans",
+    "Troyes",
+    "Fleetwood",
+    "Torreense",
+    "Union St.Gilloise",
+    "Bodoe/Glimt",
 ]
 
 
@@ -61,6 +76,20 @@ def test_hull_is_amber():
     assert fa._team_palette("Hull", "#888888")[0].upper() == "#F5A12D"
     home, _away = fa.choose_matchup_colors("Hull", "Man Utd", "home", "auto")
     assert home.upper() == "#F5A12D"
+
+
+@pytest.mark.parametrize(
+    "team, colour",
+    [
+        ("Lillestroem", "#FFE500"),  # was read as Lille, a red side
+        ("Borussia M.Gladbach", "#FFFFFF"),  # was read as another Borussia
+        ("Cagliari", "#B5121B"),  # its navy is too dark, so it took the cream away shirt
+        ("Genoa", "#B5121B"),
+        ("Aston Villa", "#95BFE5"),  # sky: lifted, the claret is a bright pink
+    ],
+)
+def test_a_club_is_not_given_another_colour_for_its_spelling_or_its_navy(team, colour):
+    assert fa._team_palette(team, "#888888")[0] == colour
 
 
 @pytest.mark.parametrize("colour", ["#FBEE23", "#FFF200", "#FDBE11", "#FFC23C"])
@@ -150,3 +179,44 @@ def test_a_white_side_keeps_its_kit_at_home_and_changes_only_on_a_clash():
     assert away.upper() == "#1D5BA4", away
     home, away = fa.choose_matchup_colors("Newcastle", "Tottenham")
     assert home == WHITE_KIT_SILVER and away != WHITE_KIT_SILVER
+
+
+@pytest.mark.parametrize(
+    "home, away",
+    [
+        ("Atalanta", "Inter"),  # navy and blue: one blue once lifted
+        ("Osasuna", "Espanyol"),
+        ("Aston Villa", "Man City"),  # sky and sky
+        ("Torino", "AC Milan"),  # maroon and red
+        ("Tottenham", "Coventry"),  # white and sky: the home side has to move
+        ("Schalke", "RBL"),
+        ("Coventry", "Lugano"),  # sky against a side listed only in black and white
+    ],
+)
+def test_the_two_sides_are_two_colours_on_the_board_not_only_as_kits(home, away):
+    """The clash test ran on the kits; the boards draw them lifted."""
+    if not USE_REAL_TEAM_KIT_COLORS:
+        pytest.skip("kit colours are off in this mode")
+    from football_analysis.visuals.visual_redesign_full import (
+        _resolve_fixture_colors,
+        drawn_apart,
+    )
+
+    pair = fa.choose_matchup_colors(home, away)
+    assert drawn_apart(*pair), pair
+    # And the boards take the pair as it is, not the fixed blue and yellow.
+    assert _resolve_fixture_colors({"home_color": pair[0], "away_color": pair[1]}) == pair
+
+
+def test_the_extension_boards_draw_the_same_two_colours_as_the_rest():
+    """They read the raw kit, so PSG's navy stayed at 2:1 on these eight pages."""
+    if not USE_REAL_TEAM_KIT_COLORS:
+        pytest.skip("kit colours are off in this mode")
+    from football_analysis.visuals.tactical_extensions import _palette
+    from football_analysis.visuals.visual_redesign_full import lift_to_floor
+
+    palette = _palette({"home_color": "#004170", "away_color": "#F58220"})
+    assert (palette["home"], palette["away"]) == (
+        lift_to_floor("#004170"),
+        lift_to_floor("#F58220"),
+    )

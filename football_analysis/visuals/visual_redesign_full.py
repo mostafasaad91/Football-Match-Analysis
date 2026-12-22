@@ -190,9 +190,13 @@ def _team_series_palette(team_color: str) -> tuple[str, str]:
 
 
 # Minimum contrast a drawn mark must reach against the page. WCAG puts the
-# floor for non-text graphics at 3:1; this sits above it so a thin arrow or a
-# 1px network link still reads, not only a filled bar.
-MARK_CONTRAST_FLOOR = 3.6
+# floor for small text at 4.5:1, and the club colour is also the colour of names,
+# figures and one-pixel links on these pages, so it has to clear that one.
+MARK_CONTRAST_FLOOR = 4.5
+DARK_PAGE = "#030616"  # the default page, whatever theme this process draws
+FIXED_PAIR = ("#2F5BFF", "#FFD400")  # the approved roles on that page
+# The least difference, in OKLab x100, at which two fills read as two colours.
+TEAM_COLOUR_GAP = 15.0
 
 
 def _relative_luminance(rgb) -> float:
@@ -200,12 +204,13 @@ def _relative_luminance(rgb) -> float:
     return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2]
 
 
-def _contrast_on_bg(rgb) -> float:
-    bright, dark = sorted((_relative_luminance(rgb), _relative_luminance(mcolors.to_rgb(BG))))
+def _contrast_on_bg(rgb, page: str | None = None) -> float:
+    ground = _relative_luminance(mcolors.to_rgb(page or BG))
+    bright, dark = sorted((_relative_luminance(rgb), ground))
     return (dark + 0.05) / (bright + 0.05)
 
 
-def lift_to_floor(color: str, floor: float = MARK_CONTRAST_FLOOR) -> str:
+def lift_to_floor(color: str, floor: float = MARK_CONTRAST_FLOOR, page: str | None = None) -> str:
     """Move a colour's lightness until it clears the floor, keeping its hue.
 
     Real kit colours are frequently dark — navy, claret, maroon, near-black.
@@ -220,11 +225,14 @@ def lift_to_floor(color: str, floor: float = MARK_CONTRAST_FLOOR) -> str:
     #DCE3EC were both driven to pure white against #F5F5F5, a contrast of
     1.09, and disappeared. A light page needs the same colours darkened.
     """
+    page = page or BG
+    if color in FIXED_PAIR and _relative_luminance(mcolors.to_rgb(page)) < 0.5:
+        return color  # approved for the dark page as it is; not a kit
     try:
         rgb = mcolors.to_rgb(color)
     except ValueError:
         return color
-    if _contrast_on_bg(rgb) >= floor:
+    if _contrast_on_bg(rgb, page) >= floor:
         # Returned verbatim, not round-tripped through to_hex, so a colour that
         # already reads keeps the exact string the palette defined — including
         # its case, which callers compare against.
@@ -232,13 +240,13 @@ def lift_to_floor(color: str, floor: float = MARK_CONTRAST_FLOOR) -> str:
 
     hue, lightness, saturation = colorsys.rgb_to_hls(*rgb)
     # Move away from the page: brighten on a dark ground, darken on a light one.
-    target = 0.0 if _relative_luminance(mcolors.to_rgb(BG)) > 0.5 else 1.0
+    target = 0.0 if _relative_luminance(mcolors.to_rgb(page)) > 0.5 else 1.0
     # ``far`` is the end known to satisfy the floor, ``near`` the end known not
     # to; which of the two is numerically larger depends on the page.
     near, far = lightness, target
     for _ in range(24):
         mid = (near + far) / 2
-        if _contrast_on_bg(colorsys.hls_to_rgb(hue, mid, saturation)) >= floor:
+        if _contrast_on_bg(colorsys.hls_to_rgb(hue, mid, saturation), page) >= floor:
             far = mid
         else:
             near = mid
@@ -249,10 +257,46 @@ def lift_to_floor(color: str, floor: float = MARK_CONTRAST_FLOOR) -> str:
     step = 0.004 if target > lightness else -0.004
     for _ in range(12):
         hex_value = mcolors.to_hex(colorsys.hls_to_rgb(hue, far, saturation))
-        if _contrast_on_bg(mcolors.to_rgb(hex_value)) >= floor or far == target:
+        if _contrast_on_bg(mcolors.to_rgb(hex_value), page) >= floor or far == target:
             return hex_value
         far = float(np.clip(far + step, 0.0, 1.0))
     return hex_value
+
+
+def _oklab(color: str) -> np.ndarray:
+    channels = np.asarray(mcolors.to_rgb(color), dtype=float)
+    linear = np.where(channels <= 0.04045, channels / 12.92, ((channels + 0.055) / 1.055) ** 2.4)
+    cones = np.cbrt(
+        np.array(
+            [
+                [0.4122214708, 0.5363325363, 0.0514459929],
+                [0.2119034982, 0.6806995451, 0.1073969566],
+                [0.0883024619, 0.2817188376, 0.6299787005],
+            ]
+        )
+        @ linear
+    )
+    return (
+        np.array(
+            [
+                [0.2104542553, 0.7936177850, -0.0040720468],
+                [1.9779984951, -2.4285922050, 0.4505937099],
+                [0.0259040371, 0.7827717662, -0.8086757660],
+            ]
+        )
+        @ cones
+    )
+
+
+def drawn_apart(first: str, second: str) -> bool:
+    """True when two club colours still read as two colours once both are lifted.
+
+    Always on the dark page: a package keeps one pair for both of its copies, so
+    a light build must not choose another.
+    """
+    lifted = (lift_to_floor(colour, page=DARK_PAGE) for colour in (first, second))
+    gap = np.subtract(*(_oklab(colour) for colour in lifted))
+    return float(np.linalg.norm(gap)) * 100 >= TEAM_COLOUR_GAP
 
 
 def _team_mark_color(team_id: int) -> str:

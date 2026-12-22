@@ -219,7 +219,7 @@ def test_live_matches_use_complete_amoled_renderer(tmp_path):
                 "away_id": 2,
                 "home_name": "Egypt",
                 "away_name": "Morocco",
-                "home_color": "#CE1126",
+                "home_color": "#EE2523",
                 "away_color": "#006233",
                 "score": "2 — 1",
             },
@@ -227,10 +227,10 @@ def test_live_matches_use_complete_amoled_renderer(tmp_path):
         )
         # The rendered colour is the kit colour lifted to the mark-contrast
         # floor, not the raw kit value. Morocco's #006233 measures 1.6:1 on the
-        # black page and is raised; Egypt's #CE1126 already clears it and is
+        # black page and is raised; Egypt's #EE2523 already clears it and is
         # passed through untouched.
         expected = (
-            (complete_visuals.lift_to_floor("#CE1126"), complete_visuals.lift_to_floor("#006233"))
+            (complete_visuals.lift_to_floor("#EE2523"), complete_visuals.lift_to_floor("#006233"))
             if USE_REAL_TEAM_KIT_COLORS
             else (complete_visuals.lift_to_floor(C_HOME), complete_visuals.lift_to_floor(C_AWAY))
         )
@@ -240,7 +240,7 @@ def test_live_matches_use_complete_amoled_renderer(tmp_path):
         from matplotlib.colors import to_rgb
 
         drift = max(
-            abs(a - b) for a, b in zip(to_rgb(complete_visuals.TEAM_COLOR[1]), to_rgb("#CE1126"))
+            abs(a - b) for a, b in zip(to_rgb(complete_visuals.TEAM_COLOR[1]), to_rgb("#EE2523"))
         )
         assert drift <= 2 / 255, "a bright kit must survive intact"
         assert complete_visuals._team_slug(1) == "egypt"

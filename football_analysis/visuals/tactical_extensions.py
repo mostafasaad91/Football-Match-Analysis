@@ -35,23 +35,15 @@ from football_analysis.visuals import visualization_components as vc
 from football_analysis.visuals.typography import display
 
 
-def _rgb_dist(c1: str, c2: str) -> float:
-    try:
-        from matplotlib.colors import to_rgb
-
-        a = np.array(to_rgb(c1)) * 255.0
-        b = np.array(to_rgb(c2)) * 255.0
-        return float(np.linalg.norm(a - b))
-    except Exception:
-        return 255.0
-
-
 def _palette(match_info: dict | None = None) -> dict[str, Any]:
     info = match_info or {}
-    home_col = info.get("home_color") or vc.C_HOME
-    away_col = info.get("away_color") or vc.C_AWAY
-    if _rgb_dist(home_col, away_col) < 95.0:
-        away_col = "#38BDF8" if _rgb_dist(home_col, "#38BDF8") > 140.0 else "#FFD400"
+    # The same two colours as every other board of the package.
+    from football_analysis.visuals.visual_redesign_full import (
+        _resolve_fixture_colors,
+        lift_to_floor,
+    )
+
+    home_col, away_col = (lift_to_floor(colour) for colour in _resolve_fixture_colors(info))
     bg = getattr(vc, "BG_DARK", "#030616")
     panel = "#0A1024" if not getattr(vc, "IS_LIGHT_THEME", False) else "#F3F4F6"
     grid = getattr(vc, "GRID_COL", "#1C2033")

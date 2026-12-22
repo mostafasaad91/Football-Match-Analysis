@@ -28,9 +28,14 @@ sys.path.insert(0, str(ROOT))
 def rebuild(folder: Path) -> None:
     import pandas as pd
 
+    from football_analysis.pipeline.football_match_analysis import choose_matchup_colors
     from football_analysis.visuals.visual_redesign_full import generate_match_package
 
     info = json.loads((folder / "match_info.json").read_text(encoding="utf-8-sig"))
+    # The stored pair is the one chosen when the package was first built.
+    info["home_color"], info["away_color"] = choose_matchup_colors(
+        info["home_name"], info["away_name"], info.get("home_kit_type"), info.get("away_kit_type")
+    )
     generate_match_package(
         pd.read_csv(folder / "events.csv", low_memory=False),
         pd.read_csv(folder / "players.csv"),

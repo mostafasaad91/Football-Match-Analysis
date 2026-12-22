@@ -105,8 +105,8 @@ def test_a_dark_kit_is_left_alone_on_paper():
 def test_the_dark_page_still_lifts_upward():
     """The fix must not change what the black package already publishes."""
     result = _in_theme("black", _LIFT_PROBE % DARK_KITS)
-    assert result["PSG navy"]["lifted"] == "#0069b4"
-    assert result["Aston Villa claret"]["lifted"] == "#c70062"
+    assert result["PSG navy"]["lifted"] == "#0077cc"
+    assert result["Aston Villa claret"]["lifted"] == "#e30070"
 
 
 def test_the_midnight_page_lifts_dark_kits_upward_too():
@@ -389,3 +389,16 @@ def test_the_light_package_carries_the_squad_for_advanced_profiles():
     source = inspect.getsource(vrf.generate_match_package)
     assert "players.csv" in source, "the squad is not written beside the frames"
     assert "build_insight_visuals(events, players, match_info, OUT)" in source
+
+
+def test_the_light_copy_does_not_choose_another_pair():
+    """The pair is stored once for both copies; a light rebuild must agree."""
+    probe = """
+        import json
+        from football_analysis.pipeline.football_match_analysis import choose_matchup_colors
+        pairs = [("Atalanta", "Inter"), ("Coventry", "Lugano")]
+        print(json.dumps([choose_matchup_colors(*pair) for pair in pairs]))
+    """
+    expected = [["#1D3C6A", "#DCE3EC"], ["#78D2F2", "#FFD400"]]
+    assert _in_theme("light", probe) == expected
+    assert _in_theme("dark", probe) == expected
