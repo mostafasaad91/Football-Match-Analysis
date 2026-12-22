@@ -11,9 +11,10 @@ import pytest
 
 from football_analysis import paths
 from football_analysis.metrics import build_id
+from football_analysis.metrics.facts import events_record
 from football_analysis.pipeline import package_io
 from football_analysis.verify import structural
-from scripts import record_removed, verify_structural
+from scripts import record_removed, verify_package, verify_structural
 
 
 @pytest.fixture
@@ -112,3 +113,64 @@ def test_a_data_file_edited_after_the_build_is_reported(tmp_path):
     folder = _package(tmp_path, None)
     pd.DataFrame({"event_id": [1], "xG": [0.9]}).to_csv(folder / "events.csv", index=False)
     assert [p.code for p in structural.file_problems(folder)] == ["inputs_changed"]
+
+
+def test_the_manifest_leaves_a_staging_folder_out(tmp_path):
+    folder = _package(tmp_path, None)
+    (folder / ".light.stage-x").mkdir()
+    (folder / ".light.stage-x" / "xg.csv").write_text("a\n", encoding="utf-8")
+    package_io.write_manifest(folder, {})
+    manifest = json.loads((folder / "package_manifest.json").read_text(encoding="utf-8"))
+    assert not [name for name in manifest["outputs"] if name.startswith(".")]
+
+
+def test_a_figure_is_matched_as_a_whole_number():
+    assert verify_package._quotes("a PPDA of 5.4, the lowest", "5.4")
+    assert verify_package._quotes("It ended at 5.4.", "5.4")
+    assert not verify_package._quotes("a PPDA of 15.4", "5.4")
+    assert not verify_package._quotes("a PPDA of 5.43", "5.4")
+
+
+def _render(output_dir, events, match_info):
+    (Path(output_dir) / "01_board.png").write_bytes(b"new")
+    return (Path(output_dir) / "events_fingerprint.json").exists()
+
+
+def _published(tmp_path) -> Path:
+    folder = tmp_path / "match"
+    folder.mkdir()
+    (folder / "01_board.png").write_bytes(b"old")
+    (folder / "events_fingerprint.json").write_text("{}", encoding="utf-8")
+    return folder
+
+
+def test_the_last_events_fingerprint_reaches_the_new_build(tmp_path):
+    folder = _published(tmp_path)
+    build = package_io.transactional_package(_render)
+    assert build(output_dir=folder, events=pd.DataFrame({"event_id": [1]}), match_info={})
+
+
+def test_a_revised_end_point_or_own_goal_changes_the_events_record():
+    events = pd.DataFrame({"event_id": [1], "end_x": [50.0], "is_own_goal": [False]})
+    before = events_record(events)
+    for column, value in (("end_x", 90.0), ("is_own_goal", True)):
+        after = events_record(events.assign(**{column: value}))
+        assert after["detail"] != before["detail"]
+        assert after["sha1"] == before["sha1"]  # stored in every facts.json so far
+
+
+def test_a_file_held_open_during_an_in_place_publish_is_an_error(tmp_path, monkeypatch):
+    folder = _published(tmp_path)
+
+    def locked(*_args, **_kwargs):
+        raise PermissionError("in use")
+
+    monkeypatch.setattr(package_io.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(Path, "rename", locked)
+    (folder / "01_board.png").chmod(0o444)  # refuses to be written, as an open file does
+    build = package_io.transactional_package(_render)
+    try:
+        with pytest.raises(RuntimeError, match="01_board.png"):
+            build(output_dir=folder, events=pd.DataFrame({"event_id": [1]}), match_info={})
+    finally:
+        (folder / "01_board.png").chmod(0o666)

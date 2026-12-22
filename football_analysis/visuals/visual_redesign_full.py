@@ -8781,23 +8781,24 @@ def generate_match_package(
         print(f"  ! facts.json was not written: {exc!r}")
     # A fingerprint of the raw events. WhoScored revises events after a match,
     # so a rebuild can publish different numbers from the same fixture (a PPDA
-    # of 5.40 became 5.68 between two builds of Arsenal v Hull). The staging
-    # folder starts as a copy of the previous package, so the old fingerprint
-    # is still here to compare against before it is replaced.
-    from football_analysis.metrics.facts import events_sha1
+    # of 5.40 became 5.68 between two builds of Arsenal v Hull). The package
+    # wrapper carries the old fingerprint into the staging folder, to compare
+    # against here before it is replaced.
+    from football_analysis.metrics.facts import events_record
 
-    _digest = events_sha1(events)
+    _new = events_record(events)
     _fp_path = OUT / "events_fingerprint.json"
     try:
         _old = json.loads(_fp_path.read_text(encoding="utf-8"))
-        if _old.get("sha1") != _digest:
+        # A fingerprint written before 2026-12-22 has no "detail" to compare.
+        if any(_old.get(key, _new[key]) != _new[key] for key in ("sha1", "detail")):
             print(
                 f"  ! the events changed since the last build ({_old.get('rows')} rows then, "
                 f"{len(events)} now): published numbers may move"
             )
     except Exception:
         pass
-    _fp_path.write_text(json.dumps({"rows": int(len(events)), "sha1": _digest}), encoding="utf-8")
+    _fp_path.write_text(json.dumps(_new), encoding="utf-8")
     generated = non_pitch_pages(events, xg, team_metrics)
     # xT per minute is drawn by non_pitch_pages but no longer published.
     for _dropped in ("15_xt_per_minute.png",):
