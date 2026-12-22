@@ -137,6 +137,17 @@ def event_period_order(events: pd.DataFrame) -> pd.Series:
     return periods.map(PERIOD_ORDER).fillna(99).astype(int)
 
 
+def play_order(events: pd.DataFrame) -> pd.DataFrame:
+    """``events`` in the order they happened, feed order kept for equal clocks.
+
+    The period comes first: the second half restarts at 45:00, so by minute and
+    second alone 45+3 is read after the first three minutes of that half.
+    """
+    clock = _numeric_series(events, "minute") * 60 + _numeric_series(events, "second")
+    order = np.lexsort((clock.to_numpy(), event_period_order(events).to_numpy()))
+    return events.iloc[order]
+
+
 def elapsed_match_seconds(events: pd.DataFrame) -> pd.Series:
     """Return monotonic match-elapsed seconds without cross-period clock overlap.
 
@@ -1589,9 +1600,7 @@ def shot_situation(events: pd.DataFrame, lookback: int = SET_PIECE_LOOKBACK_EVEN
     """
     if events is None or events.empty:
         return pd.Series(dtype=object)
-    ordered = events
-    if {"minute", "second"} <= set(events.columns):
-        ordered = events.sort_values(["minute", "second"], kind="stable")
+    ordered = play_order(events)
     is_shot = _bool_series(ordered, "is_shot") & ~_bool_series(ordered, "is_penalty_shootout")
     labels: dict[Any, str] = {}
     for position in np.flatnonzero(is_shot.to_numpy()):
@@ -1882,7 +1891,7 @@ def pass_links(
     if events is None or events.empty:
         return {}
 
-    work = events.sort_values(["minute", "second"], kind="stable").copy()
+    work = play_order(events).copy()
     work["_clock"] = _numeric_series(work, "minute", 0.0) * 60 + _numeric_series(
         work, "second", 0.0
     )
@@ -3106,7 +3115,7 @@ def pressing_triggers(events: pd.DataFrame, team_id: Any) -> pd.DataFrame:
     if regains.empty:
         return pd.DataFrame(columns=columns)
 
-    ordered = events.sort_values(["minute", "second"], kind="stable").reset_index(drop=True)
+    ordered = play_order(events).reset_index(drop=True)
     positions = {
         str(row.event_id): index
         for index, row in enumerate(ordered.itertuples())
@@ -3412,7 +3421,7 @@ def third_man_combinations(events: pd.DataFrame, team_id: Any) -> pd.DataFrame:
     if events is None or events.empty:
         return pd.DataFrame(columns=columns)
 
-    work = events.sort_values(["minute", "second"], kind="stable").reset_index(drop=True)
+    work = play_order(events).reset_index(drop=True)
     work["_clock"] = _numeric_series(work, "minute", 0.0) * 60 + _numeric_series(
         work, "second", 0.0
     )
@@ -3456,7 +3465,7 @@ def second_ball_recovery(events: pd.DataFrame, team_id: Any) -> dict[str, float]
     if events is None or events.empty:
         return empty
 
-    work = events.sort_values(["minute", "second"], kind="stable").reset_index(drop=True)
+    work = play_order(events).reset_index(drop=True)
     geometry = pass_geometry(work)
     types = work.get("type", pd.Series("", index=work.index)).astype(str)
 

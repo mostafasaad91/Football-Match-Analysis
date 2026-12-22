@@ -22,7 +22,7 @@ from typing import Any
 
 import pandas as pd
 
-from football_analysis.metrics.match_metrics import is_set_piece_shot
+from football_analysis.metrics.match_metrics import is_set_piece_shot, play_order
 from football_analysis.metrics.facts import load_facts
 from football_analysis.metrics import printed
 
@@ -849,8 +849,7 @@ def _receptions_by_player(events: pd.DataFrame, team_id: int) -> dict[str, int]:
     needed = {"team_id", "player", "is_pass", "outcome", "minute"}
     if events.empty or not needed.issubset(events.columns):
         return {}
-    order = [c for c in ("period_order", "minute", "second") if c in events.columns]
-    ordered = events.sort_values(order, kind="stable").reset_index(drop=True)
+    ordered = play_order(events).reset_index(drop=True)
     team = ordered["team_id"].apply(_int)
     successful = ordered["outcome"].astype(str).str.lower().eq("successful")
     is_pass = _truthy(ordered["is_pass"])
@@ -985,7 +984,7 @@ def _fill_timeline(facts: MatchFacts, events: pd.DataFrame, sides: dict[str, Sid
         return by_id.get(_int(row.get("team_id")))
 
     shots = events[_truthy(events["is_shot"])] if "is_shot" in events.columns else events.iloc[0:0]
-    for _, row in shots.sort_values("minute").iterrows():
+    for _, row in play_order(shots).iterrows():
         side = side_of(row)
         qualifiers = str(row.get("qualifier_names") or "")
         facts.shots.append(
@@ -1010,7 +1009,7 @@ def _fill_timeline(facts: MatchFacts, events: pd.DataFrame, sides: dict[str, Sid
             facts.goals.append(facts.shots[-1])
 
     cards = events[events["type"].astype(str) == "Card"]
-    for _, row in cards.sort_values("minute").iterrows():
+    for _, row in play_order(cards).iterrows():
         side = side_of(row)
         # A card with no player is one shown to the bench or the coach: it does
         # not leave a side a man down, and it printed as "nan was sent off".
@@ -1028,7 +1027,7 @@ def _fill_timeline(facts: MatchFacts, events: pd.DataFrame, sides: dict[str, Sid
         )
 
     subs = events[events["type"].astype(str).str.startswith("Substitution")]
-    for _, row in subs.sort_values("minute").iterrows():
+    for _, row in play_order(subs).iterrows():
         side = side_of(row)
         facts.substitutions.append(
             {
