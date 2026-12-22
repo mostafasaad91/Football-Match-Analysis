@@ -393,7 +393,7 @@ def counterpress_windows(events: pd.DataFrame, *, window_s: float = 5.0) -> pd.D
     eys = w["end_y"].to_numpy()
 
     is_set = q_all.str.contains(
-        "CornerTaken|FreekickTaken|ThrowIn|GoalKick", regex=True, case=False
+        r"\b(?:CornerTaken|(?:Indirect)?FreekickTaken|ThrowIn|GoalKick)\b", regex=True, case=False
     ).to_numpy()
     rows = []
     for i in range(len(w) - 1):

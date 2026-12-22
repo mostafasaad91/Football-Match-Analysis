@@ -222,3 +222,12 @@ def test_extra_time_counts_with_the_second_half():
 
     shot = {"type": "MissedShots", "xG": 0.2, "period_code": "et1", "minute": 95}
     assert _half_xg(_rows(shot), 1) == (0.0, pytest.approx(0.2))
+
+
+def test_a_shot_from_a_throw_in_move_is_not_itself_a_restart():
+    out = {"outcome": "Unsuccessful", "end_x": 70.0}
+    shot = {"second": 2, "team_id": 2, "type": "SavedShot"}
+    tagged = _rows(out, {**shot, "qualifier_names": "['ThrowinSetPiece']"})
+    assert (
+        len(ae.counterpress_windows(tagged)) == len(ae.counterpress_windows(_rows(out, shot))) == 1
+    )
