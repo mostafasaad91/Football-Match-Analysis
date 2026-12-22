@@ -42,12 +42,14 @@ def test_the_pipeline_file_can_be_run_directly(tmp_path):
     """The editor's Run button runs the file with its own folder on sys.path.
 
     That used to fail at once with "No module named 'football_analysis'". The run
-    is killed after a few seconds, long before any network fetch could finish;
-    what matters is that it got as far as printing the fixture.
+    is killed as soon as it has printed the fixture, which is what matters here.
+    The minute is a limit for a loaded machine: the imports alone passed the
+    old 12 seconds when the suite ran in parallel.
     """
     import os
     import subprocess
     import sys
+    import threading
 
     pipeline = LAUNCHER.parent / "football_analysis" / "pipeline" / "football_match_analysis.py"
     env = {**os.environ, "MATCH_ANALYSIS_URL": "http://127.0.0.1:9/matches/1/live/a-b"}
@@ -61,10 +63,17 @@ def test_the_pipeline_file_can_be_run_directly(tmp_path):
         encoding="utf-8",
         errors="replace",
     )
+    limit = threading.Timer(60, process.kill)
+    limit.start()
+    output = ""
     try:
-        output, _ = process.communicate(timeout=12)
-    except subprocess.TimeoutExpired:
+        for line in process.stdout:
+            output += line
+            if "Fixture" in line:
+                break
+    finally:
+        limit.cancel()
         process.kill()
-        output, _ = process.communicate()
+        process.communicate()
     assert "ModuleNotFoundError" not in output
     assert "Fixture" in output
