@@ -133,21 +133,22 @@ def test_a_figure_is_matched_as_a_whole_number():
 
 def _render(output_dir, events, match_info):
     (Path(output_dir) / "01_board.png").write_bytes(b"new")
-    return (Path(output_dir) / "events_fingerprint.json").exists()
+    return (Path(output_dir) / "events_fingerprint.json").read_text(encoding="utf-8")
 
 
 def _published(tmp_path) -> Path:
     folder = tmp_path / "match"
     folder.mkdir()
     (folder / "01_board.png").write_bytes(b"old")
-    (folder / "events_fingerprint.json").write_text("{}", encoding="utf-8")
+    (folder / "events_fingerprint.json").write_text('{"rows": 7}', encoding="utf-8")
     return folder
 
 
 def test_the_last_events_fingerprint_reaches_the_new_build(tmp_path):
     folder = _published(tmp_path)
     build = package_io.transactional_package(_render)
-    assert build(output_dir=folder, events=pd.DataFrame({"event_id": [1]}), match_info={})
+    seen = build(output_dir=folder, events=pd.DataFrame({"event_id": [1]}), match_info={})
+    assert seen == '{"rows": 7}'
 
 
 def test_a_revised_end_point_or_own_goal_changes_the_events_record():

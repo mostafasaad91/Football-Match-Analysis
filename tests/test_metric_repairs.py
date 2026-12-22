@@ -149,6 +149,8 @@ def test_a_role_belongs_to_one_group_everywhere(role):
     from football_analysis.visuals.insight_visuals import role_group
 
     assert ae._role_group_simple(role) == role_group(role)
+    if str(role).startswith("DM"):
+        assert role_group(role) == "Midfielder"
 
 
 def test_a_corner_ending_the_first_half_does_not_lead_to_a_second_half_shot():
