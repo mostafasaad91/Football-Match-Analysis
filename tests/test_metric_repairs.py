@@ -59,3 +59,9 @@ def test_first_half_added_time_is_read_before_the_second_half():
     assert ("A", "D") not in links
     # The second half's corner is not what led to the first half's shot.
     assert shot_situation(events).tolist() == ["open_play"]
+
+
+def test_a_corner_played_back_is_a_set_piece_not_a_cutback():
+    corner = {"x": 99.5, "y": 0.5, "end_x": 90.0, "end_y": 45.0, "is_cross": True}
+    events = _rows({**corner, "qualifier_names": "['Cross', 'CornerTaken']"}, {**corner, "x": 95.0})
+    assert ae.classify_crosses(events)["cross_type"].tolist() == ["Set-Piece", "Cutback"]

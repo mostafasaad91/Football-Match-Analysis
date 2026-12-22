@@ -296,10 +296,11 @@ def classify_crosses(events: pd.DataFrame) -> pd.DataFrame:
             continue
         qi = q_all.iat[i]
         ql = qi.lower()
-        if "cutback" in ql or (sx >= 88.0 and ex < sx - 1.5 and 21.0 <= ey <= 79.0):
-            ctype = "Cutback"
-        elif "cornertaken" in ql or "freekicktaken" in ql or "indirectfreekicktaken" in ql:
+        # Read first: a corner starts on the byline, so it passes the cutback test.
+        if "cornertaken" in ql or "freekicktaken" in ql:
             ctype = "Set-Piece"
+        elif "cutback" in ql or (sx >= 88.0 and ex < sx - 1.5 and 21.0 <= ey <= 79.0):
+            ctype = "Cutback"
         elif sx < 74.0:
             ctype = "Early Cross"
         elif (
