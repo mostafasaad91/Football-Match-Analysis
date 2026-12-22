@@ -145,6 +145,7 @@ def team_rows(package: Path, round_number: int, info: dict) -> pd.DataFrame:
         "big_chances": "big_chances_against",
         "box_entries": "box_entries_against",
         "key_passes": "key_passes_against",
+        "own_goals_for": "own_goals_against",
     }
     for index in frame.index:
         other = frame.drop(index).iloc[0]

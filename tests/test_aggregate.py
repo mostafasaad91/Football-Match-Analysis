@@ -122,6 +122,31 @@ def test_team_results_points_and_totals():
     assert per_match.iloc[0]["goals_for"] == pytest.approx(4 / 3)
 
 
+def test_an_own_goal_wins_points_but_is_not_finishing():
+    rows = pd.DataFrame(
+        [
+            _team("m1", "Newcastle", 3, 0, own_goals_for=1, own_goals_against=0),
+            _team("m2", "Newcastle", 1, 2, own_goals_for=0, own_goals_against=1),
+        ]
+    )
+    totals, per_match = aggregate_teams(rows)
+    row = totals.iloc[0]
+    assert (row["goals_for"], row["goals_against"], row["points"]) == (4, 2, 3)
+    assert (row["goals_from_shots"], row["goals_against_from_shots"]) == (3, 1)
+    assert row["goals_minus_xG"] == pytest.approx(3 - 2.0)
+    assert row["goal_conversion"] == pytest.approx(100 * 3 / 20)
+    assert per_match.iloc[0]["goals_minus_xG"] == pytest.approx((3 - 2.0) / 2)
+
+
+def test_tables_that_still_count_own_goals_as_finishing_are_refused(tmp_path):
+    from football_analysis.visuals.league_boards import League
+
+    for name in ("teams_totals", "teams_per_match", "players_totals", "players_per90"):
+        (tmp_path / f"{name}.csv").write_text("team,goals_for,xG\nNewcastle,3,1.05\n")
+    with pytest.raises(ValueError, match="aggregate_rounds"):
+        League.load(tmp_path)
+
+
 def test_rates_are_averaged_and_left_out_of_the_totals():
     rows = pd.DataFrame(
         [

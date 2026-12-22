@@ -65,13 +65,19 @@ class League:
                     if name and f"{side}_color" in info:
                         colours.setdefault(name, info[f"{side}_color"])
                         ids.setdefault(name, info[f"{side}_id"])
+        teams = read("teams_totals")
+        if "goals_from_shots" not in teams:
+            raise ValueError(
+                f"{folder.name} was written before own goals were separated. "
+                "Run scripts/aggregate_rounds.py for the same rounds again."
+            )
         return cls(
             folder=folder,
             title="PREMIER LEAGUE"
             if "Premier" in folder.name
             else folder.name.split("_20")[0].replace("_", " ").upper(),
             rounds=f"ROUNDS {label.group(1)}" if label else "",
-            teams=read("teams_totals"),
+            teams=teams,
             per_match=read("teams_per_match"),
             players=read("players_totals"),
             per90=read("players_per90"),
@@ -588,7 +594,7 @@ def team_profile(league: League, team: str) -> Path:
     _findings(fig, TEAM_SLICES, shares, raws, ranks, 0.79)
     _footnote(
         fig,
-        f"Slice length = share of the league this side beats · circle = rank of {size}, 1 is best · dashed ring = league median · ↓ fewer is better, so a long slice is a small figure",
+        f"Slice length = share of the league this side beats · circle = rank of {size}, 1 is best · dashed ring = league median · ↓ fewer is better, so a long slice is a small figure · goals − xG leaves out own goals",
         0.79,
         46,
     )

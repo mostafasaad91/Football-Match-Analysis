@@ -129,6 +129,8 @@ def enrich_team_store_frame(
         for key, val in extra_by_team.get(t_key, {}).items():
             if key != "team" and key not in row and val is not None:
                 row[key] = val
+        if o_key in extra_by_team:
+            row["own_goals_against"] = extra_by_team[o_key]["own_goals_for"]
         if row.get("ppda_passes_allowed") is not None and row.get("ppda_defensive_actions"):
             row["ppda"] = round(
                 float(row["ppda_passes_allowed"]) / float(row["ppda_defensive_actions"]),
@@ -173,8 +175,11 @@ def enrich_team_store_frame(
             row["xG_difference"] = round(float(row["xG"]) - float(row["xG_against"]), 3)
         if row.get("npxG") is not None and row.get("npxG_against") is not None:
             row["npxG_difference"] = round(float(row["npxG"]) - float(row["npxG_against"]), 3)
-        if goals_for is not None and row.get("xG") is not None:
-            row["goals_minus_xG"] = round(goals_for - float(row["xG"]), 3)
+        gifts = row.get("own_goals_for")
+        if goals_for is not None and row.get("xG") is not None and gifts is not None:
+            # An own goal is in the score but is nobody's finishing.
+            scored = goals_for - int(gifts)
+            row["goals_minus_xG"] = round(scored - float(row["xG"]), 3)
         if side and events is not None and not events.empty:
             row["goals_prevented"] = goalkeeper_shot_stopping(
                 events, (info or {}).get(f"{side}_id")

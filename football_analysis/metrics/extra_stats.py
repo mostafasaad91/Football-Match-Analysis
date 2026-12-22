@@ -147,6 +147,10 @@ def team_extra(events: pd.DataFrame, info: dict) -> pd.DataFrame:
             "ground_duels_won": ground_won,
             "ppda_passes_allowed": int(ppda["passes_allowed"]),
             "ppda_defensive_actions": int(ppda["defensive_actions"]),
+            # Part of the score, but no chance of this side's: logged under the opponent.
+            "own_goals_for": int(
+                (_flag(events, "is_goal") & _flag(events, "is_own_goal") & theirs).sum()
+            ),
         }
         breakdown = set_piece_breakdown(events, team_id)
         for key, label in (

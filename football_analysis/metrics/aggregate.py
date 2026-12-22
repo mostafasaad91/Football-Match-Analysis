@@ -270,7 +270,7 @@ TEAM_RATIOS = {
     "aerial_pct": ("aerials_won", "aerials", 100.0),
     "ground_duel_pct": ("ground_duels_won", "ground_duels", 100.0),
     "shot_accuracy": ("on_target", "shots", 100.0),
-    "goal_conversion": ("goals_for", "shots", 100.0),
+    "goal_conversion": ("goals_from_shots", "shots", 100.0),
     "xG_per_shot": ("xG", "shots", 1.0),
     "ppda": ("ppda_passes_allowed", "ppda_defensive_actions", 1.0),
     "xG_against_per_shot": ("xG_against", "shots_against", 1.0),
@@ -298,6 +298,15 @@ def _apply_team_ratios(table: pd.DataFrame, matches: pd.Series | None = None) ->
     ``table`` holds summed counts (``matches`` is None) or per-match means (``matches`` given);
     a ratio of two means equals the ratio of the two sums, so one rule serves both.
     """
+    # An own goal counts in the score and in the points, never as finishing: the
+    # columns set against xG and shots leave it out.
+    for goals, own, net in (
+        ("goals_for", "own_goals_for", "goals_from_shots"),
+        ("goals_against", "own_goals_against", "goals_against_from_shots"),
+    ):
+        if goals in table:
+            gifts = table[own].fillna(0) if own in table else 0
+            table[net] = table[goals] - gifts
     for name, (top, bottom, scale) in TEAM_RATIOS.items():
         if top in table and bottom in table:
             table[name] = _ratio(table[top], table[bottom], scale).values
@@ -305,8 +314,8 @@ def _apply_team_ratios(table: pd.DataFrame, matches: pd.Series | None = None) ->
         table["xG_difference"] = table["xG"] - table["xG_against"]
     if {"npxG", "npxG_against"} <= set(table.columns):
         table["npxG_difference"] = table["npxG"] - table["npxG_against"]
-    if {"goals_for", "xG"} <= set(table.columns):
-        table["goals_minus_xG"] = table["goals_for"] - table["xG"]
+    if {"goals_from_shots", "xG"} <= set(table.columns):
+        table["goals_minus_xG"] = table["goals_from_shots"] - table["xG"]
     return table
 
 

@@ -187,6 +187,25 @@ def test_goals_prevented_in_the_season_store_is_the_keepers_own_figure():
     assert aggregate_teams(season)[0].iloc[0]["goals_prevented"] == pytest.approx(2 * want)
 
 
+def test_the_season_store_keeps_own_goals_apart_from_finishing():
+    from football_analysis.metrics.store_enrichment import enrich_team_store_frame
+
+    goal = {"team_id": 2, "type": "Goal", "x": 92.0, "xG": 0.4}
+    events = _rows(goal, {**goal, "team_id": 1, "is_own_goal": True, "xG": None})
+    events["shot_whoscored_type"] = events["type"]
+    info = {"home_id": 1, "away_id": 2, "home_name": "H", "away_name": "A", "score": "0 - 2"}
+    base = pd.DataFrame(
+        [
+            {"side": "home", "team": "H", "team_id": 1, "xG": 0.0},
+            {"side": "away", "team": "A", "team_id": 2, "xG": 0.4},
+        ]
+    )
+    home, away = enrich_team_store_frame(base, events, info).to_dict("records")
+    assert (away["own_goals_for"], home["own_goals_against"]) == (1, 1)
+    assert (home["own_goals_for"], away["own_goals_against"]) == (0, 0)
+    assert away["goals_minus_xG"] == pytest.approx(1 - 0.4)
+
+
 def test_an_own_goal_does_not_make_a_leading_scorer():
     from football_analysis.reports.tactical_pdf_report import _player_leaders
 
