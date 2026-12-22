@@ -463,6 +463,8 @@ def counterpress_windows(events: pd.DataFrame, *, window_s: float = 5.0) -> pd.D
 # ─────────────────────────────────────────────────────────────────────────────
 def buildup_sequences(events: pd.DataFrame) -> pd.DataFrame:
     """Summarize each possession sequence by speed (m/s), directness, origin & outcome."""
+    from football_analysis.metrics.match_metrics import MARKER_TYPES
+
     cols = [
         "team_id",
         "origin",
@@ -477,6 +479,9 @@ def buildup_sequences(events: pd.DataFrame) -> pd.DataFrame:
         "xg",
     ]
     w = _ordered(events)
+    if not w.empty:
+        # Cards and substitutions sit at (0, 0) and are nobody's touch.
+        w = w[~w["type"].astype(str).isin(MARKER_TYPES)].reset_index(drop=True)
     if w.empty:
         return pd.DataFrame(columns=cols)
     q_all = w.get("qualifier_names", pd.Series("", index=w.index)).fillna("").astype(str).to_numpy()

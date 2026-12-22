@@ -65,3 +65,11 @@ def test_a_corner_played_back_is_a_set_piece_not_a_cutback():
     corner = {"x": 99.5, "y": 0.5, "end_x": 90.0, "end_y": 45.0, "is_cross": True}
     events = _rows({**corner, "qualifier_names": "['Cross', 'CornerTaken']"}, {**corner, "x": 95.0})
     assert ae.classify_crosses(events)["cross_type"].tolist() == ["Set-Piece", "Cutback"]
+
+
+def test_a_substitution_row_does_not_start_a_build_up_sequence():
+    on = {"type": "SubstitutionOn", "x": 0.0, "end_x": float("nan"), "second": 1}
+    move = [{"second": 3 + i, "x": 60.0 + 5 * i, "end_x": 65.0 + 5 * i} for i in range(3)]
+    with_sub = ae.buildup_sequences(_rows(on, *move))
+    assert with_sub["progress_m"].tolist() == [pytest.approx(15.0 * 1.05)]
+    pd.testing.assert_frame_equal(with_sub, ae.buildup_sequences(_rows(*move)))
