@@ -292,7 +292,7 @@ def test_visual_catalog_accepts_numbered_and_player_named_files(tmp_path):
             ]
         )
         assert catalog["number"].tolist() == ["01", "P02"]
-        assert catalog["title"].tolist() == ["Xg Flow", "Pedri"]
+        assert catalog["title"].tolist() == ["xG Flow", "Pedri"]
         assert catalog["file"].tolist() == [
             "01_xg_flow.png",
             "player_radars/Spain/Pedri.png",
