@@ -233,3 +233,10 @@ def test_a_shot_from_a_throw_in_move_is_not_itself_a_restart():
     assert (
         len(ae.counterpress_windows(tagged)) == len(ae.counterpress_windows(_rows(out, shot))) == 1
     )
+
+
+def test_a_shot_outside_the_match_periods_counts_in_neither_half():
+    from football_analysis.prose.tactical_article import _half_xg
+
+    shot = {"type": "MissedShots", "xG": 0.79, "minute": 120, "period_code": "pso"}
+    assert _half_xg(_rows(shot), 1) == (0.0, 0.0)
