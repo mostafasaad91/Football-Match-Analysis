@@ -203,15 +203,19 @@ def set_piece_summary(events: pd.DataFrame, team_id: Any) -> dict[str, float]:
     """Corners taken, how many brought a shot within ten seconds, and dead-ball shots, xG and goals (corners and free kicks; penalties are in ``xg_by_situation``)."""
     own = events[events["team_id"] == team_id]
     corners = own[_has(own, "CornerTaken")]
-    from football_analysis.metrics.match_metrics import corners_taken
+    from football_analysis.metrics.match_metrics import corners_taken, event_period_order
 
     all_clock = _clock(events)
+    period = event_period_order(events)
     shots = _shots(events)
     shots_t = all_clock.reindex(shots.index, fill_value=0.0)
     shot_team = shots["team_id"]
     corner_shot = 0
-    for t in all_clock.reindex(corners.index, fill_value=0.0):
-        corner_shot += int(((shot_team == team_id) & (shots_t >= t) & (shots_t <= t + 10)).any())
+    for index, t in all_clock.reindex(corners.index, fill_value=0.0).items():
+        same_half = period.reindex(shots.index).eq(period[index])
+        corner_shot += int(
+            ((shot_team == team_id) & same_half & (shots_t >= t) & (shots_t <= t + 10)).any()
+        )
     from football_analysis.metrics.match_metrics import dead_ball_totals
 
     dead = dead_ball_totals(events, team_id)

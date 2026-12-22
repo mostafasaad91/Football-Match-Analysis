@@ -148,3 +148,14 @@ def test_a_role_belongs_to_one_group_everywhere(role):
     from football_analysis.visuals.insight_visuals import role_group
 
     assert ae._role_group_simple(role) == role_group(role)
+
+
+def test_a_corner_ending_the_first_half_does_not_lead_to_a_second_half_shot():
+    from football_analysis.metrics.match_extras import set_piece_summary
+
+    corner = {"minute": 45, "second": 3, "qualifier_names": "['CornerTaken']"}
+    shot = {"minute": 45, "second": 8, "type": "MissedShots"}
+    assert set_piece_summary(_rows(corner, shot), 1)["corners_to_shot"] == 1
+    assert (
+        set_piece_summary(_rows(corner, {**shot, "period_code": "2h"}), 1)["corners_to_shot"] == 0
+    )
