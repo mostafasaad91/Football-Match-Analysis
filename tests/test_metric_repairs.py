@@ -182,3 +182,18 @@ def test_goals_prevented_in_the_season_store_is_the_keepers_own_figure():
     match = {"team": "H", "goals_for": 0, "goals_against": 3, "xGoT_against": 1.3}
     season = pd.DataFrame([{**match, "match_id": m, "goals_prevented": want} for m in "ab"])
     assert aggregate_teams(season)[0].iloc[0]["goals_prevented"] == pytest.approx(2 * want)
+
+
+def test_an_own_goal_does_not_make_a_leading_scorer():
+    from football_analysis.reports.tactical_pdf_report import _player_leaders
+
+    events = _rows(
+        {"type": "Goal", "player": "Own Goaler", "is_own_goal": True, "xG": 0.9},
+        {"type": "Goal", "player": "Own Goaler", "is_own_goal": True, "xG": 0.9},
+        {"type": "Goal", "player": "Striker", "xG": 0.3},
+    )
+    events["xT"] = 0.0
+    metrics = pd.DataFrame([{"team": "H", "team_id": 1, "player": "Striker"}])
+    leaders = " ".join(str(v) for v in _player_leaders(events, metrics, "H").values())
+    assert "Striker" in leaders
+    assert "Own Goaler" not in leaders

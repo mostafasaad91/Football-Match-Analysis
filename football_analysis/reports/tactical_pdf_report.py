@@ -335,9 +335,12 @@ def _player_leaders(
         if team_id is not None
         else events.iloc[0:0].copy()
     )
-    goals = frame[_bool(frame.get("is_goal", pd.Series(False, index=frame.index)))]
+    own_goal = _bool(frame.get("is_own_goal", pd.Series(False, index=frame.index)))
+    goals = frame[_bool(frame.get("is_goal", pd.Series(False, index=frame.index))) & ~own_goal]
     goal_counts = goals.groupby("player").size().sort_values(ascending=False)
-    shots = frame[_bool(frame.get("is_shot", pd.Series(False, index=frame.index)))].copy()
+    shots = frame[
+        _bool(frame.get("is_shot", pd.Series(False, index=frame.index))) & ~own_goal
+    ].copy()
     shots["xG"] = pd.to_numeric(shots.get("xG", 0), errors="coerce").fillna(0)
     shot_xg = shots.groupby("player")["xG"].sum().sort_values(ascending=False)
     passes = frame[
