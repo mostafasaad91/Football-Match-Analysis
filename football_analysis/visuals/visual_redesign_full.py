@@ -56,6 +56,8 @@ from football_analysis.visuals.visualization_components import (
 from football_analysis.visuals import visual_redesign_preview as base
 from football_analysis.visuals.typography import display
 from football_analysis.metrics.match_metrics import (
+    BOX_X,
+    FINAL_THIRD_X,
     LABEL_BALL_WINNING,
     ball_won_events,
     defensive_height_m,
@@ -2687,8 +2689,10 @@ def zone14(events, team_id, number):
     successful = team["outcome"].astype(str).str.lower().eq("successful")
     zone = (
         successful
-        & pd.to_numeric(team["end_x"], errors="coerce").between(70, 83)
-        & pd.to_numeric(team["end_y"], errors="coerce").between(35, 65)
+        & pd.to_numeric(team["end_x"], errors="coerce").between(
+            FINAL_THIRD_X, BOX_X, inclusive="left"
+        )
+        & pd.to_numeric(team["end_y"], errors="coerce").between(36.8, 63.2)
     )
     actions = team[zone].dropna(subset=["x", "y", "end_x", "end_y"])
     final_third = team[successful & (pd.to_numeric(team["end_x"], errors="coerce") >= 66.7)].copy()
@@ -2747,8 +2751,8 @@ def zone14(events, team_id, number):
             bbox=dict(boxstyle="round,pad=0.28", fc=PANEL, ec=color, lw=1.15, alpha=0.97),
             zorder=6,
         )
-    zx1, zy1 = attack_xy([70], [35])
-    zx2, zy2 = attack_xy([83], [65])
+    zx1, zy1 = attack_xy([FINAL_THIRD_X], [36.8])
+    zx2, zy2 = attack_xy([BOX_X], [63.2])
     pitch.add_patch(
         Rectangle(
             (min(zx1[0], zx2[0]), min(zy1[0], zy2[0])),

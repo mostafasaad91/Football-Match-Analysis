@@ -439,3 +439,40 @@ def test_f24_gk_saves_excludes_penalty_shootout(monkeypatch, tmp_path):
         assert cards["SAVE RATE"] == "100%"
     finally:
         plt.close(fig)
+
+
+def test_f25_zone14_bounds_match_channel_creation_breakdown(monkeypatch, tmp_path):
+    assert match_facts.ZONE14 == ((FINAL_THIRD_X, BOX_X), (36.8, 63.2))
+
+    _configure(tmp_path)
+    events = _rows(
+        {"team_id": 1, "x": 50.0, "y": 50.0, "end_x": 68.0, "end_y": 50.0},
+        {"team_id": 1, "x": 50.0, "y": 50.0, "end_x": 75.0, "end_y": 36.0},
+        {"team_id": 1, "x": 50.0, "y": 50.0, "end_x": 83.0, "end_y": 50.0},
+    )
+    assert channel_creation_breakdown(events, team_id=1)["zone14_passes"] == 1
+
+    captured = {}
+
+    def fake_save(fig, name):
+        captured["fig"] = fig
+        return tmp_path / name
+
+    monkeypatch.setattr(vr_full, "save", fake_save)
+    vr_full.zone14(events, 1, 12)
+    fig = captured["fig"]
+    try:
+        side_texts = [t.get_text() for ax in fig.axes for t in ax.texts]
+        assert "Zone 14 entries: 1" in side_texts
+        rect = next(
+            p
+            for ax in fig.axes
+            for p in ax.patches
+            if getattr(p, "get_hatch", lambda: None)() == "//"
+        )
+        assert rect.get_y() == pytest.approx(FINAL_THIRD_X * 1.05)
+        assert rect.get_height() == pytest.approx((BOX_X - FINAL_THIRD_X) * 1.05)
+        assert rect.get_x() == pytest.approx((50.0 - 63.2) * 0.68)
+        assert rect.get_width() == pytest.approx((63.2 - 36.8) * 0.68)
+    finally:
+        plt.close(fig)
