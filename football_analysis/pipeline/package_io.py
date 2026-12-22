@@ -155,6 +155,16 @@ def transactional_package(function):
                         f"Published in part: {held} could not be replaced (open in another "
                         f"program?). Close it and build again; the new files are in {stage}"
                     ) from error
+                # The folder was not replaced, so files the new build did not write stay.
+                left = sorted(
+                    p.relative_to(original).as_posix()
+                    for p in original.rglob("*")
+                    if p.is_file() and not (stage / p.relative_to(original)).exists()
+                )
+                if left:
+                    print(
+                        f"  ! {original.name} was locked; left from the last build: {', '.join(left)}"
+                    )
                 shutil.rmtree(stage, ignore_errors=True)
                 backup = None
                 published_in_place = True

@@ -174,3 +174,20 @@ def test_a_file_held_open_during_an_in_place_publish_is_an_error(tmp_path, monke
             build(output_dir=folder, events=pd.DataFrame({"event_id": [1]}), match_info={})
     finally:
         (folder / "01_board.png").chmod(0o666)
+
+
+def test_files_left_from_the_last_build_are_named_after_an_in_place_publish(
+    tmp_path, monkeypatch, capsys
+):
+    folder = _published(tmp_path)
+    (folder / "99_old_board.png").write_bytes(b"old")
+
+    def locked(*_args, **_kwargs):
+        raise PermissionError("in use")
+
+    monkeypatch.setattr(package_io.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(Path, "rename", locked)
+    build = package_io.transactional_package(_render)
+    build(output_dir=folder, events=pd.DataFrame({"event_id": [1]}), match_info={})
+    printed = capsys.readouterr().out
+    assert "99_old_board.png" in printed and "01_board.png" not in printed
