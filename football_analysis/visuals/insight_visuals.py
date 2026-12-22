@@ -944,7 +944,19 @@ def _history_rows(directory, match, events=None):
 
 
 def _mark_today(ax, charts, hist, today, x, y):
-    """The two sides' other matches small, this one large and named."""
+    """The two sides' other matches small, this one large and named, the other teams hollow."""
+    others = hist[~hist.team.isin(charts.names.values())]
+    if len(others):
+        # Hollow and named: filled grey dots read as the matches of a side whose colour is grey.
+        ax.scatter(
+            others[x],
+            others[y],
+            facecolors="none",
+            edgecolors=MUTED,
+            alpha=0.6,
+            s=28,
+            label="Other teams",
+        )
     for tid, name in charts.names.items():
         g = hist[hist.team.eq(name)]
         if len(g):
@@ -1285,7 +1297,6 @@ def build_insight_visuals(events, players, info, out):
             "Comparable metric version; one point per team-match, not the two teams of one fixture",
         )
         ax = axes[0]
-        ax.scatter(hist.field_tilt, hist.xG, color=MUTED, alpha=0.45, s=28)
         _mark_today(ax, charts, hist, today, "field_tilt", "xG")
         ax.set_xlabel("Field tilt (%)")
         ax.set_ylabel("xG")
@@ -1305,7 +1316,6 @@ def build_insight_visuals(events, players, info, out):
                 "Same competition and metric version | one point per team-match",
             )
             ax = axes[0]
-            ax.scatter(valid.ppda, valid.risk, color=MUTED, alpha=0.55, s=30)
             _mark_today(
                 ax,
                 charts,

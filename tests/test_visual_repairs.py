@@ -704,3 +704,22 @@ def test_story_slide5_keeps_each_label_inside_its_part_of_the_bar(monkeypatch, t
         assert any(p.x0 <= box.x0 and box.x1 <= p.x1 and p.y0 <= box.y0 <= p.y1 for p in parts), (
             text
         )
+
+
+def test_the_season_boards_tell_other_teams_from_a_side_in_grey():
+    """Every other team was a filled grey dot, and so were the matches of a side whose colour is grey."""
+    from types import SimpleNamespace
+
+    from football_analysis.visuals import insight_visuals as iv
+
+    fig, ax = plt.subplots()
+    charts = SimpleNamespace(
+        names={1: "Celtic", 2: "Ferencvaros"}, colors={1: "#0B8A4B", 2: "#9CA3AF"}
+    )
+    teams = ["Celtic", "Ferencvaros", "Lyon", "Roma", "Porto"]
+    hist = pd.DataFrame({"team": teams, "field_tilt": range(5), "xG": range(5)})
+    iv._mark_today(ax, charts, hist, pd.DataFrame(), "field_tilt", "xG")
+    dots = {c.get_label(): (len(c.get_offsets()), len(c.get_facecolor())) for c in ax.collections}
+    plt.close(fig)
+    assert dots["Other teams"] == (3, 0), "hollow, and only the teams that did not play this match"
+    assert dots["Ferencvaros · other matches"] == (1, 1)
