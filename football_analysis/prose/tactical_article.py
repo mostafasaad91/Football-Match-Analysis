@@ -625,7 +625,7 @@ def _red_card_effect(facts, red) -> str:
         lead = "The red card changed the game."
         verdict = f"With ten men, {down.name} could no longer build pressure" + (
             f", and {full.name} had the space a missing player leaves."
-            if full_after > full_before
+            if round(full_after, 2) > round(full_before, 2)
             else "."
         )
     elif full_after >= 1.5 * max(full_before, 0.05):

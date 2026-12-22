@@ -240,3 +240,8 @@ def test_a_shot_outside_the_match_periods_counts_in_neither_half():
 
     shot = {"type": "MissedShots", "xG": 0.79, "minute": 120, "period_code": "pso"}
     assert _half_xg(_rows(shot), 1) == (0.0, 0.0)
+
+
+def test_the_space_claim_follows_the_figures_as_printed():
+    # 0.200 and 0.202 both print as 0.20.
+    assert "space" not in _sent_off(before=(1.0, 0.4), after=(0.1, 0.202))
