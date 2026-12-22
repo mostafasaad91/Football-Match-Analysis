@@ -65,3 +65,37 @@ def test_pressing_timeline_values_do_not_overprint(boards):
     _name, pairs = captured[-1]
     numeric = [p for p in pairs if all(s.replace(".", "", 1).isdigit() for s in p)]
     assert not numeric, numeric
+
+
+def test_spell_figures_read_on_the_block_they_sit_on(boards, monkeypatch):
+    """Arsenal's red took black figures: chosen for the kit, drawn on a darker block."""
+    from matplotlib.colors import to_hex
+    from matplotlib.patches import Rectangle
+
+    from football_analysis.visuals.visualization_components import contrast_ratio
+
+    full, events, _captured = boards
+    kits = {full.HOME_ID: "#95BFE5", full.AWAY_ID: "#F10107"}
+    monkeypatch.setattr(full, "TEAM_COLOR", kits)
+    found = []
+
+    def measure(fig, name):
+        fig.canvas.draw()
+        for ax in fig.axes:
+            blocks = [p for p in ax.patches if isinstance(p, Rectangle)]
+            for label in ax.texts:
+                x, y = label.get_position()
+                if not label.get_text().endswith("xG") or not 0 < y < 1:
+                    continue
+                under = [b for b in blocks if b.get_x() <= x <= b.get_x() + b.get_width()]
+                top = max(under, key=lambda b: b.get_zorder())
+                assert top.get_facecolor()[3] == 1.0
+                found.append(contrast_ratio(label.get_color(), to_hex(top.get_facecolor())))
+        plt.close(fig)
+        return Path(name)
+
+    monkeypatch.setattr(full, "save", measure)
+    full.momentum(events)
+    # The red block, not only some block: white on it is 5.5:1.
+    assert found and min(found) >= 4.5, found
+    assert any(ratio == pytest.approx(5.5, abs=0.1) for ratio in found), found

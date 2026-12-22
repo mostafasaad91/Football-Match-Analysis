@@ -5731,6 +5731,12 @@ def momentum(events):
     band.set_ylim(0, 1)
     band.set_yticks([])
     narrow_side = 1
+    # Mixed with the page rather than see-through: the figures sit on these, so
+    # their ink has to be chosen for the colour that is really drawn, and the
+    # home slice must not let the away colour underneath show through.
+    home_fill, away_fill = (
+        mcolors.to_hex(_mix(colour, BG, 0.12)) for colour in (home_colour, away_colour)
+    )
     for lo, hi, _sign in runs:
         window = (grid >= lo) & (grid < hi)
         home_threat = float(slow_home[window].sum()) if window.any() else 0.0
@@ -5741,13 +5747,9 @@ def momentum(events):
         home_xg = float(segment.loc[segment["team_id"].eq(HOME_ID), "xG"].sum())
         away_xg = float(segment.loc[segment["team_id"].eq(AWAY_ID), "xG"].sum())
 
+        band.add_patch(Rectangle((lo, 0.0), hi - lo, 1.0, facecolor=away_fill, lw=0, zorder=3))
         band.add_patch(
-            Rectangle((lo, 0.0), hi - lo, 1.0, facecolor=away_colour, alpha=0.88, lw=0, zorder=3)
-        )
-        band.add_patch(
-            Rectangle(
-                (lo, 0.0), (hi - lo) * held, 1.0, facecolor=home_colour, alpha=0.88, lw=0, zorder=4
-            )
+            Rectangle((lo, 0.0), (hi - lo) * held, 1.0, facecolor=home_fill, lw=0, zorder=4)
         )
         band.plot([hi, hi], [0, 1], color=BG, lw=1.4, zorder=6)
 
@@ -5760,7 +5762,7 @@ def momentum(events):
             # On the wider of the two slices, so the boundary between them
             # never runs through the middle of the label.
             anchor = lo + (hi - lo) * (held / 2 if held >= 0.5 else (1 + held) / 2)
-            fill = home_colour if held >= 0.5 else away_colour
+            fill = home_fill if held >= 0.5 else away_fill
             band.text(
                 anchor,
                 0.66,
