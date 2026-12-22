@@ -782,7 +782,12 @@ def test_new_tactical_metrics_and_store_enrichment():
     t_enriched = enrich_team_store_frame(team_base, events, info, xg=xg).set_index("side")
     assert t_enriched.loc["home", "average_age"] == pytest.approx(25.4)
     assert t_enriched.loc["home", "goals_prevented"] == pytest.approx(0.0)
-    assert t_enriched.loc["away", "goals_prevented"] == pytest.approx(-0.50)
+    # The keeper's figure on the match pages, not xGoT against minus all goals.
+    from football_analysis.metrics.match_metrics import goalkeeper_shot_stopping
+
+    keeper = goalkeeper_shot_stopping(events, 2)["goals_prevented"]
+    assert keeper < 0
+    assert t_enriched.loc["away", "goals_prevented"] == pytest.approx(keeper)
     assert t_enriched.loc["home", "xG_against"] == pytest.approx(0.0)
     assert t_enriched.loc["home", "through_balls"] == 1
 

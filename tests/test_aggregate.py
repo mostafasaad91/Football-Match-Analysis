@@ -209,15 +209,36 @@ def test_progressive_passes_and_build_up_successes_are_counts_not_rates():
 def test_for_and_against_figures_become_differences():
     rows = pd.DataFrame(
         [
-            _team("m1", "Arsenal", 3, 1, xG=2.0, xG_against=0.5, xGoT_against=1.2, shots_against=5),
-            _team("m2", "Arsenal", 0, 0, xG=1.0, xG_against=1.5, xGoT_against=0.3, shots_against=9),
+            _team(
+                "m1",
+                "Arsenal",
+                3,
+                1,
+                xG=2.0,
+                xG_against=0.5,
+                xGoT_against=1.2,
+                shots_against=5,
+                goals_prevented=0.2,
+            ),
+            _team(
+                "m2",
+                "Arsenal",
+                0,
+                0,
+                xG=1.0,
+                xG_against=1.5,
+                xGoT_against=0.3,
+                shots_against=9,
+                goals_prevented=0.3,
+            ),
         ]
     )
     totals, _ = aggregate_teams(rows)
     row = totals.iloc[0]
     assert row["xG_difference"] == pytest.approx(1.0)
     assert row["goals_minus_xG"] == pytest.approx(0.0)
-    assert row["goals_prevented"] == pytest.approx(1.5 - 1.0)
+    # Added up from the matches: xGoT against less all goals would count own goals.
+    assert row["goals_prevented"] == pytest.approx(0.2 + 0.3)
 
 
 def test_pass_completion_is_recomputed_from_the_counts():
