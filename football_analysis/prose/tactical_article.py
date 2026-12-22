@@ -207,15 +207,25 @@ class _Extras:
 
 
 def _half_xg(events: pd.DataFrame, team_id: int) -> tuple[float, float]:
-    """Return (1H xG, 2H xG) from shot events for a given team."""
-    if events is None or events.empty or "team_id" not in events or "minute" not in events:
+    """Return (1H xG, 2H xG) from shot events for a given team.
+
+    By period, not by minute: 45+3 belongs to the first half.
+    """
+    from football_analysis.metrics.match_metrics import event_period_order
+
+    if events is None or events.empty or "team_id" not in events:
         return 0.0, 0.0
-    sh = events[(events["team_id"] == team_id) & _flag(events, "is_shot")]
+    sh = events[
+        (events["team_id"] == team_id)
+        & _flag(events, "is_shot")
+        & ~_flag(events, "is_own_goal")
+        & ~_flag(events, "is_penalty_shootout")
+    ]
     if sh.empty or "xG" not in sh:
         return 0.0, 0.0
-    mins = pd.to_numeric(sh["minute"], errors="coerce").fillna(0)
+    half = event_period_order(sh)
     xgs = pd.to_numeric(sh["xG"], errors="coerce").fillna(0.0)
-    return float(xgs[mins <= 45].sum()), float(xgs[mins > 45].sum())
+    return float(xgs[half.eq(1)].sum()), float(xgs[half.eq(2)].sum())
 
 
 def _cap_headline(prefix: str, hook: str, compact_hook: str, limit: int = 88) -> str:

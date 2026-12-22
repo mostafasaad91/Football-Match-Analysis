@@ -95,3 +95,16 @@ def test_a_ball_that_went_out_is_not_a_loss_to_counterpress():
     for restart in ("ThrowIn", "GoalKick"):
         restarted = {"second": 4, "team_id": 2, "qualifier_names": f"['{restart}']"}
         assert ae.counterpress_windows(_rows(out, restarted)).empty
+
+
+def test_half_xg_is_split_by_period_and_leaves_own_goals_out():
+    from football_analysis.prose.tactical_article import _half_xg
+
+    shot = {"type": "MissedShots", "xG": 0.2}
+    events = _rows(
+        {**shot, "minute": 47},
+        {**shot, "period_code": "2h", "minute": 45, "xG": 0.3},
+        {**shot, "period_code": "2h", "minute": 80, "type": "Goal", "is_own_goal": True},
+        {**shot, "period_code": "pso", "minute": 120, "is_penalty_shootout": True},
+    )
+    assert _half_xg(events, 1) == (pytest.approx(0.2), pytest.approx(0.3))
