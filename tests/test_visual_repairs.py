@@ -1,0 +1,252 @@
+"""Each test pins one defect fixed in the visual repair pass."""
+
+from __future__ import annotations
+
+import matplotlib
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+from matplotlib import colors as mcolors
+import pandas as pd
+import pytest
+
+from football_analysis.metrics import match_facts
+from football_analysis.metrics.match_metrics import (
+    BOX_X,
+    FINAL_THIRD_X,
+    channel_creation_breakdown,
+)
+from football_analysis.visuals import (
+    player_dossier as pdoss,
+    tactical_extensions as te,
+    visual_redesign_full as vr_full,
+    visual_redesign_preview as vr_preview,
+)
+
+
+def _rows(*rows: dict) -> pd.DataFrame:
+    """Events with the columns the visuals read; each row states what differs."""
+    base = {
+        "period_code": "1h",
+        "minute": 10,
+        "second": 0,
+        "team_id": 1,
+        "player": "A",
+        "type": "Pass",
+        "outcome": "Successful",
+        "x": 50.0,
+        "y": 50.0,
+        "end_x": 60.0,
+        "end_y": 50.0,
+        "xG": 0.0,
+        "xT": 0.0,
+        "qualifier_names": "[]",
+    }
+    frame = pd.DataFrame([{**base, **row} for row in rows])
+    frame["event_id"] = range(len(frame))
+    frame["is_pass"] = frame["type"].eq("Pass")
+    frame["is_shot"] = frame["type"].isin(
+        ["Goal", "SavedShot", "MissedShots", "BlockedShot", "ShotOnPost"]
+    )
+    frame["shot_whoscored_type"] = frame["type"]
+    for column in ("is_goal", "is_own_goal", "is_penalty", "is_penalty_shootout", "is_key_pass"):
+        if column not in frame:
+            frame[column] = frame["type"].eq("Goal") if column == "is_goal" else False
+        frame[column] = frame[column].fillna(False).astype(bool)
+    return frame
+
+
+def _configure(tmp_path) -> dict:
+    info = {
+        "home_id": 1,
+        "away_id": 2,
+        "home_name": "Home",
+        "away_name": "Away",
+        "home_color": "#C8102E",
+        "away_color": "#1D4ED8",
+        "score": "1-1",
+    }
+    vr_full.configure_match(info, tmp_path)
+    return info
+
+
+def _dossier_palette() -> dict[str, str]:
+    return {
+        "bg": "#030616",
+        "panel": "#090F22",
+        "grid": "#1C2033",
+        "fg": "#FFFFFF",
+        "muted": "#B4BACB",
+        "gold": "#FFC23C",
+        "good": "#22C55E",
+        "bad": "#EF4444",
+    }
+
+
+def test_f15a_momentum_separates_first_half_stoppage_from_second_half(monkeypatch, tmp_path):
+    _configure(tmp_path)
+    events = _rows(
+        {"period_code": "1h", "minute": 48, "second": 0, "team_id": 1, "xT": 1.0},
+        {"period_code": "2h", "minute": 47, "second": 0, "team_id": 2, "xT": 1.0},
+        {
+            "period_code": "2h",
+            "minute": 47,
+            "second": 0,
+            "team_id": 2,
+            "type": "Goal",
+            "player": "Striker",
+            "xG": 0.4,
+        },
+        {"period_code": "2h", "minute": 90, "second": 0, "team_id": 1, "xT": 0.1},
+    )
+    threat = pd.to_numeric(events["xT"], errors="coerce").fillna(0.0)
+    grid, home, away, last = vr_full._momentum_rolling(events, "xT", threat > 0)
+    assert last > 92.0
+    assert grid[int(away.argmax())] > grid[int(home.argmax())]
+
+    captured = {}
+
+    def fake_save(fig, name):
+        captured["fig"] = fig
+        return tmp_path / name
+
+    monkeypatch.setattr(vr_full, "save", fake_save)
+    vr_full.momentum(events)
+    fig = captured["fig"]
+    try:
+        ht = next(t for ax in fig.axes for t in ax.texts if t.get_text() == "HT")
+        assert ht.get_position()[0] > 47.5
+
+        goal_ann = next(t for ax in fig.axes for t in ax.texts if t.get_text() == "Striker 47'")
+        assert goal_ann.xy[0] > 49.0
+
+        band = next(ax for ax in fig.axes if "60" in [t.get_text() for t in ax.get_xticklabels()])
+        tick_map = {t.get_text(): pos for pos, t in zip(band.get_xticks(), band.get_xticklabels())}
+        assert tick_map["60"] > 62.0
+    finally:
+        plt.close(fig)
+
+
+def test_f15b_goals_breakdown_uses_play_order_and_blocks_halftime_assist(monkeypatch, tmp_path):
+    _configure(tmp_path)
+    events = _rows(
+        {
+            "period_code": "1h",
+            "minute": 45,
+            "second": 50,
+            "team_id": 1,
+            "player": "Creator",
+            "is_key_pass": True,
+        },
+        {
+            "period_code": "1h",
+            "minute": 47,
+            "second": 0,
+            "team_id": 1,
+            "type": "Goal",
+            "player": "FirstHalfScorer",
+            "xG": 0.5,
+        },
+        {
+            "period_code": "2h",
+            "minute": 46,
+            "second": 0,
+            "team_id": 1,
+            "type": "Goal",
+            "player": "SecondHalfScorer",
+            "xG": 0.5,
+        },
+    )
+    captured = {}
+
+    def fake_save(fig, name):
+        captured["fig"] = fig
+        return tmp_path / name
+
+    monkeypatch.setattr(vr_full, "save", fake_save)
+    vr_full.goals_breakdown(events)
+    fig = captured["fig"]
+    try:
+        labels = [t.get_text() for ax in fig.axes for t in ax.texts]
+        first = next(lbl for lbl in labels if "FirstHalfScorer" in lbl)
+        second = next(lbl for lbl in labels if "SecondHalfScorer" in lbl)
+        assert labels.index(first) < labels.index(second)
+        assert "UNASSISTED" in second
+        assert "Creator" not in second
+    finally:
+        plt.close(fig)
+
+
+def test_f15b_goal_origins_and_xg_flow_use_play_order(monkeypatch, tmp_path):
+    _configure(tmp_path)
+    events = _rows(
+        {"period_code": "1h", "minute": 47, "second": 0, "team_id": 1, "x": 60.0, "end_x": 80.0},
+        {
+            "period_code": "1h",
+            "minute": 47,
+            "second": 2,
+            "team_id": 1,
+            "type": "Goal",
+            "player": "First",
+            "x": 90.0,
+            "xG": 0.5,
+        },
+        {"period_code": "2h", "minute": 46, "second": 0, "team_id": 2, "x": 60.0, "end_x": 80.0},
+        {
+            "period_code": "2h",
+            "minute": 46,
+            "second": 2,
+            "team_id": 2,
+            "type": "Goal",
+            "player": "Second",
+            "x": 90.0,
+            "xG": 0.5,
+        },
+    )
+    captured = {}
+
+    def fake_save_full(fig, name):
+        captured["full"] = fig
+        return tmp_path / name
+
+    def fake_save_preview(fig, name):
+        captured["preview"] = fig
+        return tmp_path / name
+
+    monkeypatch.setattr(vr_full, "save", fake_save_full)
+    monkeypatch.setattr(vr_preview, "save", fake_save_preview)
+
+    vr_full.goal_origins(events)
+    vr_preview.xg_flow(events)
+    try:
+        minutes = [t.get_text() for t in captured["full"].texts if t.get_text() in ("47′", "46′")]
+        assert minutes == ["47′", "46′"]
+
+        preview_texts = [t.get_text() for ax in captured["preview"].axes for t in ax.texts]
+        assert "0–1" not in preview_texts
+    finally:
+        plt.close(captured["full"])
+        plt.close(captured["preview"])
+
+
+def test_f15c_action_clock_keeps_first_half_stoppage_vaep_in_30_45():
+    p_ev = _rows(
+        {"period_code": "1h", "minute": 47},
+        {"period_code": "2h", "minute": 47},
+    )
+    p_vaep = pd.DataFrame(
+        [
+            {"period_code": "1h", "minute": 47, "vaep": 0.50},
+            {"period_code": "2h", "minute": 47, "vaep": -0.50},
+        ]
+    )
+    pal = _dossier_palette()
+    fig, ax = plt.subplots()
+    try:
+        pdoss._action_clock(ax, p_ev, p_vaep, pal, "#38BDF8")
+        rims = [p for p in ax.patches if hasattr(p, "r") and abs(p.r - 1.08) < 1e-6]
+        assert len(rims) == 6
+        assert mcolors.to_hex(rims[2].get_facecolor()).lower() == pal["good"].lower()
+        assert mcolors.to_hex(rims[3].get_facecolor()).lower() == pal["bad"].lower()
+    finally:
+        plt.close(fig)
