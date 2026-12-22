@@ -621,11 +621,12 @@ def _red_card_effect(facts, red) -> str:
         f"Before it, {full.name} were producing {full_before:.2f} expected goals per half-hour and "
         f"{down.name} {down_before:.2f}; afterwards it was {full_after:.2f} against {down_after:.2f}."
     )
-    if down_before > 0 and down_after <= 0.6 * down_before:
+    if round(down_before, 2) > 0 and down_after <= 0.6 * down_before:
         lead = "The red card changed the game."
-        verdict = (
-            f"With ten men, {down.name} could no longer build pressure, and {full.name} had the "
-            f"space a missing player leaves."
+        verdict = f"With ten men, {down.name} could no longer build pressure" + (
+            f", and {full.name} had the space a missing player leaves."
+            if full_after > full_before
+            else "."
         )
     elif full_after >= 1.5 * max(full_before, 0.05):
         lead = "The red card opened the game up."
@@ -633,8 +634,7 @@ def _red_card_effect(facts, red) -> str:
     else:
         lead = "The red card changed less than expected."
         verdict = (
-            f"{down.name} were chasing by then and kept coming, so the extra man changed less "
-            f"than it might have."
+            f"{down.name} kept coming with ten men, so the extra man changed less than it might have."
             if facts.winner() is full and down_after > 0
             else f"{full.name} did not turn the extra man into clearly better chances."
         )

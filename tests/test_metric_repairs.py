@@ -138,9 +138,10 @@ def test_the_red_card_sentence_agrees_with_the_numbers_it_prints():
     assert collapse not in _sent_off(before=(0.0, 1.0), after=(0.0, 0.5))
 
 
-def test_a_side_that_drew_is_not_said_to_have_been_chasing():
-    assert "chasing" not in _sent_off(before=(0.4, 1.0), after=(0.9, 0.3))
-    assert "chasing" in _sent_off(before=(0.4, 1.0), after=(0.9, 0.3), winner="away")
+def test_nobody_is_said_to_have_been_chasing():
+    # The final result does not say who was behind when the card was shown.
+    for winner in (None, "away"):
+        assert "chasing" not in _sent_off(before=(0.4, 1.0), after=(0.9, 0.3), winner=winner)
 
 
 @pytest.mark.parametrize("role", ["DML", "DMR", "DMC", "DC", "AML", "FWL", "SS", "GK", "Sub", None])
@@ -206,3 +207,11 @@ def test_goals_are_listed_in_the_order_they_were_scored():
     early = {"type": "Goal", "minute": 46, "player": "Second Half", "period_code": "2h"}
     rows, _timeline = _goal_summary(_rows(late, early), {1: "H"})
     assert [row["player"] for row in rows] == ["First Half", "Second Half"]
+
+
+def test_the_red_card_verdict_claims_only_what_the_match_shows():
+    # The side with the extra man created nothing: it did not use any space.
+    assert "space" not in _sent_off(before=(1.0, 1.0), after=(0.1, 0.0))
+    assert "space" in _sent_off(before=(1.0, 0.2), after=(0.1, 0.5))
+    # 0.00 before and 0.00 after is not a collapse.
+    assert "no longer" not in _sent_off(before=(0.009, 1.0), after=(0.0, 0.5))
