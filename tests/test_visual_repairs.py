@@ -250,3 +250,23 @@ def test_f15c_action_clock_keeps_first_half_stoppage_vaep_in_30_45():
         assert mcolors.to_hex(rims[3].get_facecolor()).lower() == pal["bad"].lower()
     finally:
         plt.close(fig)
+
+
+def test_f16_mini_phase_flow_marks_non_goal_shots_lost_and_labels_other():
+    p_ev = _rows(
+        {"type": "SavedShot", "outcome": "Successful", "x": 85.0},
+        {"type": "MissedShots", "outcome": "Successful", "x": 85.0},
+        {"type": "BlockedShot", "outcome": "Successful", "x": 85.0},
+        {"type": "ShotOnPost", "outcome": "Successful", "x": 85.0},
+        {"type": "BallTouch", "outcome": "Unsuccessful", "x": 50.0},
+    )
+    fig, ax = plt.subplots()
+    try:
+        pdoss._mini_phase_flow(ax, p_ev, _dossier_palette(), "#38BDF8")
+        labels = [t.get_text() for t in ax.texts]
+        assert "Lost\n5" in labels
+        assert not any(lbl.startswith("Retained") for lbl in labels)
+        assert "Other\n1" in labels
+        assert not any(lbl.startswith("Duel") for lbl in labels)
+    finally:
+        plt.close(fig)

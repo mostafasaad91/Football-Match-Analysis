@@ -656,8 +656,11 @@ def _mini_phase_flow(ax, p_ev: pd.DataFrame, pal: dict[str, Any], team_col: str)
         ),
     )
     out = valid.get("outcome", pd.Series("", index=valid.index)).astype(str).str.lower()
+    non_goal_shots = types.isin({"SavedShot", "MissedShots", "BlockedShot", "ShotOnPost"})
     valid["res_col"] = np.where(
-        types == "Goal", "Goal", np.where(out == "successful", "Retained", "Lost")
+        types == "Goal",
+        "Goal",
+        np.where((out == "successful") & ~non_goal_shots, "Retained", "Lost"),
     )
 
     total = max(len(valid), 1)
@@ -773,7 +776,7 @@ def _mini_phase_flow(ax, p_ev: pd.DataFrame, pal: dict[str, Any], team_col: str)
                     zorder=3,
                 )
             )
-            lbl_txt = f"Duel\n{v}" if k == "Other" else f"{k}\n{v}"
+            lbl_txt = f"{k}\n{v}"
             ax.text(
                 x + dx,
                 y + h / 2.0,
