@@ -105,6 +105,7 @@ class Side:
     off_target: int = 0
     blocked: int = 0
     goals: int = 0
+    own_goals_for: int = 0  # part of goals: put in by the opponent, so no chance of this side's
     big_chances: int = 0
 
     # Territory and progression
@@ -986,6 +987,22 @@ def _fill_timeline(facts: MatchFacts, events: pd.DataFrame, sides: dict[str, Sid
     shots = events[_truthy(events["is_shot"])] if "is_shot" in events.columns else events.iloc[0:0]
     for _, row in play_order(shots).iterrows():
         side = side_of(row)
+        # The feed logs an own goal against the scorer's own side. It counts for
+        # the other one, and it is a goal without being anybody's shot.
+        if str(row.get("is_own_goal")).lower() == "true":
+            credited = next((s for s in sides.values() if s is not side), None)
+            if credited is not None:
+                credited.own_goals_for += 1
+            facts.goals.append(
+                {
+                    "minute": _int(row.get("minute")),
+                    "player": str(row.get("player")),
+                    "team": credited.name if credited else "",
+                    "side": credited.key if credited else "",
+                    "own_goal": True,
+                }
+            )
+            continue
         qualifiers = str(row.get("qualifier_names") or "")
         facts.shots.append(
             {

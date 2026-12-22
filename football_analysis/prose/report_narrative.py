@@ -237,6 +237,11 @@ def _chance_kind(xg) -> str:
     return "a clear chance, taken"
 
 
+def _credit(goal) -> str:
+    """The side a goal counts for, saying so when the scorer played for the other."""
+    return f"own goal for {goal['team']}" if goal.get("own_goal") else goal["team"]
+
+
 def _what_the_opener_framed(at) -> str:
     """What the first goal's timing means for every total after it.
 
@@ -271,7 +276,13 @@ def _xg_flow(v: Visual, f: MatchFacts) -> list[str]:
         f"{n2(lead.xg)} expected goals from {lead.shots} shots, {trail.name} on "
         f"{n2(trail.xg)} from {trail.shots}. " + _where_the_xg_gap_came_from(lead, trail)
     ]
-    if opener:
+    if opener and opener.get("own_goal"):
+        out.append(
+            f"The curve does not show how the match was framed. {opener['team']} went ahead on "
+            f"{minute(opener['minute'])} through an own goal by {opener['player']}, which is no "
+            f"chance of theirs. " + _what_the_opener_framed(opener["minute"])
+        )
+    elif opener:
         scorer_side = f.side(opener["side"])
         out.append(
             f"The curve also shows how the match was framed. {opener['player']} scored for "
@@ -286,7 +297,7 @@ def _xg_flow(v: Visual, f: MatchFacts) -> list[str]:
             + _what_the_opener_framed(opener["minute"])
         )
     if f.goals:
-        line = listed([f"{g['player']} {minute(g['minute'])} ({g['team']})" for g in f.goals])
+        line = listed([f"{g['player']} {minute(g['minute'])} ({_credit(g)})" for g in f.goals])
         # "Final score Nottingham Forest 0:1 Leeds" puts a digit against a club
         # name that ends in s, which reads as a count of one and its plural.
         # Naming each side beside its own number avoids the collision and reads
@@ -916,6 +927,9 @@ def _momentum(v: Visual, f: MatchFacts) -> list[str]:
     out = []
     if f.goals:
         for goal in f.goals:
+            if goal.get("own_goal"):
+                out.append(f"{minute(goal['minute'])} — {goal['player']} ({_credit(goal)}).")
+                continue
             out.append(
                 f"{minute(goal['minute'])} — {goal['player']} ({goal['team']}), "
                 f"{n2(goal['xG'])} xG"
@@ -947,7 +961,7 @@ def _set_pieces(v: Visual, f: MatchFacts) -> list[str]:
         f"{n2(f.home.set_piece_xg)}, {f.away.name} {f.away.set_piece_shots} worth "
         f"{n2(f.away.set_piece_xg)}."
     ]
-    set_piece_goals = [g for g in f.goals if g["set_piece"]]
+    set_piece_goals = [g for g in f.goals if g.get("set_piece")]
     if set_piece_goals:
         goal = set_piece_goals[0]
         loser = f.other(f.side(goal["side"]))
@@ -1062,6 +1076,9 @@ def _finishing_quality(v: Visual, f: MatchFacts) -> list[str]:
         # that "never reached the frame" printed negative shares for any side
         # that placed its shots well.
         gap = s.xgot - s.xg
+        scored = s.goals - s.own_goals_for
+        gifts = s.own_goals_for
+        extra = f", with {'an own goal' if gifts == 1 else f'{gifts} own goals'} on top"
         if abs(gap) < 0.15:
             struck = "about what the chances were worth"
         elif gap > 0:
@@ -1070,9 +1087,10 @@ def _finishing_quality(v: Visual, f: MatchFacts) -> list[str]:
             struck = f"{n2(-gap)} less than the chances were worth"
         out.append(
             f"{s.name}: {n2(s.xg)} expected goals were worth {n2(s.xgot)} once struck, "
-            f"{struck}, and became {s.goals} actual goals."
+            f"{struck}, and became {scored} goal{'' if scored == 1 else 's'}"
+            f"{extra if gifts else ''}."
         )
-    over = [s for s in f.sides if s.goals > s.xgot + 0.3]
+    over = [s for s in f.sides if s.goals - s.own_goals_for > s.xgot + 0.3]
     if over:
         out.append(
             listed([s.name for s in over])
@@ -1135,6 +1153,9 @@ def _goal_origins(v: Visual, f: MatchFacts) -> list[str]:
         return ["No goals were scored, so the chart carries the shot origins instead."]
     out = []
     for goal in f.goals:
+        if goal.get("own_goal"):
+            out.append(f"{minute(goal['minute'])} {goal['player']} ({_credit(goal)}).")
+            continue
         descriptor = []
         if goal["set_piece"]:
             descriptor.append("from a set piece")
@@ -1154,7 +1175,9 @@ def _goal_origins(v: Visual, f: MatchFacts) -> list[str]:
             f"{minute(goal['minute'])} {goal['player']} ({goal['team']}) — {n2(goal['xG'])} "
             f"expected goals{tail}."
         )
-    values = [g["xG"] for g in f.goals]
+    values = [g["xG"] for g in f.goals if not g.get("own_goal")]
+    if not values:
+        return out
     out.append(
         f"{_spelled(len(values)).capitalize()} {'finish' if len(values) == 1 else 'finishes'} "
         f"worth {listed([n2(x) for x in values])}. Goals are rarely "

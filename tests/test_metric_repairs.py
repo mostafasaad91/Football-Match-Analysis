@@ -245,3 +245,58 @@ def test_a_shot_outside_the_match_periods_counts_in_neither_half():
 def test_the_space_claim_follows_the_figures_as_printed():
     # 0.200 and 0.202 both print as 0.20.
     assert "space" not in _sent_off(before=(1.0, 0.4), after=(0.1, 0.202))
+
+
+def _match_with_an_own_goal():
+    """Rennes win 2-1: one goal of their own, one put in by Angers' Lefort."""
+    from football_analysis.metrics import match_facts as mf
+
+    home = mf.Side("home", 1, "Angers", "angers", "", xg=1.83, xgot=1.2, shots=9, goals=1)
+    away = mf.Side("away", 2, "Rennes", "rennes", "", xg=1.75, xgot=1.6, shots=8, goals=2)
+    facts = SimpleNamespace(shots=[], goals=[], cards=[], substitutions=[], errors=[])
+    facts.home, facts.away, facts.score = home, away, "1 : 2"
+    facts.sides = (home, away)
+    facts.side = lambda key: home if key == "home" else away
+    facts.other = lambda side: away if side is home else home
+    events = _rows(
+        {"type": "Goal", "team_id": 2, "minute": 8, "player": "Frankowski", "xG": 0.12},
+        {"type": "Goal", "team_id": 1, "minute": 16, "player": "Lefort", "is_own_goal": True},
+        {"type": "Goal", "team_id": 1, "minute": 34, "player": "Arcus", "xG": 0.30},
+    )
+    mf._fill_timeline(facts, events, {"home": home, "away": away})
+    return facts, events
+
+
+def test_an_own_goal_belongs_to_the_side_it_counted_for():
+    from football_analysis.prose import report_narrative as rn
+
+    facts, _ = _match_with_an_own_goal()
+    assert [(g["player"], g["team"]) for g in facts.goals] == [
+        ("Frankowski", "Rennes"),
+        ("Lefort", "Rennes"),
+        ("Arcus", "Angers"),
+    ]
+    assert [s["player"] for s in facts.shots] == ["Frankowski", "Arcus"]
+    text = " ".join(rn._xg_flow(None, facts))
+    assert "Lefort 16' (own goal for Rennes)" in text
+    assert "Lefort 16' (Angers)" not in text
+
+
+def test_an_own_goal_is_not_finishing():
+    from football_analysis.prose import match_editorial, match_prose
+    from football_analysis.prose import report_narrative as rn
+    from football_analysis.reports.tactical_pdf_report import _goal_summary
+
+    facts, events = _match_with_an_own_goal()
+    text = " ".join(rn._finishing_quality(None, facts))
+    assert "became 1 goal, with an own goal on top" in text
+    assert "2 actual goals" not in text
+
+    rows, _ = _goal_summary(events, {1: "Angers", 2: "Rennes"})
+    assert rows[-1]["score"] == {1: 1, 2: 2}
+    context = {"home": "Angers", "away": "Rennes", "home_goals": 1, "away_goals": 2}
+    context |= {"home_xG": 1.83, "away_xG": 1.75, "home_id": 1, "away_id": 2, "goal_rows": rows}
+    context |= {"home_shots": 9, "away_shots": 8, "home_xG_per_shot": 0.2, "away_xG_per_shot": 0.21}
+    # One goal from 1.75 is a shortfall; counting the own goal made it an excess.
+    assert "Rennes scored 0.75 fewer than its xG" in match_editorial.result_read(context)
+    assert "-0.83 and -0.75 against the chances" in match_prose.finishing_reading(context)

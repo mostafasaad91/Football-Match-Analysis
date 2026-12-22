@@ -1062,8 +1062,11 @@ def _with_ball(facts, x: _Extras, side, used: set[str] | None = None) -> list[st
                 f" When they did hit the target, {_keeper(other)} was equal to everything: {side.on_target} on "
                 f"target and nothing to show for it."
             )
-        elif claim_gate(side.goals, side.xg, margin=0.8):
-            text += f" The finishing made the difference: {side.goals} goals from chances worth {_n(side.xg, 2)}."
+        elif claim_gate(side.goals - side.own_goals_for, side.xg, margin=0.8):
+            text += (
+                f" The finishing made the difference: {side.goals - side.own_goals_for} goals "
+                f"from chances worth {_n(side.xg, 2)}."
+            )
         out.append(text)
     else:
         out.append("They did not manage a single shot.")
@@ -1490,8 +1493,8 @@ def _verdict(facts, x: _Extras) -> list[str]:
         else:
             scored = (
                 "they did not score from any of them"
-                if lose.goals == 0
-                else f"they scored only {_words(lose.goals)}"
+                if lose.goals == lose.own_goals_for
+                else f"they scored only {_words(lose.goals - lose.own_goals_for)}"
             )
             out.append(
                 f"For {lose.name} the problem was not getting the ball forward or making chances: "
@@ -1503,7 +1506,11 @@ def _verdict(facts, x: _Extras) -> list[str]:
         out.append(
             f"{win.name} won it with the territory rather than with the better chances: "
             f"{lose.name} created {_n(lose.xg, 2)} expected goals to {_n(win.xg, 2)}, and the margin came "
-            f"from finishing and goalkeeping."
+            + (
+                "from an own goal."
+                if win.goals - win.own_goals_for <= lose.goals - lose.own_goals_for
+                else "from finishing and goalkeeping."
+            )
         )
         out.append(
             f"{lose.name} lost the game in front of goal"

@@ -294,7 +294,10 @@ def _goal_summary(events: pd.DataFrame, team_names: dict[int, str]) -> tuple[lis
     running = {team_id: 0 for team_id in team_names}
     for _, goal in goals.iterrows():
         team_id = int(goal["team_id"])
-        running[team_id] = running.get(team_id, 0) + 1
+        own = bool(_bool(pd.Series([goal.get("is_own_goal")])).iloc[0])
+        # An own goal is logged against the scorer's side and counts for the other.
+        credited = next((t for t in team_names if t != team_id), team_id) if own else team_id
+        running[credited] = running.get(credited, 0) + 1
         # str(goal.get("player", "Goal")) returns "nan" when the column exists
         # and the cell is empty — the default only covers a missing key — so a
         # goal with no recorded scorer was reported as "scored through nan".
@@ -315,11 +318,12 @@ def _goal_summary(events: pd.DataFrame, team_names: dict[int, str]) -> tuple[lis
                 # side, so the flag is what lets a reader credit the right one.
                 "assist": _text(goal.get("assist_player")),
                 "penalty": bool(_bool(pd.Series([goal.get("is_penalty")])).iloc[0]),
-                "own_goal": bool(_bool(pd.Series([goal.get("is_own_goal")])).iloc[0]),
+                "own_goal": own,
             }
         )
     timeline = " | ".join(
-        f"{row['minute']}' {row['player'].split()[-1] if row['player'] else 'unknown'} ({row['team']})"
+        f"{row['minute']}' {row['player'].split()[-1] if row['player'] else 'unknown'} "
+        f"({row['team']}{', own goal' if row['own_goal'] else ''})"
         for row in rows
     )
     return rows, timeline

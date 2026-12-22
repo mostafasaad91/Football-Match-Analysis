@@ -55,6 +55,15 @@ def headline(c):
     return f"{home} {hg}-{ag} {away}: {thesis}" + (f" — {date}" if date else "")
 
 
+def scored_from_chances(c):
+    """(home, away) goals without the opponent's own goals, which no xG was put on."""
+    gifts = [r["team_id"] for r in c.get("goal_rows") or [] if r.get("own_goal")]
+    return (
+        c["home_goals"] - gifts.count(c.get("away_id")),
+        c["away_goals"] - gifts.count(c.get("home_id")),
+    )
+
+
 def result_read(c):
     hg, ag = c["home_goals"], c["away_goals"]
     h, a = c["home_xG"], c["away_xG"]
@@ -68,8 +77,10 @@ def result_read(c):
             return f"{team} scored about what its chances were worth"
         return f"{team} scored {abs(diff):.2f} {'more' if diff > 0 else 'fewer'} than its xG"
 
+    from_home, from_away = scored_from_chances(c)
+    apart = ", own goals apart" if (from_home, from_away) != (hg, ag) else ""
     second = (
-        f"{against(c['home'], hg, h)}; {against(c['away'], ag, a)}. "
+        f"{against(c['home'], from_home, h)}; {against(c['away'], from_away, a)}{apart}. "
         "These single-match differences describe execution and variation, not stable finishing ability."
     )
     return first + " " + second
