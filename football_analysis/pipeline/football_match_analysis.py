@@ -131,9 +131,7 @@ from football_analysis.visuals import tactical_visualizations as _vc_runtime
 # version on disk. This removes any dependency on cache state,
 # sys.path ordering, or which file a given Python environment resolves
 # the `tactical_visualizations` import to.
-def _infer_position_bucket_FORCED(
-    p: dict, depth_axis: str = "x", direction: int = 1
-) -> str:
+def _infer_position_bucket_FORCED(p: dict, depth_axis: str = "x", direction: int = 1) -> str:
     explicit = str(p.get("position") or p.get("pos") or "").strip().upper()
     if explicit:
         if explicit in {"GK", "GOALKEEPER"}:
@@ -303,9 +301,7 @@ STRICT_OFFICIAL_PAGE_XG = False
 #   1) assign shot-level xG with the internal event-context model;
 #   2) estimate a team-level target from available match statistics;
 #   3) bounded-rescale each team's shot values to that internal target.
-XG_USE_PROVIDER_SHOT_XG = (
-    False  # keep fully internal; ignore embedded provider xG if present
-)
+XG_USE_PROVIDER_SHOT_XG = False  # keep fully internal; ignore embedded provider xG if present
 XG_USE_OFFICIAL_TEAM_TOTAL_CALIBRATION = (
     False  # do NOT calibrate to WhoScored/Opta/provider team xG totals
 )
@@ -1119,9 +1115,7 @@ def get_team_color(team_name: str, fallback: str) -> str:
     # Arsenal and any "United" took whichever United came first in the table.
     if len(name_lc) >= 4:
         candidates = {
-            key
-            for key in TEAM_COLORS
-            if key.lower() in name_lc or name_lc in key.lower()
+            key for key in TEAM_COLORS if key.lower() in name_lc or name_lc in key.lower()
         }
         if len(candidates) == 1:
             return TEAM_COLORS[candidates.pop()]
@@ -1240,11 +1234,7 @@ def _partial_palette_matches(canonical: str) -> list[str]:
         # Two- and three-letter fragments match half the table; treat them as
         # no information rather than as a lookup.
         return []
-    return [
-        key
-        for key in TOP5_2025_26_TEAM_PALETTES
-        if low in key.lower() or key.lower() in low
-    ]
+    return [key for key in TOP5_2025_26_TEAM_PALETTES if low in key.lower() or key.lower() in low]
 
 
 def _team_palette(team_name: str, fallback: str) -> list[str]:
@@ -1323,9 +1313,7 @@ def _deterministic_unknown_team_color(team_name: str) -> str:
     collapsing onto one shared default.
     """
     key = (team_name or "").strip().lower()
-    idx = int(hashlib.md5(key.encode("utf-8")).hexdigest(), 16) % len(
-        _UNKNOWN_TEAM_COLOR_POOL
-    )
+    idx = int(hashlib.md5(key.encode("utf-8")).hexdigest(), 16) % len(_UNKNOWN_TEAM_COLOR_POOL)
     return _UNKNOWN_TEAM_COLOR_POOL[idx]
 
 
@@ -1474,9 +1462,7 @@ def _visible_on_dark(team_name: str, hex_color: str, fallback: str = "#9CA3AF") 
 
     if is_too_dark or _contrast_ratio_hex(hex_color, BG_DARK) < 1.65:
         pal = _team_palette(team_name, fallback)
-        return _readable_kit_candidate(
-            team_name, pal[1:] + pal[:1], fallback, allow_light=False
-        )
+        return _readable_kit_candidate(team_name, pal[1:] + pal[:1], fallback, allow_light=False)
 
     # Pure white / off-white kits (keep yellows/golds as visible bar colours).
     #
@@ -1526,9 +1512,7 @@ def _configured_kit_colour(team_name, kit_type, fallback):
     return _visible_on_dark(team_name, pal[idx], fallback)
 
 
-def choose_matchup_colors(
-    home_name: str, away_name: str, home_kit_type=None, away_kit_type=None
-):
+def choose_matchup_colors(home_name: str, away_name: str, home_kit_type=None, away_kit_type=None):
     """
     Return the two display colours for a fixture.
 
@@ -1556,12 +1540,8 @@ def choose_matchup_colors(
 
     custom_home = (CUSTOM_KIT_COLORS or {}).get("home")
     custom_away = (CUSTOM_KIT_COLORS or {}).get("away")
-    forced_home = custom_home or _configured_kit_colour(
-        home_name, home_kit_type, "#B91C1C"
-    )
-    forced_away = custom_away or _configured_kit_colour(
-        away_name, away_kit_type, "#9CA3AF"
-    )
+    forced_home = custom_home or _configured_kit_colour(home_name, home_kit_type, "#B91C1C")
+    forced_away = custom_away or _configured_kit_colour(away_name, away_kit_type, "#9CA3AF")
 
     if custom_home and custom_away:
         return _visible_on_dark(home_name, forced_home, "#B91C1C"), _visible_on_dark(
@@ -1575,12 +1555,8 @@ def choose_matchup_colors(
     away_palette = [_usable_on_dark(c, "#9CA3AF") for c in away_palette_raw]
 
     # For the primary display colour, also avoid white/off-white on dark backgrounds
-    home_primary = forced_home or _visible_on_dark(
-        home_name, home_palette_raw[0], "#B91C1C"
-    )
-    away_primary = forced_away or _visible_on_dark(
-        away_name, away_palette_raw[0], "#9CA3AF"
-    )
+    home_primary = forced_home or _visible_on_dark(home_name, home_palette_raw[0], "#B91C1C")
+    away_primary = forced_away or _visible_on_dark(away_name, away_palette_raw[0], "#9CA3AF")
 
     # ── Hard filter: never allow white/near-white as away colour ─────────────
     # White lines and text are invisible on legend boxes, stat labels and light
@@ -1648,16 +1624,9 @@ def choose_matchup_colors(
 
     # ── Step 1: Home primary + Away alternate (explicit away kit only) ───────
     if explicit_away_kit and away_alternate != away_primary:
-        alt_score = _color_distance(home_primary, away_alternate) - _light_penalty(
-            away_alternate
-        )
-        pri_score = _color_distance(home_primary, away_primary) - _light_penalty(
-            away_primary
-        )
-        if (
-            _color_distance(home_primary, away_alternate) >= 0.28
-            and alt_score >= pri_score * 0.85
-        ):
+        alt_score = _color_distance(home_primary, away_alternate) - _light_penalty(away_alternate)
+        pri_score = _color_distance(home_primary, away_primary) - _light_penalty(away_primary)
+        if _color_distance(home_primary, away_alternate) >= 0.28 and alt_score >= pri_score * 0.85:
             return home_primary, away_alternate
 
     # ── Step 2: Home primary + Away primary if contrast is OK ──────
@@ -1692,9 +1661,7 @@ def choose_matchup_colors(
     # No kit colour separated cleanly: fall back to the widest-separation
     # search, neutrals included.
     best_away = away_primary
-    best_score = _color_distance(home_primary, away_primary) - _light_penalty(
-        away_primary
-    )
+    best_score = _color_distance(home_primary, away_primary) - _light_penalty(away_primary)
     for ac in away_candidates:
         ac = _usable_on_dark(ac, "#9CA3AF")
         score = _color_distance(home_primary, ac) - _light_penalty(ac)
@@ -2047,9 +2014,7 @@ def _capture_scraped_page(html: str, visible_text: str | None = None) -> None:
     LAST_PAGE_HTML = html or ""
     if visible_text is None:
         try:
-            visible_text = BeautifulSoup(LAST_PAGE_HTML, "html.parser").get_text(
-                " ", strip=True
-            )
+            visible_text = BeautifulSoup(LAST_PAGE_HTML, "html.parser").get_text(" ", strip=True)
         except Exception:
             visible_text = LAST_PAGE_HTML or ""
     LAST_PAGE_TEXT = visible_text or ""
@@ -2204,9 +2169,7 @@ def _uc_chrome_kwargs(opts, chromedriver_path: str | None = None) -> dict:
             pass
     else:
         try:
-            console.print(
-                "[dim]  Chrome major version not detected; using uc default[/dim]"
-            )
+            console.print("[dim]  Chrome major version not detected; using uc default[/dim]")
         except Exception:
             pass
     if chromedriver_path and os.path.exists(chromedriver_path):
@@ -2276,9 +2239,7 @@ def _try_curl_impersonate(url: str) -> dict:
     try:
         from curl_cffi import requests as curl_requests
     except ImportError as exc:
-        raise RuntimeError(
-            "curl-cffi is not installed; run: pip install curl-cffi"
-        ) from exc
+        raise RuntimeError("curl-cffi is not installed; run: pip install curl-cffi") from exc
 
     console.print("[cyan]  [1/4] Trying curl-cffi (browser TLS fingerprint)...[/cyan]")
     session = curl_requests.Session(
@@ -2294,9 +2255,7 @@ def _try_curl_impersonate(url: str) -> dict:
         if resp.status_code != 200:
             raise RuntimeError(f"HTTP {resp.status_code}")
         if "matchCentreData" not in resp.text:
-            raise RuntimeError(
-                "matchCentreData not found — challenge page or layout change"
-            )
+            raise RuntimeError("matchCentreData not found — challenge page or layout change")
 
         _capture_scraped_page(resp.text)
         console.print("[green]  curl-cffi succeeded![/green]")
@@ -2313,9 +2272,7 @@ def _try_cloudscraper(url: str) -> dict:
     try:
         import cloudscraper
     except ImportError as exc:
-        raise RuntimeError(
-            "cloudscraper is not installed; run: pip install cloudscraper"
-        ) from exc
+        raise RuntimeError("cloudscraper is not installed; run: pip install cloudscraper") from exc
 
     console.print("[cyan]  [2/4] Trying cloudscraper...[/cyan]")
     scraper = cloudscraper.create_scraper(
@@ -2482,9 +2439,7 @@ def _try_chrome(
                     elems = []
                 for el in elems[:8]:
                     try:
-                        driver.execute_script(
-                            "arguments[0].scrollIntoView({block:'center'});", el
-                        )
+                        driver.execute_script("arguments[0].scrollIntoView({block:'center'});", el)
                         time.sleep(0.2)
                         driver.execute_script("arguments[0].click();", el)
                         time.sleep(0.8)
@@ -2495,16 +2450,12 @@ def _try_chrome(
         for _ in range(20):
             _try_click_stats_view()
             try:
-                driver.execute_script(
-                    "window.scrollTo(0, document.body.scrollHeight * 0.45);"
-                )
+                driver.execute_script("window.scrollTo(0, document.body.scrollHeight * 0.45);")
             except Exception:
                 pass
             try:
                 visible_text = (
-                    driver.execute_script(
-                        "return document.body ? document.body.innerText : ''; "
-                    )
+                    driver.execute_script("return document.body ? document.body.innerText : ''; ")
                     or ""
                 )
             except Exception:
@@ -2525,11 +2476,7 @@ def _try_chrome(
     finally:
         _safe_quit_driver(driver)
         try:
-            if (
-                not using_real_profile
-                and temp_user_data_dir
-                and os.path.isdir(temp_user_data_dir)
-            ):
+            if not using_real_profile and temp_user_data_dir and os.path.isdir(temp_user_data_dir):
                 shutil.rmtree(temp_user_data_dir, ignore_errors=True)
         except Exception:
             pass
@@ -2590,8 +2537,7 @@ def scrape_match(
     console.print("  3. Open whoscored.com in Chrome, sign in, and retry")
     console.print("  4. Use a VPN if the website is blocked in your region")
     raise RuntimeError(
-        "Scraping failed with every available method:\n"
-        + "\n".join(f"  - {e}" for e in errors)
+        "Scraping failed with every available method:\n" + "\n".join(f"  - {e}" for e in errors)
     )
 
 
@@ -2805,11 +2751,7 @@ def _events_by_team_and_id(events) -> dict:
     ``relatedEventId`` is the provider's per-team event counter, not the global
     ``id``, so the lookup has to carry the team as well.
     """
-    return {
-        (e.get("teamId"), e.get("eventId")): e
-        for e in events or []
-        if isinstance(e, dict)
-    }
+    return {(e.get("teamId"), e.get("eventId")): e for e in events or [] if isinstance(e, dict)}
 
 
 def assist_provider(event: dict, by_event: dict) -> tuple[int | None, str | None]:
@@ -2828,9 +2770,7 @@ def assist_provider(event: dict, by_event: dict) -> tuple[int | None, str | None
     pass, where the provider records it, rather than off the shot.
     """
     quals = event.get("qualifiers") or []
-    names = {
-        (q.get("type") or {}).get("displayName") for q in quals if isinstance(q, dict)
-    }
+    names = {(q.get("type") or {}).get("displayName") for q in quals if isinstance(q, dict)}
     if "OwnGoal" in names or not names & {"Assisted", "IntentionalAssist"}:
         return None, None
     provider = event.get("relatedPlayerId")
@@ -2885,9 +2825,7 @@ def _extract_provider_shot_xg(row_or_event) -> float | None:
             if not isinstance(q, dict):
                 continue
             qtype = q.get("type", {}) if isinstance(q.get("type"), dict) else {}
-            qname = (
-                qtype.get("displayName") or q.get("displayName") or q.get("name") or ""
-            )
+            qname = qtype.get("displayName") or q.get("displayName") or q.get("name") or ""
             if _key_looks_like_xg(qname):
                 for val_key in ("value", "displayValue", "numberValue"):
                     xg = _normalise_xg_value(q.get(val_key))
@@ -2982,9 +2920,7 @@ def _shot_context_features(row, f: dict | None = None) -> dict:
         "is_set_piece": _context_flag(
             q, row, ("SetPiece", "FreekickTaken", "CornerTaken", "FromCorner")
         ),
-        "is_rebound": _context_flag(
-            q, row, ("Rebound", "SavedShot", "Blocked", "Save")
-        ),
+        "is_rebound": _context_flag(q, row, ("Rebound", "SavedShot", "Blocked", "Save")),
         "is_volley": _context_flag(q, row, ("Volley", "HalfVolley")),
         "is_one_on_one": _context_flag(q, row, ("OneOnOne", "One v One", "OneVsOne")),
     }
@@ -3175,11 +3111,7 @@ def _apply_xg_alignment(value: float, geometry: dict, context: dict, row) -> flo
     try:
         from football_analysis.xg import xg_alignment
 
-        return float(
-            xg_alignment.align(
-                float(value), geometry, context, row, stored=_XG_ALIGNMENT
-            )
-        )
+        return float(xg_alignment.align(float(value), geometry, context, row, stored=_XG_ALIGNMENT))
     except Exception:
         return float(value)
 
@@ -3226,9 +3158,7 @@ def apply_best_open_source_xg(events: pd.DataFrame, info: dict) -> pd.DataFrame:
         return out
 
     if XG_USE_PROVIDER_SHOT_XG:
-        provider_mask = (
-            shot_mask & out["xG"].notna() & out["xG"].between(0.001, XG_SINGLE_SHOT_CAP)
-        )
+        provider_mask = shot_mask & out["xG"].notna() & out["xG"].between(0.001, XG_SINGLE_SHOT_CAP)
     else:
         provider_mask = pd.Series(False, index=out.index)
         out.loc[shot_mask, "xG"] = np.nan
@@ -3236,9 +3166,7 @@ def apply_best_open_source_xg(events: pd.DataFrame, info: dict) -> pd.DataFrame:
 
     local_mask = shot_mask & (~provider_mask)
     if local_mask.any():
-        out.loc[local_mask, "xG"] = out.loc[local_mask].apply(
-            _opta_like_local_xg_from_row, axis=1
-        )
+        out.loc[local_mask, "xG"] = out.loc[local_mask].apply(_opta_like_local_xg_from_row, axis=1)
         out.loc[local_mask, "xg_source"] = _xg_source_name()
 
     XG_MODEL_USED = _xg_source_name()
@@ -3464,9 +3392,7 @@ def _extract_official_from_flat_mapping(stats: dict) -> dict:
             if found is not None:
                 break
         if found is not None:
-            out[out_key] = (
-                round(float(found), 2) if out_key == "xG" else int(round(float(found)))
-            )
+            out[out_key] = round(float(found), 2) if out_key == "xG" else int(round(float(found)))
     return out
 
 
@@ -3572,9 +3498,7 @@ def _extract_official_stats_from_initialdata(html: str) -> dict:
     for side, team in zip(("home", "away"), team_details[:2]):
         flat = {}
         try:
-            stats_block = (
-                team[3] if isinstance(team, (list, tuple)) and len(team) > 3 else None
-            )
+            stats_block = team[3] if isinstance(team, (list, tuple)) and len(team) > 3 else None
             _collect_stat_pairs_from_node(stats_block, flat)
         except Exception:
             flat = {}
@@ -3738,9 +3662,7 @@ def _extract_matchcentre_team_stats(team_data: dict) -> dict:
             if found is not None:
                 break
         if found is not None:
-            out[out_key] = (
-                round(float(found), 2) if out_key == "xG" else int(round(float(found)))
-            )
+            out[out_key] = round(float(found), 2) if out_key == "xG" else int(round(float(found)))
 
     # Generic fallback for xG in case the provider uses a new key name
     if out.get("xG") is None:
@@ -3893,9 +3815,7 @@ def _extract_official_stats_from_text(text: str) -> dict:
             for label_re in patterns:
                 if not re.search(label_re, line, flags=re.I):
                     continue
-                if re.fullmatch(number_re, prev_line) and re.fullmatch(
-                    number_re, next_line
-                ):
+                if re.fullmatch(number_re, prev_line) and re.fullmatch(number_re, next_line):
                     try:
                         out["home"][key] = cast(prev_line)
                         out["away"][key] = cast(next_line)
@@ -4246,9 +4166,7 @@ def _get_official_stats(
             from selenium.webdriver.common.by import By
             from selenium.webdriver.support.ui import WebDriverWait
 
-            WebDriverWait(driver, 90).until(
-                lambda d: "matchCentreData" in d.page_source
-            )
+            WebDriverWait(driver, 90).until(lambda d: "matchCentreData" in d.page_source)
 
             phrases = ["statistics", "summary", "stats"]
             xpath_tpl = (
@@ -4264,9 +4182,7 @@ def _get_official_stats(
                     break
                 for phrase in phrases:
                     try:
-                        elems = driver.find_elements(
-                            By.XPATH, xpath_tpl.format(p=phrase)
-                        )
+                        elems = driver.find_elements(By.XPATH, xpath_tpl.format(p=phrase))
                     except Exception:
                         elems = []
                     for el in elems[:12]:
@@ -4288,10 +4204,7 @@ def _get_official_stats(
 
         try:
             visible_text = (
-                driver.execute_script(
-                    "return document.body ? document.body.innerText : ''; "
-                )
-                or ""
+                driver.execute_script("return document.body ? document.body.innerText : ''; ") or ""
             )
         except Exception:
             visible_text = ""
@@ -4337,9 +4250,7 @@ def _get_official_stats(
 def _event_stat_count(events: pd.DataFrame, team_id: int, stat: str) -> int:
     if events is None or events.empty or team_id is None:
         return 0
-    shots = events[
-        (events.get("is_shot") == True) & (events.get("team_id") == team_id)
-    ].copy()
+    shots = events[(events.get("is_shot") == True) & (events.get("team_id") == team_id)].copy()
     if "is_own_goal" in shots.columns:
         shots = shots[~shots["is_own_goal"].fillna(False)]
     if "is_penalty_shootout" in shots.columns:
@@ -4365,9 +4276,7 @@ def _event_stat_count(events: pd.DataFrame, team_id: int, stat: str) -> int:
             else 0
         )
     if stat == "on_target":
-        col = shots.get(
-            "shot_whoscored_type", shots.get("shot_category", pd.Series(dtype=str))
-        )
+        col = shots.get("shot_whoscored_type", shots.get("shot_category", pd.Series(dtype=str)))
         return int(col.isin(["Goal", "SavedShot", "On Target"]).sum())
     if stat == "woodwork":
         col = shots.get("shot_whoscored_type", pd.Series(dtype=str))
@@ -4378,9 +4287,7 @@ def _event_stat_count(events: pd.DataFrame, team_id: int, stat: str) -> int:
 def _side_event_shots(events: pd.DataFrame, team_id: int) -> pd.DataFrame:
     if events is None or events.empty or team_id is None:
         return pd.DataFrame()
-    s = events[
-        (events.get("is_shot") == True) & (events.get("team_id") == team_id)
-    ].copy()
+    s = events[(events.get("is_shot") == True) & (events.get("team_id") == team_id)].copy()
     if "is_own_goal" in s.columns:
         s = s[~s["is_own_goal"].fillna(False)]
     if "is_penalty_shootout" in s.columns:
@@ -4413,14 +4320,10 @@ def _estimate_public_site_xg_total_for_side(
         return None
 
     raw_total = float(
-        pd.to_numeric(shots_df.get("xG", pd.Series(dtype=float)), errors="coerce")
-        .fillna(0.0)
-        .sum()
+        pd.to_numeric(shots_df.get("xG", pd.Series(dtype=float)), errors="coerce").fillna(0.0).sum()
     )
     if raw_total <= 0:
-        raw_total = float(
-            sum(_opta_like_local_xg_from_row(r) for _, r in shots_df.iterrows())
-        )
+        raw_total = float(sum(_opta_like_local_xg_from_row(r) for _, r in shots_df.iterrows()))
 
     shots = _pick_stat_value(info, side, events, "shots") or n
     big = _pick_stat_value(info, side, events, "big_chances") or 0
@@ -4512,9 +4415,7 @@ def _build_public_site_fallback_stats(info: dict, events: pd.DataFrame) -> dict:
             out[side]["xG"] = xg
             out[side]["shots"] = _pick_stat_value(info, side, events, "shots")
             out[side]["on_target"] = _pick_stat_value(info, side, events, "on_target")
-            out[side]["big_chances"] = _pick_stat_value(
-                info, side, events, "big_chances"
-            )
+            out[side]["big_chances"] = _pick_stat_value(info, side, events, "big_chances")
     return _finalize_official_stats(out)
 
 
@@ -4614,10 +4515,7 @@ def _apply_official_stats_calibration(info: dict, events: pd.DataFrame) -> pd.Da
     if (
         events is None
         or events.empty
-        or not (
-            XG_USE_OFFICIAL_TEAM_TOTAL_CALIBRATION
-            or XG_USE_INTERNAL_TEAM_STAT_CALIBRATION
-        )
+        or not (XG_USE_OFFICIAL_TEAM_TOTAL_CALIBRATION or XG_USE_INTERNAL_TEAM_STAT_CALIBRATION)
     ):
         return events
 
@@ -4649,8 +4547,7 @@ def _apply_official_stats_calibration(info: dict, events: pd.DataFrame) -> pd.Da
             "", XG_LOCAL_MODEL_VERSION
         ) + (
             "__team_total_calibrated_to_internal"
-            if XG_USE_INTERNAL_TEAM_STAT_CALIBRATION
-            and not XG_USE_OFFICIAL_TEAM_TOTAL_CALIBRATION
+            if XG_USE_INTERNAL_TEAM_STAT_CALIBRATION and not XG_USE_OFFICIAL_TEAM_TOTAL_CALIBRATION
             else "__team_total_calibrated_to_official_opta"
         )
 
@@ -4678,11 +4575,7 @@ def _build_player_meta(players, events, sub_in, sub_out):
     meta = {}
     team_ids = {p.get("team_id") for p in players}
     for tid in team_ids:
-        tps = [
-            p
-            for p in players
-            if p.get("team_id") == tid and p.get("player_id") is not None
-        ]
+        tps = [p for p in players if p.get("team_id") == tid and p.get("player_id") is not None]
         flagged = [p for p in tps if p.get("is_first_xi")]
         use_flag = 7 <= len(flagged) <= 11
         starter_ids = set()
@@ -4735,9 +4628,7 @@ def _formation_spells(home: dict, away: dict) -> list[dict]:
             # facts, and the poster resolves them against players.csv.
             jerseys = spell.get("jerseyNumbers") or []
             slots = spell.get("formationSlots") or []
-            on_pitch = {
-                int(slot): int(shirt) for shirt, slot in zip(jerseys, slots) if slot
-            }
+            on_pitch = {int(slot): int(shirt) for shirt, slot in zip(jerseys, slots) if slot}
             lineup = ",".join(str(on_pitch[s]) for s in sorted(on_pitch))
 
             if merged and merged[-1]["formation"] == name:
@@ -4833,13 +4724,9 @@ def parse_all(md: dict):
         is_penalty_shootout = _is_penalty_shootout_period(period_raw, period_code)
         if not is_penalty_shootout:
             joined_quals = " ".join(str(q) for q in qual_names).lower().replace(" ", "")
-            is_penalty_shootout = (
-                "penaltyshootout" in joined_quals or "shootout" in joined_quals
-            )
+            is_penalty_shootout = "penaltyshootout" in joined_quals or "shootout" in joined_quals
 
-        is_shot = (
-            e.get("isShot", False) or (etype in SHOT_TYPES)
-        ) and not is_penalty_shootout
+        is_shot = (e.get("isShot", False) or (etype in SHOT_TYPES)) and not is_penalty_shootout
         is_pass = etype in ["Pass", "OffsidePass", "KeyPass"]
 
         if is_shot and has_q(quals, "Blocked"):
@@ -4848,9 +4735,7 @@ def parse_all(md: dict):
             shot_raw_type = etype if is_shot and etype in SHOT_TYPES else None
         shot_cat = get_shot_family(shot_raw_type) if is_shot else None
         xg_val = _extract_provider_shot_xg(e) if is_shot else None
-        assist_id, assist_kind = (
-            assist_provider(e, by_event) if is_shot else (None, None)
-        )
+        assist_id, assist_kind = assist_provider(e, by_event) if is_shot else (None, None)
         pid = e.get("playerId")
         event_team = e.get("teamId")
 
@@ -4864,9 +4749,7 @@ def parse_all(md: dict):
             red_cards.add(pid)
 
         is_own_goal = (etype == "OwnGoal") or ("OwnGoal" in qual_names)
-        is_goal_flag = (
-            e.get("isGoal", False) or is_own_goal
-        ) and not is_penalty_shootout
+        is_goal_flag = (e.get("isGoal", False) or is_own_goal) and not is_penalty_shootout
         scoring_team = (
             (info["away_id"] if event_team == info["home_id"] else info["home_id"])
             if is_own_goal
@@ -4922,8 +4805,7 @@ def parse_all(md: dict):
                     (
                         q.get("type", {}).get("displayName")
                         for q in quals
-                        if q.get("type", {}).get("displayName")
-                        in ["Head", "RightFoot", "LeftFoot"]
+                        if q.get("type", {}).get("displayName") in ["Head", "RightFoot", "LeftFoot"]
                     ),
                     None,
                 ),
@@ -5038,9 +4920,7 @@ def xg_stats(events: pd.DataFrame, info: dict) -> dict:
         name = info[f"{side}_name"]
 
         s = (
-            shots_all[
-                (shots_all["team_id"] == tid) & (shots_all["is_own_goal"] == False)
-            ].copy()
+            shots_all[(shots_all["team_id"] == tid) & (shots_all["is_own_goal"] == False)].copy()
             if "is_own_goal" in shots_all.columns
             else shots_all[shots_all["team_id"] == tid].copy()
         )
@@ -5058,16 +4938,10 @@ def xg_stats(events: pd.DataFrame, info: dict) -> dict:
                 ].shape[0]
             )
             if "scoring_team" in events.columns
-            else int(
-                (s.get("shot_whoscored_type", s["shot_category"]).eq("Goal")).sum()
-            )
+            else int((s.get("shot_whoscored_type", s["shot_category"]).eq("Goal")).sum())
         )
 
-        raw = (
-            s["shot_whoscored_type"]
-            if "shot_whoscored_type" in s.columns
-            else s["shot_category"]
-        )
+        raw = s["shot_whoscored_type"] if "shot_whoscored_type" in s.columns else s["shot_category"]
         own_shot_goals = int(raw.eq("Goal").sum())
         on_target_mask = raw.isin(["Goal", "SavedShot", "On Target"])
         counts = get_shot_counts(s)
@@ -5081,10 +4955,7 @@ def xg_stats(events: pd.DataFrame, info: dict) -> dict:
                 xg_total = round(float(matchcentre_side["xG"]), 2)
             if official_side.get("xG") is not None:
                 xg_total = round(float(official_side["xG"]), 2)
-        elif (
-            XG_USE_INTERNAL_TEAM_STAT_CALIBRATION
-            and official_side.get("xG") is not None
-        ):
+        elif XG_USE_INTERNAL_TEAM_STAT_CALIBRATION and official_side.get("xG") is not None:
             # This xG is produced by the internal team-stat model, not by an external site.
             xg_total = round(float(official_side["xG"]), 2)
 
@@ -5137,9 +5008,7 @@ def xg_stats(events: pd.DataFrame, info: dict) -> dict:
             if "xT" in events.columns
             else pd.DataFrame()
         )
-        xt_total = (
-            round(float(team_passes["xT"].sum()), 3) if not team_passes.empty else 0.0
-        )
+        xt_total = round(float(team_passes["xT"].sum()), 3) if not team_passes.empty else 0.0
 
         out[name] = {
             "xG": xg_total,
@@ -5153,9 +5022,7 @@ def xg_stats(events: pd.DataFrame, info: dict) -> dict:
             "off_target": counts["off_target"],
             "blocked": counts["blocked"],
             "post": counts["post"],
-            "big_chances": (
-                int(s["big_chance"].sum()) if "big_chance" in s.columns else 0
-            ),
+            "big_chances": (int(s["big_chance"].sum()) if "big_chance" in s.columns else 0),
             "xT": xt_total,
         }
     return out
@@ -5193,9 +5060,7 @@ def _lbl(ax, txt, col=TEXT_BRIGHT, size=8.5):
 #  WATERMARK & PAGE INFRASTRUCTURE
 # ═══════════════════════════════════════════════════════════════════
 
-CREDIT_TOOLS = (
-    "xG: internal event-context/team-stat model  |  xT: local 12x8 approximation"
-)
+CREDIT_TOOLS = "xG: internal event-context/team-stat model  |  xT: local 12x8 approximation"
 
 # ═══════════════════════════════════════════════════════════════════
 #  PANEL HELPERS  (each = one team, one metric, independent)
@@ -5319,13 +5184,9 @@ def _panel_gk_saves(ax, events, info):
 
         # Net grid
         for nx in np.linspace(gx0 + 2.5, gx1 - 2.5, 7):
-            ax.plot(
-                [nx, nx], [gy0, gy1], color="#374151", lw=0.55, alpha=0.50, zorder=2
-            )
+            ax.plot([nx, nx], [gy0, gy1], color="#374151", lw=0.55, alpha=0.50, zorder=2)
         for ny in np.linspace(gy0 + 2.5, gy1 - 2.5, 3):
-            ax.plot(
-                [gx0, gx1], [ny, ny], color="#374151", lw=0.55, alpha=0.50, zorder=2
-            )
+            ax.plot([gx0, gx1], [ny, ny], color="#374151", lw=0.55, alpha=0.50, zorder=2)
 
         # Zone dividers: thirds (vertical) + half-height (horizontal)
         for xd in [gx0 + GW / 3, gx0 + 2 * GW / 3]:
@@ -5505,9 +5366,7 @@ def _panel_gk_saves(ax, events, info):
             linewidths=0.4,
             zorder=5,
         )
-        ax.text(
-            xi + 1.8, -5.5, lbl_, ha="left", va="center", color=TEXT_DIM, fontsize=5.5
-        )
+        ax.text(xi + 1.8, -5.5, lbl_, ha="left", va="center", color=TEXT_DIM, fontsize=5.5)
 
     ax.text(
         50,
@@ -5538,9 +5397,7 @@ def _panel_gk_saves(ax, events, info):
             linewidths=0.5,
             zorder=5,
         )
-        ax.text(
-            xi + 2, -10.5, lbl_, ha="left", va="center", color=TEXT_DIM, fontsize=5.5
-        )
+        ax.text(xi + 2, -10.5, lbl_, ha="left", va="center", color=TEXT_DIM, fontsize=5.5)
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -5891,9 +5748,7 @@ def _collect_match_stats(info, events, xg_data):
         canonical = advanced[side]
 
         goals = int(ev["is_goal"].sum()) if "is_goal" in ev.columns else 0
-        shots_ev = (
-            ev[ev["is_shot"] == True] if "is_shot" in ev.columns else pd.DataFrame()
-        )
+        shots_ev = ev[ev["is_shot"] == True] if "is_shot" in ev.columns else pd.DataFrame()
         n_shots = len(shots_ev)
         on_tgt = (
             int(shots_ev[shots_ev["type"].isin(["Goal", "SavedShot"])].shape[0])
@@ -5901,14 +5756,8 @@ def _collect_match_stats(info, events, xg_data):
             else 0
         )
 
-        passes = (
-            ev[ev["is_pass"] == True] if "is_pass" in ev.columns else pd.DataFrame()
-        )
-        p_succ = (
-            int(passes[passes["outcome"] == "Successful"].shape[0])
-            if not passes.empty
-            else 0
-        )
+        passes = ev[ev["is_pass"] == True] if "is_pass" in ev.columns else pd.DataFrame()
+        p_succ = int(passes[passes["outcome"] == "Successful"].shape[0]) if not passes.empty else 0
         p_total = len(passes)
         p_pct = round(p_succ / p_total * 100) if p_total else 0
 
@@ -5932,17 +5781,9 @@ def _collect_match_stats(info, events, xg_data):
         cross_pct = round(cross_succ / cross_total * 100) if cross_total else 0
 
         def_ev = _defensive_events_for_team(events, info, tid)
-        tackles = (
-            int(ev[ev["type"] == "Tackle"].shape[0]) if "type" in ev.columns else 0
-        )
-        intercept = (
-            int(ev[ev["type"] == "Interception"].shape[0])
-            if "type" in ev.columns
-            else 0
-        )
-        clearance = (
-            int(ev[ev["type"] == "Clearance"].shape[0]) if "type" in ev.columns else 0
-        )
+        tackles = int(ev[ev["type"] == "Tackle"].shape[0]) if "type" in ev.columns else 0
+        intercept = int(ev[ev["type"] == "Interception"].shape[0]) if "type" in ev.columns else 0
+        clearance = int(ev[ev["type"] == "Clearance"].shape[0]) if "type" in ev.columns else 0
         blocked = _blocked_shots_for_team(events, info, tid)
         recoveries = canonical["provider_recoveries"]
 
@@ -5953,29 +5794,17 @@ def _collect_match_stats(info, events, xg_data):
         has_xy = ("x" in ev.columns) and ("y" in ev.columns)
         actual_touches = touch_mask(ev)
         z14 = (
-            int(
-                (
-                    actual_touches & ev["x"].between(66, 83) & ev["y"].between(33, 67)
-                ).sum()
-            )
+            int((actual_touches & ev["x"].between(66, 83) & ev["y"].between(33, 67)).sum())
             if has_xy
             else 0
         )
         left_halfspace = (
-            int(
-                (
-                    actual_touches & ev["x"].between(66, 83) & ev["y"].between(17, 33)
-                ).sum()
-            )
+            int((actual_touches & ev["x"].between(66, 83) & ev["y"].between(17, 33)).sum())
             if has_xy
             else 0
         )
         right_halfspace = (
-            int(
-                (
-                    actual_touches & ev["x"].between(66, 83) & ev["y"].between(67, 83)
-                ).sum()
-            )
+            int((actual_touches & ev["x"].between(66, 83) & ev["y"].between(67, 83)).sum())
             if has_xy
             else 0
         )
@@ -6038,9 +5867,7 @@ def _collect_match_stats(info, events, xg_data):
             "sequence_xT_per_possession": canonical["sequence_xT_per_possession"],
             "directness": canonical["directness"],
             "rest_defence_vulnerability": canonical["rest_defence_vulnerability"],
-            "rest_defence_dangerous_counters": canonical[
-                "rest_defence_dangerous_counters"
-            ],
+            "rest_defence_dangerous_counters": canonical["rest_defence_dangerous_counters"],
             "game_state_splits": canonical["game_state_splits"],
             "fouls": fouls,
             "high_turnovers": canonical["high_regains"],
@@ -6168,9 +5995,7 @@ def extract_score(events, home_id: int, away_id: int):
         return home_goals, away_goals
 
     for ev in events or []:
-        ev_type = (
-            ev.get("type", {}).get("displayName", "") if isinstance(ev, dict) else ""
-        )
+        ev_type = ev.get("type", {}).get("displayName", "") if isinstance(ev, dict) else ""
         if ev_type != "Goal":
             continue
         qualifiers = ev.get("qualifiers", [])
@@ -6283,9 +6108,7 @@ def _cross_profile(events, tid):
     return {
         "total": len(crosses),
         "succ": (
-            int((crosses["outcome"] == "Successful").sum())
-            if "outcome" in crosses.columns
-            else 0
+            int((crosses["outcome"] == "Successful").sum()) if "outcome" in crosses.columns else 0
         ),
         "left": left,
         "middle": middle,
@@ -6309,9 +6132,7 @@ def _box_entry_profile(events, tid):
     pass_entries = (
         passes[
             passes.apply(
-                lambda r: (
-                    (not in_box(r["x"], r["y"])) and in_box(r["end_x"], r["end_y"])
-                ),
+                lambda r: (not in_box(r["x"], r["y"])) and in_box(r["end_x"], r["end_y"]),
                 axis=1,
             )
         ]
@@ -6329,9 +6150,7 @@ def _box_entry_profile(events, tid):
         carry_entries = (
             carries[
                 carries.apply(
-                    lambda r: (
-                        (not in_box(r["x"], r["y"])) and in_box(r["end_x"], r["end_y"])
-                    ),
+                    lambda r: (not in_box(r["x"], r["y"])) and in_box(r["end_x"], r["end_y"]),
                     axis=1,
                 )
             ]
@@ -6345,11 +6164,7 @@ def _box_entry_profile(events, tid):
     end_y = pd.concat(
         [
             pass_entries["end_y"] if not pass_entries.empty else pd.Series(dtype=float),
-            (
-                carry_entries["end_y"]
-                if not carry_entries.empty
-                else pd.Series(dtype=float)
-            ),
+            (carry_entries["end_y"] if not carry_entries.empty else pd.Series(dtype=float)),
         ],
         ignore_index=True,
     )
@@ -6873,11 +6688,7 @@ def build_visual_category_boards(figs, info, events, xg_data, ts, figs_filenames
         return o
 
     TS = {"home": _metrics(hid), "away": _metrics(aid)}
-    if (
-        events is not None
-        and "is_goal" in events.columns
-        and "scoring_team" in events.columns
-    ):
+    if events is not None and "is_goal" in events.columns and "scoring_team" in events.columns:
         g = events[events["is_goal"].fillna(False)]
         if "is_penalty_shootout" in g.columns:
             g = g[~g["is_penalty_shootout"].fillna(False)]
@@ -6889,12 +6700,8 @@ def build_visual_category_boards(figs, info, events, xg_data, ts, figs_filenames
     score_txt = f"{TS['home']['goals']} : {TS['away']['goals']}"
     if _calc_ppda is not None:
         try:
-            TS["home"]["ppda"] = round(
-                float(_calc_ppda(events, hid, aid).get("ppda") or 0), 2
-            )
-            TS["away"]["ppda"] = round(
-                float(_calc_ppda(events, aid, hid).get("ppda") or 0), 2
-            )
+            TS["home"]["ppda"] = round(float(_calc_ppda(events, hid, aid).get("ppda") or 0), 2)
+            TS["away"]["ppda"] = round(float(_calc_ppda(events, aid, hid).get("ppda") or 0), 2)
         except Exception:
             pass
 
@@ -7346,9 +7153,7 @@ def build_visual_category_boards(figs, info, events, xg_data, ts, figs_filenames
 
             gc.collect()
 
-    console.print(
-        f"[bold green]✅ {len(saved_paths)} Summary Visuals saved:[/bold green]"
-    )
+    console.print(f"[bold green]✅ {len(saved_paths)} Summary Visuals saved:[/bold green]")
     for n, name in enumerate(board_names, 1):
         console.print(f"  {n:02d} — {name}")
 
@@ -7431,9 +7236,7 @@ def _expert_tactical_commentary(
             "Tackles, interceptions and recoveries describe different behaviours. Tackles show direct duels, interceptions show anticipation and cover shadows, while recoveries show which side controlled loose-ball moments after pressure, clearances or rebounds."
         )
     elif kind == "team_shot_map":
-        avg_xg = round(
-            _safe_stat(team, "xG", 0) / max(_safe_stat(team, "shots", 0), 1), 2
-        )
+        avg_xg = round(_safe_stat(team, "xG", 0) / max(_safe_stat(team, "shots", 0), 1), 2)
         paragraphs.append(
             f"For {team_name}, the shot map is a map of access. Central attempts inside the box usually mean the attacking structure found the weak point of {opp_name}'s defensive line; wide or deep attempts suggest the opponent guided the attack away from the most valuable zones. The average value of about {avg_xg:.2f} xG per shot helps judge that balance."
         )
@@ -7607,9 +7410,7 @@ def _draw_pdf_header(fig, info, page_title, section_title, page_num, total_pages
     ax.axis("off")
     # Coloured halves
     ax.add_patch(
-        FancyBboxPatch(
-            (0.0, 0.0), 0.50, 1.0, boxstyle="square,pad=0", facecolor=C_RED, alpha=0.92
-        )
+        FancyBboxPatch((0.0, 0.0), 0.50, 1.0, boxstyle="square,pad=0", facecolor=C_RED, alpha=0.92)
     )
     ax.add_patch(
         FancyBboxPatch(
@@ -7725,9 +7526,7 @@ def _draw_pdf_footer(fig, page_num, total_pages, center_text=""):
             alpha=0.9,
         )
     )
-    fig.text(
-        0.03, 0.013, CREDIT_TOOLS, ha="left", va="bottom", color="#ffffff", fontsize=7.5
-    )
+    fig.text(0.03, 0.013, CREDIT_TOOLS, ha="left", va="bottom", color="#ffffff", fontsize=7.5)
     if center_text:
         fig.text(
             0.50,
@@ -7893,9 +7692,7 @@ def _pdf_draw_header_footer(fig, info, page_num, total_pages, events=None):
     header_ax.set_xlim(0, 1)
     header_ax.set_ylim(0, 1)
     header_ax.axis("off")
-    header_ax.add_patch(
-        plt.Rectangle((0, 0), 1, 1, facecolor=PDF_SURFACE, edgecolor="none")
-    )
+    header_ax.add_patch(plt.Rectangle((0, 0), 1, 1, facecolor=PDF_SURFACE, edgecolor="none"))
 
     hn = info.get("home_name", "Home")
     header_ax.text(
@@ -8104,12 +7901,8 @@ def _render_cover_page(pdf, info, stats, events, total_pages):
     ax.axis("off")
     ax.set_facecolor(PDF_BG)
 
-    ax.add_patch(
-        plt.Rectangle((0.0, 0.965), 0.5, 0.035, facecolor=h_color, edgecolor="none")
-    )
-    ax.add_patch(
-        plt.Rectangle((0.5, 0.965), 0.5, 0.035, facecolor=a_color, edgecolor="none")
-    )
+    ax.add_patch(plt.Rectangle((0.0, 0.965), 0.5, 0.035, facecolor=h_color, edgecolor="none"))
+    ax.add_patch(plt.Rectangle((0.5, 0.965), 0.5, 0.035, facecolor=a_color, edgecolor="none"))
 
     ax.add_patch(
         plt.Rectangle(
@@ -8205,9 +7998,7 @@ def _render_cover_page(pdf, info, stats, events, total_pages):
             wrap=True,
         )
 
-    ax.add_patch(
-        plt.Rectangle((0.20, 0.45), 0.60, 0.001, facecolor=PDF_BORDER, edgecolor="none")
-    )
+    ax.add_patch(plt.Rectangle((0.20, 0.45), 0.60, 0.001, facecolor=PDF_BORDER, edgecolor="none"))
 
     ax.text(
         0.5,
@@ -8260,9 +8051,7 @@ def _pdf_metric_table(ax, rows, hn, an, h_color, a_color):
     x0, w0, w1, w2 = 0.00, 0.48, 0.26, 0.26
     # Header row: use team colors + dark header for metric column
     ax.add_patch(
-        plt.Rectangle(
-            (x0, 1 - row_h), w0, row_h, facecolor="#1F2937", edgecolor=PDF_RULE, lw=0.6
-        )
+        plt.Rectangle((x0, 1 - row_h), w0, row_h, facecolor="#1F2937", edgecolor=PDF_RULE, lw=0.6)
     )
     ax.add_patch(
         plt.Rectangle(
@@ -8321,11 +8110,7 @@ def _pdf_metric_table(ax, rows, hn, an, h_color, a_color):
         y = 1 - row_h * (i + 2)
 
         fill = PDF_SURFACE if i % 2 == 0 else PDF_BG
-        ax.add_patch(
-            plt.Rectangle(
-                (x0, y), w0, row_h, facecolor=fill, edgecolor=PDF_RULE, lw=0.45
-            )
-        )
+        ax.add_patch(plt.Rectangle((x0, y), w0, row_h, facecolor=fill, edgecolor=PDF_RULE, lw=0.45))
         ax.add_patch(
             plt.Rectangle(
                 (x0 + w0, y),
@@ -8381,9 +8166,7 @@ def _pdf_metric_table(ax, rows, hn, an, h_color, a_color):
         )
 
 
-def _render_executive_summary_page(
-    pdf, info, stats, events, xg_data, page_num, total_pages
-):
+def _render_executive_summary_page(pdf, info, stats, events, xg_data, page_num, total_pages):
     hn, an = info["home_name"], info["away_name"]
     h, a = stats["home"], stats["away"]
     h_sc, a_sc = _parse_scoreline(info, xg_data, events=events)
@@ -8416,9 +8199,7 @@ def _render_executive_summary_page(
             hn
             if int(str(h_sc).strip() or 0) > int(str(a_sc).strip() or 0)
             else (
-                an
-                if int(str(a_sc).strip() or 0) > int(str(h_sc).strip() or 0)
-                else "neither side"
+                an if int(str(a_sc).strip() or 0) > int(str(h_sc).strip() or 0) else "neither side"
             )
         )
     except Exception:
@@ -8755,9 +8536,7 @@ def print_summary(info, xg_data, events):
         ("Woodwork", "blue"),
         ("Big Ch.", ""),
     ]:
-        xt.add_column(
-            col, style=style, justify="center", min_width=16 if col == "Team" else 7
-        )
+        xt.add_column(col, style=style, justify="center", min_width=16 if col == "Team" else 7)
     for name, s in xg_data.items():
         xt.add_row(
             name,
@@ -8788,9 +8567,7 @@ def print_summary(info, xg_data, events):
             ("Accuracy", "green", "center"),
             ("Key Passes", "yellow", "center"),
         ]:
-            pt.add_column(
-                col, style=style, justify=just, min_width=16 if col == "Team" else 8
-            )
+            pt.add_column(col, style=style, justify=just, min_width=16 if col == "Team" else 8)
         for side in ["home", "away"]:
             tid = info[f"{side}_id"]
             name = info[f"{side}_name"]
@@ -8818,9 +8595,7 @@ def print_summary(info, xg_data, events):
         gt.add_column("xG", justify="center", style="yellow", width=6)
         for _, row in gdf.iterrows():
             scored_for = (
-                info["home_name"]
-                if row["scoring_team"] == info["home_id"]
-                else info["away_name"]
+                info["home_name"] if row["scoring_team"] == info["home_id"] else info["away_name"]
             )
             from football_analysis.reports.match_report import (
                 classify_goal_type as _classify_goal_type,
@@ -8833,9 +8608,7 @@ def print_summary(info, xg_data, events):
                 cat, sub = _classify_goal_type(row, events)
                 body = _goal_body_part_label(row)
                 goal_type = (
-                    f"{cat} - {body}"
-                    if cat != "Set Piece"
-                    else f"Set Piece - {sub} - {body}"
+                    f"{cat} - {body}" if cat != "Set Piece" else f"Set Piece - {sub} - {body}"
                 )
             gt.add_row(
                 f"{row['minute']}'",
@@ -8894,9 +8667,7 @@ def main():
             or round_from_date(info.get("date"))
         )
     except Exception:
-        info.setdefault(
-            "round_name", os.environ.get("MATCH_ROUND", "").strip() or MATCH_ROUND
-        )
+        info.setdefault("round_name", os.environ.get("MATCH_ROUND", "").strip() or MATCH_ROUND)
     SAVE_DIR = _match_output_folder(info)
     os.makedirs(SAVE_DIR, exist_ok=True)
     os.environ["MATCH_ANALYSIS_OUTPUT_DIR"] = SAVE_DIR
@@ -8911,9 +8682,9 @@ def main():
         events, _xg_note = apply_reference_xg(
             events,
             info,
-            package=os.path.relpath(
-                SAVE_DIR, os.path.join(SCRIPT_DIR, "output")
-            ).replace("\\", "/"),
+            package=os.path.relpath(SAVE_DIR, os.path.join(SCRIPT_DIR, "output")).replace(
+                "\\", "/"
+            ),
         )
         console.print(f"[cyan]  xG: {_xg_note}[/cyan]")
     except Exception as _xg_error:  # pragma: no cover - never block the report
@@ -8974,9 +8745,7 @@ def main():
                 f"[yellow]  ⚠ Official Opta stats fetch failed: {_off_err}[/yellow]\n"
                 f"[yellow]  → Official counts will be kept; xG will be calculated by the internal model.[/yellow]"
             )
-            page_stats = (
-                mc_stats  # may be empty/partial — the local model will fill the gaps
-            )
+            page_stats = mc_stats  # may be empty/partial — the local model will fill the gaps
 
     # Keep official/matchCentre counts, but remove any provider/public team xG total.
     # The xG total is produced internally from the event-level model and available team stats.
@@ -9011,12 +8780,8 @@ def main():
         )
     ts = datetime.now().strftime("%Y%m%d_%H%M%S")
     os.makedirs(SAVE_DIR, exist_ok=True)
-    events.to_csv(
-        os.path.join(SAVE_DIR, "events.csv"), index=False, encoding="utf-8-sig"
-    )
-    players.to_csv(
-        os.path.join(SAVE_DIR, "players.csv"), index=False, encoding="utf-8-sig"
-    )
+    events.to_csv(os.path.join(SAVE_DIR, "events.csv"), index=False, encoding="utf-8-sig")
+    players.to_csv(os.path.join(SAVE_DIR, "players.csv"), index=False, encoding="utf-8-sig")
     pd.DataFrame(xg_data).T.reset_index().rename(columns={"index": "team"}).to_csv(
         os.path.join(SAVE_DIR, "xg.csv"), index=False, encoding="utf-8-sig"
     )
@@ -9097,9 +8862,7 @@ def main():
             generate_match_package,
         )
 
-        xg_frame = (
-            pd.DataFrame(xg_data).T.reset_index().rename(columns={"index": "team"})
-        )
+        xg_frame = pd.DataFrame(xg_data).T.reset_index().rename(columns={"index": "team"})
         package = generate_match_package(
             events,
             players,
@@ -9119,9 +8882,7 @@ def main():
         # re-render from saved frames keeps both themes in step instead of
         # leaving a stale light package beside a corrected black one.
         if package.get("light_output_dir"):
-            console.print(
-                f"[green]  ✓ Light package → {package['light_output_dir']}[/green]"
-            )
+            console.print(f"[green]  ✓ Light package → {package['light_output_dir']}[/green]")
 
         return package
 
@@ -9554,9 +9315,7 @@ def main():
         _f41 = make_transition_summary_v2(events, info)
         _save_and_append(_f41, f"41_transition_summary_{ts}.png")
     except Exception as _transition_err:
-        console.print(
-            f"[yellow]  ⚠ Transition summary (41) failed: {_transition_err}[/yellow]"
-        )
+        console.print(f"[yellow]  ⚠ Transition summary (41) failed: {_transition_err}[/yellow]")
 
     try:
         from football_analysis.visuals.tactical_visualizations import (
@@ -9578,9 +9337,7 @@ def main():
         _f43 = make_game_state_summary_v2(events, info)
         _save_and_append(_f43, f"43_game_state_splits_{ts}.png")
     except Exception as _game_state_err:
-        console.print(
-            f"[yellow]  ⚠ Game-state summary (43) failed: {_game_state_err}[/yellow]"
-        )
+        console.print(f"[yellow]  ⚠ Game-state summary (43) failed: {_game_state_err}[/yellow]")
 
     # ══════════════════════════════════════════════════════
     #  CATEGORY SUMMARY BOARDS (4 grouped collages)
@@ -9591,13 +9348,9 @@ def main():
             figs, info, events, xg_data, ts, figs_filenames=figs_filenames
         )
         if board_paths:
-            console.print(
-                f"[green]  Built {len(board_paths)} grouped summary boards.[/green]"
-            )
+            console.print(f"[green]  Built {len(board_paths)} grouped summary boards.[/green]")
     except Exception as _board_err:
-        console.print(
-            f"[yellow]  ⚠ Summary board generation failed: {_board_err}[/yellow]"
-        )
+        console.print(f"[yellow]  ⚠ Summary board generation failed: {_board_err}[/yellow]")
         import traceback
 
         traceback.print_exc()
@@ -9627,9 +9380,7 @@ def main():
         # before building the report and embed their saved PNG files lazily;
         # retaining every live canvas while PdfPages caches page images can
         # otherwise exhaust RAM during PDF finalization on Windows.
-        report_visuals = [
-            os.path.join(SAVE_DIR, name) if name else "" for name in figs_filenames
-        ]
+        report_visuals = [os.path.join(SAVE_DIR, name) if name else "" for name in figs_filenames]
         if not SHOW_WINDOWS:
             for report_fig in figs:
                 try:
@@ -9853,9 +9604,7 @@ def _visual_tactical_note(meta, info, events, xg_data, stats, next_meta=None):
     return statline, commentary
 
 
-def _render_board_image_page(
-    pdf, image_path, info, title, page_num, total_pages, events=None
-):
+def _render_board_image_page(pdf, image_path, info, title, page_num, total_pages, events=None):
     page = plt.figure(figsize=PDF_PAGE_SIZE, facecolor=PDF_BG)
     _pdf_draw_header_footer(page, info, page_num, total_pages, events=events)
     _pdf_section_heading(page, "Grouped Summary Boards", title, accent=PDF_ACCENT)
@@ -9907,9 +9656,7 @@ def build_tactical_pdf(figs, info, events, xg_data, ts):
     stats = _ensure_match_stats_defaults(_collect_match_stats(info, events, xg_data))
     safe_hn = re.sub(r"[^A-Za-z0-9_]+", "_", str(hn)).strip("_")
     safe_an = re.sub(r"[^A-Za-z0-9_]+", "_", str(an)).strip("_")
-    pdf_path = (
-        f"{SAVE_DIR}/match_analysis_report_EN_FULL_{safe_hn}_vs_{safe_an}_{ts}.pdf"
-    )
+    pdf_path = f"{SAVE_DIR}/match_analysis_report_EN_FULL_{safe_hn}_vs_{safe_an}_{ts}.pdf"
 
     ordered_catalog = [
         m for m in _report_catalog_order(info) if 1 <= int(m.get("idx", 0)) <= len(figs)
@@ -9930,9 +9677,7 @@ def build_tactical_pdf(figs, info, events, xg_data, ts):
     board_paths = sorted(glob.glob(os.path.join(SAVE_DIR, f"board_*_{ts}.png")))
     total_pages = 2 + len(ordered_catalog) + len(board_paths)
     page_num = 1
-    console.print(
-        "\n[bold cyan]  Writing ENGLISH full-visual PDF report...[/bold cyan]"
-    )
+    console.print("\n[bold cyan]  Writing ENGLISH full-visual PDF report...[/bold cyan]")
     console.print(f"[bold cyan]  Building PDF: {pdf_path}[/bold cyan]")
     console.print(
         f"[dim]  PDF coverage: {len(ordered_catalog)} individual visuals + {len(board_paths)} grouped boards[/dim]"
@@ -9941,15 +9686,11 @@ def build_tactical_pdf(figs, info, events, xg_data, ts):
     with PdfPages(pdf_path) as pdf:
         _render_cover_page(pdf, info, stats, events, total_pages)
         page_num += 1
-        _render_executive_summary_page(
-            pdf, info, stats, events, xg_data, page_num, total_pages
-        )
+        _render_executive_summary_page(pdf, info, stats, events, xg_data, page_num, total_pages)
         page_num += 1
         for _i, meta in enumerate(ordered_catalog):
             idx = int(meta.get("idx", 0))
-            next_meta = (
-                ordered_catalog[_i + 1] if _i + 1 < len(ordered_catalog) else None
-            )
+            next_meta = ordered_catalog[_i + 1] if _i + 1 < len(ordered_catalog) else None
             statline, commentary = _visual_tactical_note(
                 meta, info, events, xg_data, stats, next_meta=next_meta
             )
@@ -9966,11 +9707,7 @@ def build_tactical_pdf(figs, info, events, xg_data, ts):
             )
             page_num += 1
         for board_path in board_paths:
-            title = (
-                os.path.splitext(os.path.basename(board_path))[0]
-                .replace("_", " ")
-                .title()
-            )
+            title = os.path.splitext(os.path.basename(board_path))[0].replace("_", " ").title()
             _render_board_image_page(
                 pdf, board_path, info, title, page_num, total_pages, events=events
             )
@@ -9981,9 +9718,7 @@ def build_tactical_pdf(figs, info, events, xg_data, ts):
         d["Author"] = "Mostafa Saad"
         d["Subject"] = f"{info.get('competition', '')} - {info.get('date', '')}"
         d["Keywords"] = "football match analysis, tactical report, xG, xT, English PDF"
-    console.print(
-        f"\n[bold green]  English full-visual PDF saved -> {pdf_path}[/bold green]\n"
-    )
+    console.print(f"\n[bold green]  English full-visual PDF saved -> {pdf_path}[/bold green]\n")
     return pdf_path
 
 
