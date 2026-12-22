@@ -108,3 +108,36 @@ def test_half_xg_is_split_by_period_and_leaves_own_goals_out():
         {**shot, "period_code": "pso", "minute": 120, "is_penalty_shootout": True},
     )
     assert _half_xg(events, 1) == (pytest.approx(0.2), pytest.approx(0.3))
+
+
+def _sent_off(before, after, winner=None):
+    """The red-card sentence for a home player sent off on 60'; each value is (home, away) xG."""
+    from football_analysis.prose.tactical_article import _red_card_effect
+
+    home, away = (SimpleNamespace(key=k, name=k.title()) for k in ("home", "away"))
+    shots = [
+        {"side": side, "minute": minute, "xG": xg}
+        for minute, pair in ((30, before), (75, after))
+        for side, xg in zip(("home", "away"), pair)
+    ]
+    facts = SimpleNamespace(
+        sides=(home, away),
+        shots=shots,
+        other=lambda side: away if side is home else home,
+        winner=lambda: {"home": home, "away": away}.get(winner),
+    )
+    return _red_card_effect(facts, {"minute": 60, "side": "home"})
+
+
+def test_the_red_card_sentence_agrees_with_the_numbers_it_prints():
+    collapse = "could no longer build pressure"
+    assert collapse in _sent_off(before=(1.0, 1.0), after=(0.1, 0.5))
+    # Ten men who created more than before did not stop building pressure.
+    assert collapse not in _sent_off(before=(0.4, 1.0), after=(0.9, 0.3))
+    # Nor did a side that had created nothing with eleven.
+    assert collapse not in _sent_off(before=(0.0, 1.0), after=(0.0, 0.5))
+
+
+def test_a_side_that_drew_is_not_said_to_have_been_chasing():
+    assert "chasing" not in _sent_off(before=(0.4, 1.0), after=(0.9, 0.3))
+    assert "chasing" in _sent_off(before=(0.4, 1.0), after=(0.9, 0.3), winner="away")

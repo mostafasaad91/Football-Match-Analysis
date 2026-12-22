@@ -597,6 +597,50 @@ def _lead_context(facts, x: _Extras, side) -> str:
     return "level"
 
 
+def _red_card_effect(facts, red) -> str:
+    """What each side produced before and after a sending-off, or "" when too late to tell.
+
+    The verdict follows the numbers printed beside it.
+    """
+    minute = int(red["minute"])
+    end = max([90] + [int(sh.get("minute") or 0) for sh in facts.shots])
+    if end - minute < 10:
+        return ""
+
+    def rates(side):
+        own = [sh for sh in facts.shots if sh["side"] == side.key]
+        before = sum(sh["xG"] or 0 for sh in own if int(sh["minute"]) < minute)
+        after = sum(sh["xG"] or 0 for sh in own if int(sh["minute"]) >= minute)
+        return 30 * before / max(minute, 1), 30 * after / max(end - minute, 1)
+
+    down = next(s_ for s_ in facts.sides if s_.key == red.get("side"))
+    full = facts.other(down)
+    full_before, full_after = rates(full)
+    down_before, down_after = rates(down)
+    numbers = (
+        f"Before it, {full.name} were producing {full_before:.2f} expected goals per half-hour and "
+        f"{down.name} {down_before:.2f}; afterwards it was {full_after:.2f} against {down_after:.2f}."
+    )
+    if down_before > 0 and down_after <= 0.6 * down_before:
+        lead = "The red card changed the game."
+        verdict = (
+            f"With ten men, {down.name} could no longer build pressure, and {full.name} had the "
+            f"space a missing player leaves."
+        )
+    elif full_after >= 1.5 * max(full_before, 0.05):
+        lead = "The red card opened the game up."
+        verdict = f"{full.name} used the extra man to attack the space it opened."
+    else:
+        lead = "The red card changed less than expected."
+        verdict = (
+            f"{down.name} were chasing by then and kept coming, so the extra man changed less "
+            f"than it might have."
+            if facts.winner() is full and down_after > 0
+            else f"{full.name} did not turn the extra man into clearly better chances."
+        )
+    return f"{lead} {numbers} {verdict}"
+
+
 def _story(facts, x: _Extras) -> list[str]:
     home, away = facts.home, facts.away
     out = []
@@ -638,34 +682,9 @@ def _story(facts, x: _Extras) -> list[str]:
         if turning:
             out.append("Around the goals: " + _listed([t for _, t in sorted(turning)]) + ".")
         if reds:
-            red = reds[0]
-            minute = int(red["minute"])
-            end = max([90] + [int(sh.get("minute") or 0) for sh in facts.shots])
-            if end - minute >= 10:
-                rates = []
-                for side in facts.sides:
-                    own = [sh for sh in facts.shots if sh["side"] == side.key]
-                    before = (
-                        30
-                        * sum(sh["xG"] or 0 for sh in own if int(sh["minute"]) < minute)
-                        / max(minute, 1)
-                    )
-                    after = (
-                        30
-                        * sum(sh["xG"] or 0 for sh in own if int(sh["minute"]) >= minute)
-                        / max(end - minute, 1)
-                    )
-                    rates.append((side, before, after))
-                down = next(s_ for s_ in facts.sides if s_.key == red.get("side"))
-                full = facts.other(down)
-                r_full = next(r for r in rates if r[0] is full)
-                r_down = next(r for r in rates if r[0] is down)
-                out.append(
-                    f"The red card changed the game. Before it, {full.name} were producing {r_full[1]:.2f} expected "
-                    f"goals per half-hour and {down.name} {r_down[1]:.2f}; afterwards it was {r_full[2]:.2f} against "
-                    f"{r_down[2]:.2f}. With ten men, {down.name} could no longer build pressure, and {full.name} had "
-                    f"the space a missing player leaves."
-                )
+            effect = _red_card_effect(facts, reds[0])
+            if effect:
+                out.append(effect)
         if len(x.goals) >= 2:
             # One entry each time a side goes ahead, naming the side ahead,
             # not the scorer: a goal that pulls one back is not a lead.
@@ -763,48 +782,9 @@ def _story(facts, x: _Extras) -> list[str]:
     if turning:
         out.append("Around the goals: " + _listed([t for _, t in sorted(turning)]) + ".")
     if reds:
-        red = reds[0]
-        minute = int(red["minute"])
-        end = max([90] + [int(sh.get("minute") or 0) for sh in facts.shots])
-        if end - minute >= 10:
-            rates = []
-            for side in facts.sides:
-                own = [sh for sh in facts.shots if sh["side"] == side.key]
-                before = (
-                    30
-                    * sum(sh["xG"] or 0 for sh in own if int(sh["minute"]) < minute)
-                    / max(minute, 1)
-                )
-                after = (
-                    30
-                    * sum(sh["xG"] or 0 for sh in own if int(sh["minute"]) >= minute)
-                    / max(end - minute, 1)
-                )
-                rates.append((side, before, after))
-            down = next(s_ for s_ in facts.sides if s_.key == red.get("side"))
-            full = facts.other(down)
-            r_full = next(r for r in rates if r[0] is full)
-            r_down = next(r for r in rates if r[0] is down)
-            numbers = (
-                f"Before it, {full.name} were producing {r_full[1]:.2f} expected goals per half-hour and "
-                f"{down.name} {r_down[1]:.2f}; afterwards it was {r_full[2]:.2f} against {r_down[2]:.2f}."
-            )
-            if r_down[2] <= 0.6 * r_down[1]:
-                verdict = (
-                    f" With ten men, {down.name} could no longer build pressure, and {full.name} had the "
-                    f"space a missing player leaves."
-                )
-                lead = "The red card changed the game."
-            elif r_full[2] >= 1.5 * max(r_full[1], 0.05):
-                verdict = f" {full.name} used the extra man to attack the space it opened."
-                lead = "The red card opened the game up."
-            else:
-                verdict = (
-                    f" {down.name} were chasing by then and kept coming, so the extra man changed less "
-                    f"than it might have."
-                )
-                lead = "The red card changed less than expected."
-            out.append(f"{lead} {numbers}{verdict}")
+        effect = _red_card_effect(facts, reds[0])
+        if effect:
+            out.append(effect)
 
     if lose.xg > win.xg:
         if lose.on_target == 0:
