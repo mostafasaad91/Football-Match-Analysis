@@ -300,3 +300,38 @@ def test_an_own_goal_is_not_finishing():
     # One goal from 1.75 is a shortfall; counting the own goal made it an excess.
     assert "Rennes scored 0.75 fewer than its xG" in match_editorial.result_read(context)
     assert "-0.83 and -0.75 against the chances" in match_prose.finishing_reading(context)
+
+
+def test_a_gift_does_not_make_the_finishing_run_ahead(tmp_path):
+    """Three goals from 1.5 xG is a hot night; two of them were own goals."""
+    from football_analysis.prose import match_article
+
+    events = _rows(
+        {"type": "Goal", "team_id": 1, "minute": 8, "player": "Striker", "xG": 0.8},
+        {"type": "Goal", "team_id": 2, "minute": 16, "player": "Back", "is_own_goal": True},
+        {"type": "Goal", "team_id": 2, "minute": 34, "player": "Half", "is_own_goal": True},
+    )
+    xg = pd.DataFrame(
+        {"team": ["Home", "Away"], "goals": [3, 0], "xG": [0.8, 0.7], "shots": [6, 6]}
+    )
+    sides = pd.DataFrame({"side": ["home", "away"], "team_id": [1, 2]})
+    info = {"home_name": "Home", "away_name": "Away", "home_id": 1, "away_id": 2}
+    match = match_article._Match(events, xg, sides, pd.DataFrame(), info, tmp_path)
+    headline, standfirst = match_article._title(match)
+    assert "Finishing" not in headline
+    assert "conversion, not creation" not in standfirst
+
+
+def test_the_verdict_counts_only_goals_from_clear_chances():
+    from football_analysis.prose import tactical_article as ta
+
+    facts, _ = _match_with_an_own_goal()
+    lose, win = facts.home, facts.away
+    # Angers create more and lose; one of their two goals is a gift.
+    lose.xg, lose.big_chances, lose.goals, lose.own_goals_for = 2.5, 2, 2, 1
+    win.goals, win.own_goals_for = 3, 0
+    lose.field_tilt, win.field_tilt = 40.0, 60.0
+    lose.box_entries, win.box_entries = 5, 9
+    facts.winner = lambda: win
+    text = " ".join(ta._verdict(facts, SimpleNamespace(goals=[])))
+    assert "Angers lost the game in front of goal: two clear chances and 1 goal." in text

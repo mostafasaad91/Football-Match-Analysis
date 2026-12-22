@@ -125,18 +125,15 @@ class _Extras:
         self.woodwork = self._woodwork(facts)
 
     def _goals(self, facts):
+        from football_analysis.metrics.match_metrics import goal_origin_chains, play_order
         from football_analysis.reports.match_report import classify_goal_type
 
         try:
-            from football_analysis.metrics.match_metrics import goal_origin_chains
-
             chains = goal_origin_chains(self.events, facts.home.team_id, facts.away.team_id)
         except Exception:
             chains = pd.DataFrame()
         events = self.events
-        goal_rows = events[_flag(events, "is_goal")].sort_values(
-            ["minute", "second"], kind="stable"
-        )
+        goal_rows = play_order(events[_flag(events, "is_goal")])
         errors = events[events["type"].astype(str).eq("Error")]
         q = errors.get("qualifier_names", pd.Series("", index=errors.index)).astype(str)
         out = []
@@ -1057,7 +1054,7 @@ def _with_ball(facts, x: _Extras, side, used: set[str] | None = None) -> list[st
             text += (
                 f" Not one of them was on target, so {_keeper(other)} did not have to make a save."
             )
-        elif side.goals == 0 and other.gk_prevented >= 0.6:
+        elif side.goals == side.own_goals_for and other.gk_prevented >= 0.6:
             text += (
                 f" When they did hit the target, {_keeper(other)} was equal to everything: {side.on_target} on "
                 f"target and nothing to show for it."
@@ -1472,6 +1469,8 @@ def _verdict(facts, x: _Extras) -> list[str]:
     if win is None:
         return [_draw_verdict(facts)]
     lose = facts.other(win)
+    # What they scored themselves: a chance is not taken by the other side's own goal.
+    lose_scored = lose.goals - lose.own_goals_for
     out = []
     if lose.field_tilt > win.field_tilt and lose.xg >= win.xg:
         if win.possession_share < 45:
@@ -1493,8 +1492,8 @@ def _verdict(facts, x: _Extras) -> list[str]:
         else:
             scored = (
                 "they did not score from any of them"
-                if lose.goals == lose.own_goals_for
-                else f"they scored only {_words(lose.goals - lose.own_goals_for)}"
+                if lose_scored == 0
+                else f"they scored only {_words(lose_scored)}"
             )
             out.append(
                 f"For {lose.name} the problem was not getting the ball forward or making chances: "
@@ -1508,7 +1507,7 @@ def _verdict(facts, x: _Extras) -> list[str]:
             f"{lose.name} created {_n(lose.xg, 2)} expected goals to {_n(win.xg, 2)}, and the margin came "
             + (
                 "from an own goal."
-                if win.goals - win.own_goals_for <= lose.goals - lose.own_goals_for
+                if win.goals - win.own_goals_for <= lose_scored
                 else "from finishing and goalkeeping."
             )
         )
@@ -1516,8 +1515,8 @@ def _verdict(facts, x: _Extras) -> list[str]:
             f"{lose.name} lost the game in front of goal"
             + (
                 f": {_words(lose.big_chances)} clear {_plural(lose.big_chances, 'chance')} and "
-                f"{lose.goals} {_plural(lose.goals, 'goal')}."
-                if lose.big_chances > lose.goals
+                f"{lose_scored} {_plural(lose_scored, 'goal')}."
+                if lose.big_chances > lose_scored
                 else "."
             )
         )

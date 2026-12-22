@@ -253,6 +253,11 @@ class _Match:
         self.home_goals = int(_num(self.hx, "goals"))
         self.away_goals = int(_num(self.ax, "goals"))
         self.home_xg, self.away_xg = _num(self.hx, "xG"), _num(self.ax, "xG")
+        # Goals in the score that nobody finished: they have no xG to stand against.
+        self.own_goals = 0
+        if events is not None and {"is_goal", "is_own_goal"} <= set(events.columns):
+            true = events[["is_goal", "is_own_goal"]].astype(str).apply(lambda c: c.str.lower())
+            self.own_goals = int(true.eq("true").all(axis=1).sum())
         self.score = f"{self.home_goals}–{self.away_goals}"
         # "Leeds beat Nottingham Forest 0–1" shipped in four of fifteen
         # standfirsts: the sentence names the winner first and self.score is
@@ -2010,20 +2015,21 @@ def _title_candidates(m: _Match, themes: list | None = None) -> list[tuple[float
         )
 
     # -- finishing well away from the chances ------------------------------
-    scored, expected = m.home_goals + m.away_goals, m.home_xg + m.away_xg
+    scored, expected = m.home_goals + m.away_goals - m.own_goals, m.home_xg + m.away_xg
+    apart = ", own goals apart" if m.own_goals else ""
     if scored >= expected + 1.5:
         offer(
             0.8 + (scored - expected) / 6,
             "The Finishing Outran The Football",
             f"{result}. {scored} goals came from {expected:.2f} combined "
-            f"expected goals, so conversion, not creation, set the margin.",
+            f"expected goals{apart}, so conversion, not creation, set the margin.",
         )
     elif expected >= scored + 1.5:
         offer(
             0.8 + (expected - scored) / 6,
             "The Chances Were There. The Finishing Was Not.",
             f"{result}. {expected:.2f} combined expected goals produced "
-            f"{scored}, so the scoreline understates what was built.",
+            f"{scored}{apart}, so the scoreline understates what was built.",
         )
 
     # -- a one-sided scoreline --------------------------------------------

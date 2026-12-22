@@ -990,7 +990,7 @@ def _fill_timeline(facts: MatchFacts, events: pd.DataFrame, sides: dict[str, Sid
         # The feed logs an own goal against the scorer's own side. It counts for
         # the other one, and it is a goal without being anybody's shot.
         if str(row.get("is_own_goal")).lower() == "true":
-            credited = next((s for s in sides.values() if s is not side), None)
+            credited = next((s for s in sides.values() if side and s is not side), None)
             if credited is not None:
                 credited.own_goals_for += 1
             facts.goals.append(
