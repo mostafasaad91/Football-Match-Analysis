@@ -31,7 +31,9 @@ from football_analysis.visuals.typography import display
 from football_analysis.visuals.visualization_components import (
     BG_DARK,
     BG_PANEL,
+    EVENT_HIGHLIGHT,
     GRID_COL,
+    HIGHLIGHT_LABEL,
     PITCH_LINE,
     PITCH_LINE_ALPHA,
     TEXT_DIM,
@@ -383,7 +385,7 @@ class Story:
                     xytext=(r["x"], r["y"]),
                     arrowprops=dict(
                         arrowstyle="-|>",
-                        color="white" if hit else colour,
+                        color=EVENT_HIGHLIGHT if hit else colour,
                         lw=2.4 if hit else 1.6,
                         alpha=0.95 if hit else 0.65,
                     ),
@@ -401,7 +403,7 @@ class Story:
         fig.text(
             MARGIN,
             0.515,
-            "Box entries · white arrows: a shot followed in the same possession",
+            f"Box entries · {HIGHLIGHT_LABEL.split()[0].lower()} arrows: a shot followed in the same possession",
             color=TEXT_DIM,
             fontsize=11,
         )

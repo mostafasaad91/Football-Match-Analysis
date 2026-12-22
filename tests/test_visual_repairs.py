@@ -504,3 +504,36 @@ def test_the_trigger_board_says_when_it_leaves_triggers_out(monkeypatch, tmp_pat
     vr_full.press_and_rest(_rows({"type": "Pass"}, {"type": "Pass", "team_id": 2}))
     plt.close("all")
     assert sum("6 most frequent of 8 triggers shown" in t for t in texts) == 2
+
+
+def test_story_slide2_draws_shot_entries_in_the_theme_highlight(monkeypatch, tmp_path):
+    """They were white on every theme, and the light page is near white."""
+    from football_analysis.metrics import match_metrics
+    from football_analysis.visuals import poster_story as ps
+
+    monkeypatch.setattr(ps, "EVENT_HIGHLIGHT", "#14505C", raising=False)
+    monkeypatch.setattr(ps, "HIGHLIGHT_LABEL", "Petrol outline", raising=False)
+    side = {"progressive_passes": 1, "deep_completions": 1}
+    monkeypatch.setattr(
+        match_metrics, "team_advanced_metrics", lambda *a: {"home": side, "away": side}
+    )
+    done = {"outcome": "Successful", "y": 50.0}
+    events = _rows(
+        {**done, "type": "Pass", "x": 75.0, "end_x": 90.0, "end_y": 50.0},
+        {**done, "type": "SavedShot", "x": 90.0, "xG": 0.25, "is_shot": True},
+    )
+    info = {"home_id": 1, "away_id": 2, "home_name": "Home", "away_name": "Away"}
+    story = ps.Story(
+        events, pd.DataFrame(), info, tmp_path, "#0A0A0A", "#E76F51", "1-0", "Cup", "2026-01-01"
+    )
+    kept = {}
+    monkeypatch.setattr(story, "save", lambda fig, name: kept.setdefault("fig", fig))
+    situations = ("Open play", "Counter", "Corner", "Free kick", "Throw-in", "Penalty")
+    nothing = {"xg_by_situation": {name: {"xG": 0.0} for name in situations}}
+    story.attack({"home": nothing, "away": nothing})
+    fig = kept["fig"]
+    arrows = [t for ax in fig.axes for t in ax.texts if getattr(t, "arrowprops", None)]
+    caption = next(t.get_text() for t in fig.texts if t.get_text().startswith("Box entries"))
+    plt.close(fig)
+    assert [mcolors.to_hex(a.arrowprops["color"]).upper() for a in arrows] == ["#14505C"]
+    assert "petrol arrows" in caption
