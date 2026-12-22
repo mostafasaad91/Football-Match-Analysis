@@ -18,6 +18,9 @@ Problem codes, grouped:
   ``printed_mismatch``, ``shown_mismatch``, ``printed_orphan``;
 * coverage: ``coverage_missing`` (an artefact printed numbers but recorded none,
   or a board family recorded one side only);
+* the files: ``file_missing`` (the manifest lists it, it is not on disk, and no
+  record says it was removed on purpose), ``inputs_changed`` (a data file is not
+  the one the package was built from);
 * ``cross_artefact_mismatch``: two artefacts printed different values of one
   metric for one side;
 * ``label_duplicate``: two registered ids wear one label;
@@ -25,11 +28,16 @@ Problem codes, grouped:
 
 A package with no facts.json is *legacy*: built before the record existed, so
 there is nothing to compare with. ``check_package`` returns no problems for it;
-callers report it with :func:`is_legacy`.
+callers report it with :func:`is_legacy`. ``file_problems`` covers both kinds.
+
+:func:`stale_parts` answers another question: was the package built by the code
+and models of this checkout. A stale package is not broken, so it is reported
+by name and is not a problem.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import re
@@ -38,6 +46,7 @@ from typing import NamedTuple
 
 import pandas as pd
 
+from football_analysis.metrics import build_id
 from football_analysis.metrics.facts import FACTS_NAME, SCHEMA, events_sha1, load_facts
 from football_analysis.metrics.metric_registry import METRICS, SIDE_SPECS, SPECS, format_metric
 from football_analysis.metrics.printed import PRINTED_NAME
@@ -45,6 +54,8 @@ from football_analysis.metrics.printed import PRINTED_NAME
 SIDES = ("home", "away")
 TOLERANCE = 1e-9
 GUIDE_HEADING = "## Complete visual guide"
+MANIFEST_NAME = "package_manifest.json"
+ARTICLE_NAME = "match_article.md"
 
 # The boards one team each: one numbered PNG per side, the family in the name.
 BOARD_FAMILIES = ("shot_map", "box_entries", "high_regains", "defensive_activity")
@@ -82,6 +93,61 @@ class Problem(NamedTuple):
 def is_legacy(folder: Path | str) -> bool:
     """True for a package built before facts.json existed."""
     return not (Path(folder) / FACTS_NAME).exists()
+
+
+def stale_parts(folder: Path | str) -> list[str]:
+    """What has changed since the package was built; [] for a current one."""
+    try:
+        meta = (load_facts(folder) or {}).get("meta") or {}
+    except (OSError, ValueError):
+        meta = {}
+    return build_id.stale_parts(meta.get("build"))
+
+
+def load_removed(path: Path | str) -> dict[Path, frozenset[str]]:
+    """The removal record: each package folder and the files deleted from it on purpose."""
+    record = json.loads(Path(path).read_text(encoding="utf-8"))
+    root = Path(record["root"])
+    return {(root / name).resolve(): frozenset(files) for name, files in record["removed"].items()}
+
+
+def missing_files(folder: Path | str) -> list[str]:
+    """Files the manifest lists, or every package must have, that are not on disk."""
+    folder = Path(folder)
+    path = folder / MANIFEST_NAME
+    if not path.exists():
+        return []
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    listed = {str(name) for name in manifest.get("outputs") or []} | {ARTICLE_NAME}
+    listed |= set(manifest.get("inputs") or {})
+    # Manifests written before 2026-12-22 also list a renderer's staging folder.
+    return sorted(
+        name
+        for name in listed
+        if not any(part.startswith(".") for part in Path(name).parts)
+        and not (folder / name).exists()
+    )
+
+
+def file_problems(folder: Path | str, removed: frozenset[str] = frozenset()) -> list[Problem]:
+    """Files gone without a record, and data files edited after the build."""
+    folder = Path(folder)
+    path = folder / MANIFEST_NAME
+    if not path.exists():
+        return []
+    found = [
+        Problem("file_missing", name, "", "", "not on disk, and not recorded as removed")
+        for name in missing_files(folder)
+        if name not in removed
+    ]
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    for name, stored in (manifest.get("inputs") or {}).items():
+        source = folder / name
+        if source.exists() and hashlib.sha256(source.read_bytes()).hexdigest() != stored["sha256"]:
+            found.append(
+                Problem("inputs_changed", name, "", "", "not the file the package was built from")
+            )
+    return found
 
 
 def _same(a, b) -> bool:
@@ -226,7 +292,7 @@ def _cross_artefact_problems(rows: list) -> list[Problem]:
     return found
 
 
-def _coverage_problems(folder: Path, rows: list) -> list[Problem]:
+def _coverage_problems(folder: Path, rows: list, removed: frozenset[str]) -> list[Problem]:
     """An artefact that printed numbers must have recorded some, for each side."""
     seen: dict[str, set[str]] = {}
     for row in rows:
@@ -277,7 +343,7 @@ def _coverage_problems(folder: Path, rows: list) -> list[Problem]:
                     )
     on_disk = {p.name for p in folder.iterdir()}
     for name in sorted(seen):
-        if name not in on_disk:
+        if name not in on_disk and name not in removed:
             found.append(
                 Problem("printed_orphan", name, "", "", "recorded, but no such file in the package")
             )
@@ -308,8 +374,11 @@ def _wants_a_record(folder: Path) -> bool:
     )
 
 
-def check_package(folder: Path | str) -> list[Problem]:
-    """Every structural problem in one package folder; [] for a clean or legacy one."""
+def check_package(folder: Path | str, removed: frozenset[str] = frozenset()) -> list[Problem]:
+    """Every structural problem in one package folder; [] for a clean or legacy one.
+
+    ``removed`` names files deleted on purpose: those are not orphans.
+    """
     folder = Path(folder)
     if is_legacy(folder):
         return []
@@ -345,7 +414,7 @@ def check_package(folder: Path | str) -> list[Problem]:
         else:
             found += _entry_problems(facts, rows)
             found += _cross_artefact_problems(rows)
-            found += _coverage_problems(folder, rows)
+            found += _coverage_problems(folder, rows, removed)
 
     found += hygiene_problems(folder)
     return found

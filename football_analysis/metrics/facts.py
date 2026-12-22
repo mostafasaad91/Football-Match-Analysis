@@ -8,7 +8,7 @@ from anywhere but the existing single-definition functions, keeps them at full
 precision, and persists them beside the frames they came from. The metric
 registry's ``format`` says how a printer rounds each one.
 
-Nothing reads facts.json yet; this piece only produces and persists it.
+The article, the posters and the boards read their match numbers from it.
 """
 
 from __future__ import annotations
@@ -23,6 +23,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from football_analysis.metrics.build_id import build_id
 from football_analysis.metrics.metric_registry import METRIC_VERSION
 from football_analysis.metrics.prepare import MatchFrames
 
@@ -31,12 +32,26 @@ FACTS_NAME = "facts.json"
 _FINGERPRINT_COLUMNS = ("event_id", "minute", "second", "team_id", "type", "outcome", "x", "y")
 
 
-def events_sha1(events: pd.DataFrame) -> str:
+# What a revision by the provider can also change. Kept apart from the columns
+# above, because every facts.json already written holds the hash of those.
+_DETAIL_COLUMNS = ("end_x", "end_y", "player_id", "is_own_goal", "period_code", "qualifiers")
+
+
+def events_sha1(events: pd.DataFrame, columns: tuple[str, ...] = _FINGERPRINT_COLUMNS) -> str:
     """A fingerprint of the raw events (the one events_fingerprint.json also uses)."""
-    key = [c for c in _FINGERPRINT_COLUMNS if c in events.columns]
+    key = [c for c in columns if c in events.columns]
     return hashlib.sha1(
         pd.util.hash_pandas_object(events[key].astype(str), index=False).values.tobytes()
     ).hexdigest()
+
+
+def events_record(events: pd.DataFrame) -> dict[str, Any]:
+    """What events_fingerprint.json holds, to tell the next build the events changed."""
+    return {
+        "rows": int(len(events)),
+        "sha1": events_sha1(events),
+        "detail": events_sha1(events, _DETAIL_COLUMNS),
+    }
 
 
 def code_version() -> str | None:
@@ -200,6 +215,7 @@ def build_facts(frames: MatchFrames) -> dict:
         "events_sha1": events_sha1(events),
         "metric_version": METRIC_VERSION,
         "code_version": code_version(),
+        "build": build_id(),
         "home": {"id": info.get("home_id"), "name": info.get("home_name")},
         "away": {"id": info.get("away_id"), "name": info.get("away_name")},
         "score": info.get("score"),
