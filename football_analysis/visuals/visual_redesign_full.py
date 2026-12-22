@@ -8437,13 +8437,14 @@ def press_and_rest(events):
         covered = int(all_triggers["regains"].sum()) if not all_triggers.empty else 0
         fig.text(
             left,
-            0.775,
+            0.79,
             f"{covered} of {len(high_regain_events(events, team_id))} high regains followed an opponent action"
             + (
                 f"\n{len(triggers)} most frequent of {len(all_triggers)} triggers shown"
                 if len(all_triggers) > len(triggers)
                 else ""
             ),
+            va="top",
             color=MUTED,
             fontsize=8,
         )

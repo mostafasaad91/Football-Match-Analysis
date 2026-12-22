@@ -541,9 +541,7 @@ def place_in_pool(pool, value):
     It used to be read back from the percentile, which counts half of the player
     himself: half a place left over, and round() takes a half to the even number.
     """
-    import pandas as pd
-
-    return 1 + int((pd.to_numeric(pool, errors="coerce") > value).sum())
+    return 1 + int((pool > value).sum())
 
 
 def profile_percentiles(people, row):
@@ -836,7 +834,8 @@ def compact_profiles(charts, players, events):
                     else "under 30 min · not ranked"
                 )
             else:
-                under = f"{place_in_pool(basis[key], p[key])} of {len(basis)}" + (
+                measured = pd.to_numeric(basis[key], errors="coerce").dropna()
+                under = f"{place_in_pool(measured, p[key])} of {len(measured)}" + (
                     " in his role" if compare else ""
                 )
             _tile(0.068 + column * 0.145, figure, name.upper(), under, charts.colors[p.team_id])

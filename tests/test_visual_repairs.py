@@ -497,12 +497,17 @@ def test_the_trigger_board_says_when_it_leaves_triggers_out(monkeypatch, tmp_pat
     names = [f"trigger {n}" for n in range(8)]
     table = pd.DataFrame({"trigger": names, "regains": 2, "share": 12.5})
     monkeypatch.setattr(vr_full, "pressing_triggers", lambda events, team: table)
-    texts = []
-    monkeypatch.setattr(
-        vr_full, "save", lambda fig, name: texts.extend(t.get_text() for t in fig.texts)
-    )
+    kept = []
+    monkeypatch.setattr(vr_full, "save", lambda fig, name: kept.append(fig))
     vr_full.press_and_rest(_rows({"type": "Pass"}, {"type": "Pass", "team_id": 2}))
+    fig = kept[0]
+    boxes = [(t.get_text(), t.get_window_extent()) for t in fig.texts]
+    texts = [text for text, _ in boxes]
     plt.close("all")
+    # The second line must not push the first into the team's name above it.
+    names = [box for text, box in boxes if text in ("HOME", "AWAY")]
+    notes = [box for text, box in boxes if "triggers shown" in text]
+    assert not any(note.overlaps(name) for note in notes for name in names)
     assert sum("6 most frequent of 8 triggers shown" in t for t in texts) == 2
 
 
