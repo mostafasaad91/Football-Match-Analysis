@@ -8434,7 +8434,12 @@ def press_and_rest(events):
         fig.text(
             left,
             0.775,
-            f"{covered} of {len(high_regain_events(events, team_id))} high regains followed an opponent action",
+            f"{covered} of {len(high_regain_events(events, team_id))} high regains followed an opponent action"
+            + (
+                f"\n{len(triggers)} most frequent of {len(all_triggers)} triggers shown"
+                if len(all_triggers) > len(triggers)
+                else ""
+            ),
             color=MUTED,
             fontsize=8,
         )

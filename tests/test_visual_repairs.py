@@ -489,3 +489,18 @@ def test_a_player_card_prints_the_place_he_holds():
         _, _, _, basis, _ = cards.profile_percentiles(people, row)
         places.append(cards.place_in_pool(basis["aerials_won"], row["aerials_won"]))
     assert places == [1, 2, 3, 4, 5, 6, 7, 8]
+
+
+def test_the_trigger_board_says_when_it_leaves_triggers_out(monkeypatch, tmp_path):
+    """Bars adding up to 17 stood under "20 of 20 high regains"."""
+    _configure(tmp_path)
+    names = [f"trigger {n}" for n in range(8)]
+    table = pd.DataFrame({"trigger": names, "regains": 2, "share": 12.5})
+    monkeypatch.setattr(vr_full, "pressing_triggers", lambda events, team: table)
+    texts = []
+    monkeypatch.setattr(
+        vr_full, "save", lambda fig, name: texts.extend(t.get_text() for t in fig.texts)
+    )
+    vr_full.press_and_rest(_rows({"type": "Pass"}, {"type": "Pass", "team_id": 2}))
+    plt.close("all")
+    assert sum("6 most frequent of 8 triggers shown" in t for t in texts) == 2
