@@ -31,7 +31,9 @@ from football_analysis.visuals.typography import display
 from football_analysis.visuals.visualization_components import (
     BG_DARK,
     BG_PANEL,
+    EVENT_HIGHLIGHT,
     GRID_COL,
+    HIGHLIGHT_LABEL,
     PITCH_LINE,
     PITCH_LINE_ALPHA,
     TEXT_DIM,
@@ -383,7 +385,7 @@ class Story:
                     xytext=(r["x"], r["y"]),
                     arrowprops=dict(
                         arrowstyle="-|>",
-                        color="white" if hit else colour,
+                        color=EVENT_HIGHLIGHT if hit else colour,
                         lw=2.4 if hit else 1.6,
                         alpha=0.95 if hit else 0.65,
                     ),
@@ -401,7 +403,7 @@ class Story:
         fig.text(
             MARGIN,
             0.515,
-            "Box entries · white arrows: a shot followed in the same possession",
+            f"Box entries · {HIGHLIGHT_LABEL.split()[0].lower()} arrows: a shot followed in the same possession",
             color=TEXT_DIM,
             fontsize=11,
         )
@@ -675,7 +677,7 @@ class Story:
                         values,
                         tid,
                         colour,
-                        label_top=5,
+                        label_top=0,
                         size_scale=2400,
                         fontsize=12,
                         flip=bool(i),
@@ -700,6 +702,36 @@ class Story:
                 fontweight="bold",
                 ha="left" if i == 0 else "right",
             )
+        # Place both teams' labels together using the project's scatter labeler
+        # so labels avoid each other, keep leader lines thin, and clear discs.
+        top_frames = [s.head(5).dropna(subset=["x", "y"]) for s, _ in spots if not s.empty]
+        top_frames = [frame for frame in top_frames if not frame.empty]
+        if top_frames:
+            from football_analysis.visuals.scatter_labels import (
+                _segments_cross,
+                label_players,
+                short_names,
+            )
+
+            labelled = pd.concat(top_frames, ignore_index=True)
+            short = short_names(labelled["player"])
+            labelled = labelled.assign(
+                player=[f"{name} {v:+.2f}" for name, v in zip(short, labelled["vaep"])]
+            )
+            # The pitch keeps its shape only once this has run, and the places
+            # below are measured in pixels.
+            ax.apply_aspect()
+            labels = label_players(
+                ax,
+                labelled,
+                "x",
+                "y",
+                color=TEXT_MAIN,
+                background=BG_DARK,
+                fontsize=12,
+                short=False,
+            )
+            _clear_discs(ax, labels, _segments_cross)
         bars = fig.add_axes([MARGIN + 0.12, 0.155, 0.62, 0.12])
         draw_split_bars(bars, spots, n=5, fontsize=12)
         fig.text(
@@ -879,6 +911,91 @@ class Story:
             )
         fig.text(0.5, 0.13, self.score, color=TEXT_MAIN, ha="center", va="center", **display(46))
         return self.save(fig, "story_05_takeaways.png")
+
+
+def _clear_discs(ax, labels, segments_cross, pad: float = 4.0) -> None:
+    """Move any label whose box hits a scatter disc clear of discs and labels."""
+    from matplotlib.text import Text
+    from matplotlib.transforms import Bbox
+
+    fig = ax.figure
+    renderer = fig.canvas.get_renderer()
+    bounds = ax.get_window_extent(renderer).padded(-5)
+    discs = []
+    for coll in ax.collections:
+        if not hasattr(coll, "get_sizes"):
+            continue
+        sizes = coll.get_sizes()
+        if not len(sizes):
+            continue
+        for idx, (dx, dy) in enumerate(coll.get_offsets()):
+            if not (np.isfinite(dx) and np.isfinite(dy)):
+                continue
+            area = float(sizes[idx if idx < len(sizes) else 0])
+            if area < 50:  # ignore centre/penalty spots from themed_pitch
+                continue
+            cx, cy = ax.transData.transform((dx, dy))
+            discs.append((float(cx), float(cy), 0.5 * float(np.sqrt(area)) * fig.dpi / 72.0))
+    if not discs or not labels:
+        return
+
+    def disc_hits(box):
+        hits = 0
+        for dx, dy, r in discs:
+            nx = min(max(dx, box.x0), box.x1)
+            ny = min(max(dy, box.y0), box.y1)
+            if (dx - nx) ** 2 + (dy - ny) ** 2 < (r + pad) ** 2:
+                hits += 1
+        return hits
+
+    anchors = [tuple(float(v) for v in ax.transData.transform(ann.xy)) for ann in labels]
+    # The words alone: an annotation's own extent takes in its leader line, which
+    # always touches the disc it leads to.
+    for ann in labels:
+        ann.update_positions(renderer)
+    boxes = [Text.get_window_extent(ann, renderer) for ann in labels]
+    centers = [((b.x0 + b.x1) / 2.0, (b.y0 + b.y1) / 2.0) for b in boxes]
+    own_radii = [
+        min(discs, key=lambda d: (d[0] - px) ** 2 + (d[1] - py) ** 2)[2] for px, py in anchors
+    ]
+
+    keep = [i for i in range(len(labels)) if disc_hits(boxes[i]) == 0]
+    move = [i for i in range(len(labels)) if disc_hits(boxes[i]) > 0]
+    occupied = [boxes[i] for i in keep]
+    leaders = [(anchors[i], centers[i]) for i in keep]
+
+    to_axes = ax.transAxes.inverted().transform
+    for i in move:
+        ann = labels[i]
+        px, py = anchors[i]
+        w, h = float(boxes[i].width), float(boxes[i].height)
+        own_r = own_radii[i]
+        best = None
+        for extra in (0, 22, 48, 80, 120, 170, 230):
+            rx = own_r + pad + w / 2.0 + 4.0 + extra
+            ry = own_r + pad + h / 2.0 + 4.0 + extra
+            for angle in np.linspace(0, 2 * np.pi, 16, endpoint=False):
+                cx = px + rx * float(np.cos(angle))
+                cy = py + ry * float(np.sin(angle))
+                if bounds.width >= w:
+                    cx = float(np.clip(cx, bounds.x0 + w / 2.0, bounds.x1 - w / 2.0))
+                else:
+                    cx = float((bounds.x0 + bounds.x1) / 2.0)
+                if bounds.height >= h:
+                    cy = float(np.clip(cy, bounds.y0 + h / 2.0, bounds.y1 - h / 2.0))
+                else:
+                    cy = float((bounds.y0 + bounds.y1) / 2.0)
+                box = Bbox.from_bounds(cx - w / 2.0, cy - h / 2.0, w, h)
+                overlaps = sum(box.overlaps(other) for other in occupied)
+                hits = disc_hits(box)
+                crossings = sum(segments_cross((px, py), (cx, cy), a, b) for a, b in leaders)
+                cost = (overlaps, hits, crossings, (cx - px) ** 2 + (cy - py) ** 2)
+                if best is None or cost < best[0]:
+                    best = (cost, cx, cy, box)
+        _, cx, cy, box = best
+        ann.xyann = tuple(float(v) for v in to_axes((cx, cy)))
+        occupied.append(box)
+        leaders.append(((px, py), (cx, cy)))
 
 
 def _recorded(story, side: str, metric: str):

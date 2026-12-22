@@ -524,3 +524,126 @@ def test_the_shot_zone_board_says_when_a_penalty_is_in_its_box_total(monkeypatch
     home, away = [t for t in titles if "npxG" in t]
     assert "Box 2 (0.99 xG with 1 penalty)" in home
     assert away.endswith("Box 1 (0.30 xG)")
+
+
+def test_story_slide2_draws_shot_entries_in_the_theme_highlight(monkeypatch, tmp_path):
+    """They were white on every theme, and the light page is near white."""
+    from football_analysis.metrics import match_metrics
+    from football_analysis.visuals import poster_story as ps
+
+    monkeypatch.setattr(ps, "EVENT_HIGHLIGHT", "#14505C", raising=False)
+    monkeypatch.setattr(ps, "HIGHLIGHT_LABEL", "Petrol outline", raising=False)
+    side = {"progressive_passes": 1, "deep_completions": 1}
+    monkeypatch.setattr(
+        match_metrics, "team_advanced_metrics", lambda *a: {"home": side, "away": side}
+    )
+    done = {"outcome": "Successful", "y": 50.0}
+    events = _rows(
+        {**done, "type": "Pass", "x": 75.0, "end_x": 90.0, "end_y": 50.0},
+        {**done, "type": "SavedShot", "x": 90.0, "xG": 0.25, "is_shot": True},
+    )
+    info = {"home_id": 1, "away_id": 2, "home_name": "Home", "away_name": "Away"}
+    story = ps.Story(
+        events, pd.DataFrame(), info, tmp_path, "#0A0A0A", "#E76F51", "1-0", "Cup", "2026-01-01"
+    )
+    kept = {}
+    monkeypatch.setattr(story, "save", lambda fig, name: kept.setdefault("fig", fig))
+    situations = ("Open play", "Counter", "Corner", "Free kick", "Throw-in", "Penalty")
+    nothing = {"xg_by_situation": {name: {"xG": 0.0} for name in situations}}
+    story.attack({"home": nothing, "away": nothing})
+    fig = kept["fig"]
+    arrows = [t for ax in fig.axes for t in ax.texts if getattr(t, "arrowprops", None)]
+    caption = next(t.get_text() for t in fig.texts if t.get_text().startswith("Box entries"))
+    plt.close(fig)
+    assert [mcolors.to_hex(a.arrowprops["color"]).upper() for a in arrows] == ["#14505C"]
+    assert "petrol arrows" in caption
+
+
+def test_story_slide4_labels_clear_other_discs_and_have_leaders(monkeypatch, tmp_path):
+    """Player name labels overlapped other players' discs with no leader line."""
+    import math
+
+    from matplotlib.text import Text
+
+    from football_analysis.metrics import vaep
+    from football_analysis.visuals import poster_story as ps
+
+    # Reproduce the crowded midfield cluster from 030_story_04_players.png.
+    players_data = [
+        (1, "Pokatilov", 7.0, 50.0, 1.49),
+        (1, "McCarthy", 36.0, 62.0, 0.50),
+        (1, "Solvet", 37.0, 40.0, 0.55),
+        (1, "Lepinjica", 46.0, 50.0, 0.21),
+        (1, "Puchacz", 42.0, 82.0, 0.27),
+        (2, "Guirassy", 68.0, 48.0, 0.78),
+        (2, "Chukwuemeka", 60.0, 72.0, 0.32),
+        (2, "Veerman", 51.0, 63.0, 0.58),
+        (2, "Nmecha", 58.0, 26.0, 0.45),
+        (2, "Kobel", 8.0, 50.0, 0.57),
+    ]
+    rows = []
+    for tid, name, x, y, total in players_data:
+        for _ in range(8):
+            rows.append(
+                {
+                    "team_id": tid,
+                    "player": name,
+                    "x": x,
+                    "y": y,
+                    "vaep": total / 8.0,
+                    "offensive": total / 16.0,
+                    "defensive": total / 16.0,
+                }
+            )
+    values = pd.DataFrame(rows)
+    monkeypatch.setattr(vaep, "action_values", lambda events: values)
+    info = {"home_id": 1, "away_id": 2, "home_name": "Sabah FK", "away_name": "Borussia Dortmund"}
+    story = ps.Story(
+        _rows({"type": "Pass", "team_id": 1}, {"type": "Pass", "team_id": 2}),
+        pd.DataFrame(),
+        info,
+        tmp_path,
+        "#0066CC",
+        "#FDE100",
+        "1-2",
+        "Champions League",
+        "2026-10-20",
+    )
+    captured = {}
+    monkeypatch.setattr(
+        story, "save", lambda fig, name: captured.setdefault("fig", fig) and tmp_path / name
+    )
+    table = pd.DataFrame(
+        [{"player": name, "team_id": tid, "vaep": total} for tid, name, _, _, total in players_data]
+    ).sort_values("vaep", ascending=False)
+    story.players(None, table=table)
+    fig = captured["fig"]
+    try:
+        fig.canvas.draw()
+        renderer = fig.canvas.get_renderer()
+        pitch_ax = max(fig.axes, key=lambda a: len(a.collections))
+        labels = [
+            t
+            for t in pitch_ax.texts
+            if hasattr(t, "xy") and t.get_visible() and t.get_text().strip()
+        ]
+        assert len(labels) == 10
+        assert all(t.arrow_patch is not None for t in labels)
+
+        discs = []
+        for coll in pitch_ax.collections:
+            sizes = coll.get_sizes()
+            for idx, (dx, dy) in enumerate(coll.get_offsets()):
+                area = float(sizes[idx if idx < len(sizes) else 0])
+                if area < 50:
+                    continue
+                cx, cy = pitch_ax.transData.transform((dx, dy))
+                discs.append((float(cx), float(cy), 0.5 * math.sqrt(area) * fig.dpi / 72.0))
+        for label in labels:
+            box = Text.get_window_extent(label, renderer)
+            for dx, dy, r in discs:
+                nx = min(max(dx, box.x0), box.x1)
+                ny = min(max(dy, box.y0), box.y1)
+                assert (dx - nx) ** 2 + (dy - ny) ** 2 >= r**2, label.get_text()
+    finally:
+        plt.close(fig)
