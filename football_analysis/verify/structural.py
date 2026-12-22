@@ -115,13 +115,19 @@ def missing_files(folder: Path | str) -> list[str]:
     """Files the manifest lists, or every package must have, that are not on disk."""
     folder = Path(folder)
     path = folder / MANIFEST_NAME
+    # Written by every build that writes the file beside it, and in no list.
+    lost = [
+        name
+        for name, witness in ((MANIFEST_NAME, FACTS_NAME), (FACTS_NAME, PRINTED_NAME))
+        if (folder / witness).exists() and not (folder / name).exists()
+    ]
     if not path.exists():
-        return []
+        return lost
     manifest = json.loads(path.read_text(encoding="utf-8"))
     listed = {str(name) for name in manifest.get("outputs") or []} | {ARTICLE_NAME}
     listed |= set(manifest.get("inputs") or {})
     # Manifests written before 2026-12-22 also list a renderer's staging folder.
-    return sorted(
+    return lost + sorted(
         name
         for name in listed
         if not any(part.startswith(".") for part in Path(name).parts)
@@ -133,13 +139,13 @@ def file_problems(folder: Path | str, removed: frozenset[str] = frozenset()) -> 
     """Files gone without a record, and data files edited after the build."""
     folder = Path(folder)
     path = folder / MANIFEST_NAME
-    if not path.exists():
-        return []
     found = [
         Problem("file_missing", name, "", "", "not on disk, and not recorded as removed")
         for name in missing_files(folder)
         if name not in removed
     ]
+    if not path.exists():
+        return found
     manifest = json.loads(path.read_text(encoding="utf-8"))
     for name, stored in (manifest.get("inputs") or {}).items():
         source = folder / name

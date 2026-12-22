@@ -191,3 +191,16 @@ def test_files_left_from_the_last_build_are_named_after_an_in_place_publish(
     build(output_dir=folder, events=pd.DataFrame({"event_id": [1]}), match_info={})
     printed = capsys.readouterr().out
     assert "99_old_board.png" in printed and "01_board.png" not in printed
+
+
+def test_a_package_without_its_manifest_or_its_facts_is_incomplete(tmp_path):
+    folder = _package(tmp_path, build_id.build_id())
+    (folder / "printed_metrics.json").write_text("[]", encoding="utf-8")
+    facts = (folder / "facts.json").read_bytes()
+    (folder / "facts.json").unlink()
+    status, found = verify_structural.check(folder, frozenset())
+    assert (status, [p.artefact for p in found]) == ("INCOMPLETE", ["facts.json"])
+    (folder / "facts.json").write_bytes(facts)
+    (folder / "package_manifest.json").unlink()
+    status, found = verify_structural.check(folder, frozenset())
+    assert status == "INCOMPLETE" and "package_manifest.json" in [p.artefact for p in found]
