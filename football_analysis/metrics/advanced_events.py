@@ -359,7 +359,14 @@ def classify_crosses(events: pd.DataFrame) -> pd.DataFrame:
 # 3. Counterpress 5-Second Window
 # ─────────────────────────────────────────────────────────────────────────────
 def counterpress_windows(events: pd.DataFrame, *, window_s: float = 5.0) -> pd.DataFrame:
-    """Link every open-play ball loss to the losing team's immediate response (<=5s)."""
+    """Link every open-play ball loss to the losing team's immediate response (<=5s).
+
+    A response succeeds when it wins the ball, by the rule of ``ball_won_events``:
+    a recovery, an interception or a tackle won. A block or a foul is a response
+    and not a regain.
+    """
+    from football_analysis.metrics.match_metrics import REGAIN_TYPES
+
     cols = [
         "team_id",
         "minute",
@@ -405,7 +412,8 @@ def counterpress_windows(events: pd.DataFrame, *, window_s: float = 5.0) -> pd.D
         if np.isnan(lx) or np.isnan(ly) or lx < 15.0:
             continue
         # Only track live losses where opponent is still in play (skip out-of-bounds dead balls)
-        if i + 1 < len(w) and types[i + 1] in {"CornerAwarded", "GoalKick", "ThrowIn"}:
+        # A throw-in or goal kick is a pass that says so, not an event type.
+        if types[i + 1] == "CornerAwarded" or is_set[i + 1]:
             continue
 
         losing_team = teams[i]
@@ -416,14 +424,18 @@ def counterpress_windows(events: pd.DataFrame, *, window_s: float = 5.0) -> pd.D
             dt = float(times[j] - times[i])
             if dt > window_s:
                 break
-            if types[j] in _NON_CARRY_START:
+            # The side that fouled is the one whose foul reads unsuccessful.
+            fouled = types[j] == "Foul" and outcomes[j] != "successful"
+            if types[j] in _NON_CARRY_START and not fouled:
                 continue
-            if teams[j] == losing_team and types[j] in _DEF_TYPES:
+            if teams[j] == losing_team and (types[j] in _DEF_TYPES or fouled):
                 rx = xs[j]
                 ry = ys[j]
                 if np.isnan(rx) or np.isnan(ry):
                     continue
-                ok = types[j] in _REGAIN_TYPES or outcomes[j] == "successful"
+                ok = types[j] in REGAIN_TYPES and (
+                    types[j] != "Tackle" or outcomes[j] == "successful"
+                )
                 found = (rx, ry, dt, types[j], bool(ok))
                 break
         if found is None:

@@ -73,3 +73,25 @@ def test_a_substitution_row_does_not_start_a_build_up_sequence():
     with_sub = ae.buildup_sequences(_rows(on, *move))
     assert with_sub["progress_m"].tolist() == [pytest.approx(15.0 * 1.05)]
     pd.testing.assert_frame_equal(with_sub, ae.buildup_sequences(_rows(*move)))
+
+
+def test_a_counterpress_wins_the_ball_only_when_it_is_won():
+    loss = {"type": "Dispossessed", "x": 60.0, "outcome": "Unsuccessful"}
+
+    def response(**row):
+        found = ae.counterpress_windows(_rows(loss, {"second": 2, **row}))
+        return found.iloc[0][["response_type", "success"]].tolist()
+
+    assert response(type="Tackle") == ["Tackle", True]
+    assert response(type="Interception") == ["Interception", True]
+    assert response(type="Tackle", outcome="Unsuccessful") == ["Tackle", False]
+    assert response(type="BlockedPass") == ["BlockedPass", False]
+    assert response(type="Foul", outcome="Unsuccessful") == ["Foul", False]
+    assert response(type="Foul") == ["None", False]  # a foul won is no response
+
+
+def test_a_ball_that_went_out_is_not_a_loss_to_counterpress():
+    out = {"outcome": "Unsuccessful", "end_x": 70.0}
+    for restart in ("ThrowIn", "GoalKick"):
+        restarted = {"second": 4, "team_id": 2, "qualifier_names": f"['{restart}']"}
+        assert ae.counterpress_windows(_rows(out, restarted)).empty
