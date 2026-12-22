@@ -7459,8 +7459,12 @@ def shot_zones_map(events):
                 )
 
         zb = shot_breakdown_zones(events, tid)
+        # The zones count penalties and npxG does not: the box printed more
+        # xG than the side's whole total, with nothing to say why.
+        pens = 0 if shots.empty else int(is_pen.sum())
+        with_pens = f" with {pens} {'penalty' if pens == 1 else 'penalties'}" if pens else ""
         pitch.set_title(
-            f"{tname}  ·  npxG {zb['npxG']:.2f}  ·  Box {zb['box_shots']} ({zb['box_xg']:.2f} xG)",
+            f"{tname}  ·  npxG {zb['npxG']:.2f}  ·  Box {zb['box_shots']} ({zb['box_xg']:.2f} xG{with_pens})",
             color=tcol,
             fontsize=9.8,
             fontweight="bold",

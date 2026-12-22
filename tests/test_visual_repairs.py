@@ -504,3 +504,23 @@ def test_the_trigger_board_says_when_it_leaves_triggers_out(monkeypatch, tmp_pat
     vr_full.press_and_rest(_rows({"type": "Pass"}, {"type": "Pass", "team_id": 2}))
     plt.close("all")
     assert sum("6 most frequent of 8 triggers shown" in t for t in texts) == 2
+
+
+def test_the_shot_zone_board_says_when_a_penalty_is_in_its_box_total(monkeypatch, tmp_path):
+    """ "npxG 2.13 · Box 10 (2.70 xG)": a part larger than its whole."""
+    _configure(tmp_path)
+    shot = {"type": "Goal", "is_shot": True, "x": 88.5, "y": 50.0}
+    events = _rows(
+        {**shot, "xG": 0.79, "is_penalty": True},
+        {**shot, "xG": 0.2, "is_penalty": False},
+        {**shot, "xG": 0.3, "is_penalty": False, "team_id": 2},
+    )
+    titles = []
+    monkeypatch.setattr(
+        vr_full, "save", lambda fig, name: titles.extend(ax.get_title() for ax in fig.axes)
+    )
+    vr_full.shot_zones_map(events)
+    plt.close("all")
+    home, away = [t for t in titles if "npxG" in t]
+    assert "Box 2 (0.99 xG with 1 penalty)" in home
+    assert away.endswith("Box 1 (0.30 xG)")
