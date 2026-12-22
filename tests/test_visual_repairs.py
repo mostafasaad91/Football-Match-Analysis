@@ -368,3 +368,74 @@ def test_f18_gk_distribution_line_sits_at_mean_action_x(monkeypatch, tmp_path):
         assert "avg 29.2m" in texts
     finally:
         plt.close(fig)
+
+
+def test_f24_gk_saves_excludes_penalty_shootout(monkeypatch, tmp_path):
+    _configure(tmp_path)
+    events = _rows(
+        {
+            "period_code": "2h",
+            "team_id": 2,
+            "type": "SavedShot",
+            "xG": 0.2,
+            "is_penalty_shootout": False,
+        },
+        {
+            "period_code": "2h",
+            "team_id": 1,
+            "player": "Keeper",
+            "type": "Save",
+            "is_penalty_shootout": False,
+        },
+        {
+            "period_code": "pso",
+            "team_id": 1,
+            "player": "Keeper",
+            "type": "Save",
+            "is_penalty_shootout": False,
+        },
+        {
+            "period_code": "2h",
+            "team_id": 2,
+            "type": "Goal",
+            "xG": 0.79,
+            "is_penalty_shootout": True,
+        },
+        {
+            "period_code": "pso",
+            "team_id": 2,
+            "type": "Goal",
+            "xG": 0.79,
+            "is_penalty_shootout": False,
+        },
+    )
+    players = pd.DataFrame(
+        [{"team_id": 1, "name": "Keeper", "position": "GK", "is_first_xi": True}]
+    )
+    captured = {}
+
+    def fake_save(fig, name):
+        captured["fig"] = fig
+        return tmp_path / name
+
+    monkeypatch.setattr(vr_full, "save", fake_save)
+    vr_full.gk_saves(events, pd.DataFrame(), players)
+    fig = captured["fig"]
+    try:
+        vals = {
+            round(t.get_position()[0], 4): t.get_text()
+            for t in fig.texts
+            if t.get_position()[0] < 0.5 and abs(t.get_position()[1] - 0.357) < 1e-3
+        }
+        lbls = {
+            round(t.get_position()[0], 4): t.get_text()
+            for t in fig.texts
+            if t.get_position()[0] < 0.5 and abs(t.get_position()[1] - 0.312) < 1e-3
+        }
+        cards = {lbls[x]: vals[x] for x in lbls}
+        assert cards["FACED"] == "1"
+        assert cards["SAVES"] == "1"
+        assert cards["CONCEDED"] == "0"
+        assert cards["SAVE RATE"] == "100%"
+    finally:
+        plt.close(fig)

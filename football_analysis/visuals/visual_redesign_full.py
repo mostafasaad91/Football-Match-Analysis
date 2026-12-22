@@ -2413,9 +2413,19 @@ def gk_saves(events, xg, players):
         "Every shot faced, plotted where it crossed the goal line · colour = outcome · shape = body part · marker size = xG",
     )
 
+    is_pso = pd.Series(False, index=events.index, dtype=bool)
+    if "is_penalty_shootout" in events.columns:
+        is_pso |= as_bool(events["is_penalty_shootout"])
+    if "period_code" in events.columns:
+        is_pso |= (
+            events["period_code"]
+            .astype(str)
+            .str.strip()
+            .str.lower()
+            .isin(("pso", "penaltyshootout"))
+        )
+    events = events[~is_pso]
     shots = events[as_bool(events["is_shot"])].copy()
-    if "is_penalty_shootout" in shots.columns:
-        shots = shots[~as_bool(shots["is_penalty_shootout"])]
     shots["xG"] = pd.to_numeric(shots["xG"], errors="coerce").fillna(0).clip(lower=0)
     # Which goal a shot was heading for is the credited team's opponent's goal,
     # not the striker's opponent's. An own goal is logged on the scorer's own
