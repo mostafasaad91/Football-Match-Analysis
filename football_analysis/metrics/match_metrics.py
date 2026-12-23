@@ -2331,8 +2331,9 @@ def goalkeeper_shot_stopping(
     of those that did not hand the opponent a second chance, and is None when
     no save was classified.
 
-    ``keeper`` names the goalkeeper whose saves, claims and errors are counted.
-    Without it, saves are the team's saves that carry a keeper-only qualifier,
+    ``keeper`` names the goalkeeper whose saves, claims and errors are counted,
+    and the shots are those struck while he was on the pitch: one hurt early
+    did not let in the goals his replacement did. Without it, saves are the team's saves that carry a keeper-only qualifier,
     and claims and errors are left at zero rather than guessed.
     """
     empty = {
@@ -2368,6 +2369,25 @@ def goalkeeper_shot_stopping(
         & ~_bool_series(events, "is_own_goal")
         & ~_bool_series(events, "is_penalty_shootout")
     ]
+    if keeper:
+        clock = elapsed_match_seconds(events)
+        his = team.eq(team_id) & events.get("player", pd.Series("", index=events.index)).astype(
+            str
+        ).eq(str(keeper))
+        moves = events.get("type", pd.Series("", index=events.index)).astype(str)
+        came_on = clock[his & moves.eq("SubstitutionOn")]
+        # The provider logs no substitution for a man sent off, only his card.
+        cards = events.get("qualifier_names", pd.Series("", index=events.index)).map(
+            _qualifier_tokens
+        )
+        sent_off = moves.eq("Card") & cards.map(lambda t: bool(t & {"red", "secondyellow"}))
+        went_off = clock[his & (moves.eq("SubstitutionOff") | sent_off)]
+        shot_clock = clock.loc[shots.index]
+        if len(came_on):
+            shots = shots[shot_clock > came_on.min()]
+            shot_clock = shot_clock.loc[shots.index]
+        if len(went_off):
+            shots = shots[shot_clock <= went_off.max()]
     shot_type = shots.get("shot_whoscored_type", pd.Series("", index=shots.index)).astype(str)
     penalty = _bool_series(shots, "is_penalty")
     on_target = shots[shot_type.isin(ON_TARGET_SHOT_TYPES) & ~penalty]
