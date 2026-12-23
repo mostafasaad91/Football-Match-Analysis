@@ -6,35 +6,35 @@ GUIDES = [
     # text about tackles, while three pages fell through to the generic line.
     (
         "xpass_risk_reward",
-        "Each bubble plots a player's average pass difficulty (1 − xPass) against total positive threat added (+xT), sized by pass volume. The right panel ranks players by xPass Δ (actual minus expected completion rate).",
+        "Each circle is a player: further right for harder passes (1 − xPass), higher for more threat added by the completed ones (xT), bigger for more passes. The bars set the passes each completed against the number the xPass model expected.",
     ),
     (
         "crosses_cutbacks",
-        "Attacking-half delivery map classifying every cross and cutback into Cutback, Low / Driven, Aerial, Early Cross, or Set-Piece. Thicker bright arrows completed or produced a shot within 6 seconds; bars count target box zones.",
+        "Every cross and cutback on the attacking half. A bold arrow ending in a circle led to a shot within 6 seconds and carries the name and minute; a plain one reached a team-mate, a dark one did not. The rows below count each kind.",
     ),
     (
         "carries_progression",
-        "Progressive ball carries inferred between consecutive live same-team events (≥5 m, ≤15 s), gold when entering the penalty area. Compare carry vs. pass progressive metres and top individual carriers on the right.",
+        "Runs with the ball that took a side clearly closer to goal, read from where a player got the ball to where it was next played, since the feed has no carries. Those ending in a circle reached the box. The rows compare metres gained by carry and by pass.",
     ),
     (
         "pass_archetypes",
-        "Compares how each team distributes its passes across 8 K-Means spatial/directional archetypes (with Wide Cross and Set-Piece overrides). The right panel shows percentage-point differences between the two sides.",
+        "Every pass sorted into one of ten kinds by a model that groups passes by start, length and direction, as a share of each side's total with the count beside it. Compare the shares, since the two totals differ.",
     ),
     (
         "counterpress_5s",
-        "Links every open-play ball loss (x ≥ 15) to the losing side's first defensive action or regain within 5 seconds. Green links won the ball back in ≤2.5s, gold in 2.5–5.0s, red marks a challenge/foul without regain.",
+        "Every ball lost in open play, linked to where the side won it back within 5 seconds. A filled circle is a ball won, a dark one a challenge that did not win it, a grey dot neither. The rows split the losses by third.",
     ),
     (
         "buildup_tempo",
-        "Plots each possession's forward build-up speed (m/s) against directness (forward m/pass), highlighting shot sequences with gold rings. The Sankey flows trace Origin → Phase → Outcome for both teams.",
+        "Spells on the ball grouped by how they went forward, with the shots and xG each kind gave, and by how far they got. The pace is the median metres gained towards goal a second.",
     ),
     (
         "set_piece_routines",
-        "Maps corners and attacking-half free kicks by delivery type (In-swinger, Out-swinger, Short, Delivered FK), target box zone, first contact won, and shots produced within 10 seconds.",
+        "Every corner and every free kick passed from the attacking half. A bold arrow ending in a circle led to a shot within 10 seconds; a plain one reached a team-mate, a dark one did not. The rows count the swing and the short ones.",
     ),
     (
         "gk_distribution",
-        "Maps each goalkeeper's defensive/handling footprint (sweeps, claims, punches, pickups, saves) and pass distribution split into Short (<25m), Medium (25–45m), and Long (45m+) with xPass comparison.",
+        "Each goalkeeper's passes from their own goal, bright when completed, with filled circles where they came for the ball and open ones for saves and pick-ups. The rows split the passes by length and set the total against the xPass model.",
     ),
     (
         "defensive_shape",
@@ -162,7 +162,7 @@ GUIDES = [
     ),
     (
         "high_turnovers_errors",
-        "Each pitch plots attacking-third turnovers forced above x = 66.7 (connected by dashed lines to resulting shots) alongside opposition errors forced near their goal. The summary strip contrasts high-press danger, errors, xPts and squad age.",
+        "Each pitch plots the balls a side won in the final third, with the shots that followed, and the errors the other side made near its goal. Compare how many were won with how many led to a shot.",
     ),
     (
         "channels_and_shot_zones",

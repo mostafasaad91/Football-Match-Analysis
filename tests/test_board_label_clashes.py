@@ -1,7 +1,7 @@
 """Fixed board chrome must not collide with itself.
 
 The momentum board put the away team's name and the substitutions key at the
-same anchor (0.996, 0.03, right/bottom), so they overprinted on every match.
+same anchor, so they overprinted on every match.
 The pressing timeline put home values above their markers and away values
 below, whatever the lines did, so a value landed on the other side's marker.
 Both are drawn here from the committed sample match and checked for
@@ -51,12 +51,12 @@ def boards(tmp_path, monkeypatch):
     return full, events, captured
 
 
-def test_momentum_team_name_and_key_do_not_overprint(boards):
+def test_momentum_names_and_figures_do_not_overprint(boards):
+    """Ten goals in one match: every scorer named, and no name over another."""
     full, events, captured = boards
     full.momentum(events)
     _name, pairs = captured[-1]
-    clashes = [p for p in pairs if any("substitutions" in s for s in p)]
-    assert not clashes, clashes
+    assert not pairs, pairs
 
 
 def test_pressing_timeline_values_do_not_overprint(boards):
@@ -67,35 +67,24 @@ def test_pressing_timeline_values_do_not_overprint(boards):
     assert not numeric, numeric
 
 
-def test_spell_figures_read_on_the_block_they_sit_on(boards, monkeypatch):
-    """Arsenal's red took black figures: chosen for the kit, drawn on a darker block."""
-    from matplotlib.colors import to_hex
+def test_the_spell_figures_sit_under_their_blocks(boards, monkeypatch):
+    """Figures printed on the blocks took an ink chosen for the kit, not for the block drawn."""
     from matplotlib.patches import Rectangle
 
-    from football_analysis.visuals.visualization_components import contrast_ratio
-
     full, events, _captured = boards
-    kits = {full.HOME_ID: "#95BFE5", full.AWAY_ID: "#F10107"}
-    monkeypatch.setattr(full, "TEAM_COLOR", kits)
     found = []
 
     def measure(fig, name):
         fig.canvas.draw()
         for ax in fig.axes:
-            blocks = [p for p in ax.patches if isinstance(p, Rectangle)]
+            blocks = [p.get_window_extent() for p in ax.patches if isinstance(p, Rectangle)]
             for label in ax.texts:
-                x, y = label.get_position()
-                if not label.get_text().endswith("xG") or not 0 < y < 1:
-                    continue
-                under = [b for b in blocks if b.get_x() <= x <= b.get_x() + b.get_width()]
-                top = max(under, key=lambda b: b.get_zorder())
-                assert top.get_facecolor()[3] == 1.0
-                found.append(contrast_ratio(label.get_color(), to_hex(top.get_facecolor())))
+                if "\N{EN DASH}" in label.get_text():
+                    box = label.get_window_extent()
+                    found.append(any(box.overlaps(block) for block in blocks))
         plt.close(fig)
         return Path(name)
 
     monkeypatch.setattr(full, "save", measure)
     full.momentum(events)
-    # The red block, not only some block: white on it is 5.5:1.
-    assert found and min(found) >= 4.5, found
-    assert any(ratio == pytest.approx(5.5, abs=0.1) for ratio in found), found
+    assert found and not any(found)

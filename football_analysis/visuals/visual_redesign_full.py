@@ -1074,6 +1074,843 @@ def _keepers(events, players, team_id) -> list[str]:
     return names
 
 
+def _sides_key(fig, y, rows, step=0.044) -> float:
+    """Coloured squares in the left panel with what each stands for; returns where it ends."""
+    rb = report_board
+    for i, (colour, text) in enumerate(rows):
+        y_ = y - 0.020 - step * i
+        fig.add_artist(
+            Rectangle(
+                (rb.LEFT, y_ - 0.011),
+                0.0125,
+                0.022,
+                transform=fig.transFigure,
+                facecolor=colour,
+                edgecolor="none",
+            )
+        )
+        size = rb.fit(fig, text, 12.5, rb.PANEL_RIGHT - rb.LEFT - 0.024)
+        fig.text(rb.LEFT + 0.024, y_, text, color=rb.SOFT, fontsize=size, va="center")
+    return y - 0.020 - step * len(rows)
+
+
+def _breaks(annotated, possessions, team_id) -> list[dict]:
+    """A side's transitions, each from where the ball was won to the furthest it got in 12 seconds."""
+    rows = possessions[
+        possessions["team_id"].eq(team_id) & possessions["is_transition"].astype(bool)
+    ]
+    clock = pd.to_numeric(annotated["_clock_seconds"], errors="coerce")
+    paths = []
+    for move in rows.itertuples():
+        window = annotated[
+            annotated["possession_id"].eq(int(move.possession_id))
+            & annotated["team_id"].eq(team_id)
+            & (clock <= float(move.start_time) + 12.0)
+        ]
+        points = [(float(move.start_x), float(move.start_y))]
+        for a, b in (("_x", "_y"), ("_end_x", "_end_y")):
+            if a in window and b in window:
+                points += list(
+                    window[[a, b]].dropna().astype(float).itertuples(index=False, name=None)
+                )
+        goal = window[as_bool(window.get("is_goal", pd.Series(False, index=window.index)))]
+        paths.append(
+            {
+                "start": points[0],
+                "end": max(points, key=lambda p: p[0]),
+                "shots": int(move.transition_shots),
+                "goals": int(move.transition_goals),
+                "xg": float(move.transition_xG) if pd.notna(move.transition_xG) else 0.0,
+                "goal_by": (
+                    _name_at(goal.iloc[-1]["player"], goal.iloc[-1]["minute"]) if len(goal) else ""
+                )
+                or "Goal",
+            }
+        )
+    return paths
+
+
+def _team_heading(fig, x, y, team_id, room, size=17) -> None:
+    """A crest and the club's name, as the heading of its half of the page."""
+    rb, name = report_board, TEAM_NAME[team_id]
+    crests.place_crest(
+        fig,
+        x + 0.013,
+        y,
+        team_id,
+        monogram=name[:3].upper(),
+        colour=TEAM_COLOR.get(team_id),
+        width=0.026,
+        background=rb.PAGE,
+    )
+    size = rb.fit(fig, name, size, room - 0.036, fontweight="bold")
+    fig.text(x + 0.036, y, name, color=rb.INK, fontsize=size, fontweight="bold", va="center")
+
+
+def _figure_rows(fig, x, top, wide, rows, step=0.046) -> None:
+    """Lines of a label on the left and its figure on the right, a hairline under each."""
+    rb = report_board
+    for i, (label, value) in enumerate(rows):
+        y = top - step * i
+        room = wide - rb.text_width(fig, value, fontsize=13.5, fontweight="bold") - 0.012
+        fig.text(x, y, label, color=rb.SOFT, fontsize=rb.fit(fig, label, 13, room), va="center")
+        fig.text(
+            x + wide,
+            y,
+            value,
+            color=rb.INK,
+            fontsize=13.5,
+            fontweight="bold",
+            ha="right",
+            va="center",
+        )
+        if i < len(rows) - 1:
+            fig.add_artist(
+                Line2D(
+                    [x, x + wide],
+                    [y - step / 2] * 2,
+                    transform=fig.transFigure,
+                    color=rb.LINE,
+                    lw=0.6,
+                    alpha=0.6,
+                )
+            )
+
+
+def _two_halves(fig, low=50.0):
+    """An attacking half for each side, side by side; yields ``(team, axes, inch, left)``."""
+    for k, team in enumerate((HOME_ID, AWAY_ID)):
+        left = 0.345 + k * 0.325
+        _team_heading(fig, left, 0.936, team, 0.300)
+        ax, inch = _report_pitch(
+            fig, [left, 0.430, 0.300, 0.465], low, PITCH_LENGTH + 0.5, PITCH_WIDTH / 2 + 0.5
+        )
+        yield team, ax, inch, left
+
+
+def _pitch_patch(ax, x0, x1, y0, y1, colour, alpha, edge=None) -> tuple[float, float]:
+    """Shade feed coordinates ``x0``-``x1`` by ``y0``-``y1``; returns the middle of the patch."""
+    (left, right), (bottom, top) = attack_xy([x0, x1], [y1, y0])
+    ax.add_patch(
+        Rectangle(
+            (left, bottom),
+            right - left,
+            top - bottom,
+            facecolor=mcolors.to_rgba(colour, alpha),
+            edgecolor=edge or "none",
+            lw=1.2,
+            zorder=1,
+        )
+    )
+    return float(left + right) / 2, float(bottom + top) / 2
+
+
+def _pocket_passes(events, team_id) -> dict[str, pd.DataFrame]:
+    """The passes channel_creation_breakdown counts, so the map draws the same ones."""
+    from football_analysis.metrics.match_metrics import (
+        BOX_X,
+        FINAL_THIRD_X,
+        is_restart_event,
+        live_event_mask,
+    )
+
+    done = events["outcome"].astype(str).str.lower().eq("successful")
+    own = events[
+        events["team_id"].eq(team_id) & as_bool(events["is_pass"]) & done & live_event_mask(events)
+    ].dropna(subset=["x", "y", "end_x", "end_y"])
+    if len(own):
+        own = own[~own.apply(is_restart_event, axis=1)]
+
+    def inside(name, x, y):
+        far = BOX_X if name == "centre" else 94.2
+        wide = {
+            "left": y.gt(63.2) & y.le(78.9),
+            "centre": y.between(36.8, 63.2),
+            "right": y.ge(21.1) & y.lt(36.8),
+        }[name]
+        return x.ge(FINAL_THIRD_X) & x.lt(far) & wide
+
+    return {
+        name: own[inside(name, own["end_x"], own["end_y"]) & ~inside(name, own["x"], own["y"])]
+        for name in ("left", "centre", "right")
+    }
+
+
+def _name_at(player, minute) -> str:
+    """``Rashford 51′``; either part is left out where the feed has none."""
+    name = "" if pd.isna(player) or not str(player).strip() else _surname(str(player))
+    minute = pd.to_numeric(minute, errors="coerce")
+    return " ".join(part for part in (name, f"{int(minute)}′" if pd.notna(minute) else "") if part)
+
+
+def _match_clock(events):
+    """Minutes played at each event with first-half added time in its own place.
+
+    Returns ``(elapsed, order, half_time, ahead_by)``; ``ahead_by`` holds, from each restart
+    on, what that clock runs ahead of the match minute by.
+    """
+    elapsed = elapsed_match_seconds(events) / 60.0
+    order = event_period_order(events)
+    raw_min = pd.to_numeric(events.get("minute"), errors="coerce").fillna(0.0) + (
+        pd.to_numeric(events.get("second", 0.0), errors="coerce").fillna(0.0).clip(0.0, 59.999)
+        / 60.0
+    )
+    if order.eq(2).any():
+        second = order.eq(2)
+        shift = float((elapsed[second] - raw_min[second]).min())
+    elif "period_code" in events.columns and order.eq(1).any():
+        shift = max(0.0, float(elapsed[order.eq(1)].max()) - 45.0)
+    else:
+        shift = 0.0
+    half_time = 45.0 + shift
+    ahead_by = {45: (half_time, shift)} | {
+        90 + 15 * (p - 3): (
+            float(elapsed[order.eq(p)].min()),
+            float((elapsed - raw_min)[order.eq(p)].min()),
+        )
+        for p in (3, 4)
+        if order.eq(p).any()
+    }
+    return elapsed, order, half_time, ahead_by
+
+
+def _clock_axis(fig, left, y, wide, last, ahead_by) -> None:
+    """The minutes under a chart drawn on the clock of :func:`_match_clock`."""
+    clock = fig.add_axes([left, y, wide, 0.001])
+    clock.set_xlim(0, last)
+    clock.set_yticks([])
+    clock.patch.set_alpha(0)
+    for spine in clock.spines.values():
+        spine.set_visible(False)
+    shift = ahead_by[45][1]
+    ticks = [(float(t), str(t)) for t in (0, 15, 30, 45) if t <= last]
+    ticks += [(t + shift, str(t)) for t in (60, 75, 90) if t + shift <= last]
+    ticks += [
+        (start + ahead_by[at][1], str(start))
+        for at, start in ((90, 105), (105, 120))
+        if at in ahead_by and start + ahead_by[at][1] <= last
+    ]
+    clock.set_xticks([at for at, _ in ticks])
+    clock.set_xticklabels([f"{t}′" for _, t in ticks], fontsize=12, color=report_board.SOFT)
+    clock.tick_params(length=0, pad=0)
+
+
+def xg_flow(events):
+    """What each side's chances added up to as the match went on, and the score at the time."""
+    rb = report_board
+    events = events[
+        ~as_bool(events.get("is_penalty_shootout", pd.Series(False, index=events.index)))
+    ].reset_index(drop=True)
+    elapsed, _, half_time, ahead_by = _match_clock(events)
+    work = events.assign(
+        elapsed_min=elapsed,
+        _xg=pd.to_numeric(events.get("xG"), errors="coerce").fillna(0.0),
+    )
+    own = as_bool(work.get("is_own_goal", pd.Series(False, index=work.index)))
+    shots = work[as_bool(work.get("is_shot", pd.Series(False, index=work.index))) & ~own]
+    goals = play_order(
+        work[as_bool(work.get("is_goal", pd.Series(False, index=work.index)))]
+    ).dropna(subset=["elapsed_min"])
+    goals = goals.assign(_credited=base.credited_team(goals))
+    last = max(float(elapsed.max()) if len(work) else 0.0, 1.0)
+    colours = {team: _team_mark_color(team) for team in (HOME_ID, AWAY_ID)}
+    total = {
+        team: float(
+            _fact(
+                team,
+                "xg",
+                float(shots.loc[shots["team_id"].eq(team), "_xg"].clip(lower=0).sum()),
+            )
+        )
+        for team in colours
+    }
+    more, less = sorted(total, key=lambda team: -total[team])
+    if not len(shots):
+        title = "No shots"
+    elif f"{total[more]:.2f}" == f"{total[less]:.2f}":
+        title = "The chances were worth the same"
+    else:
+        title = f"{TEAM_NAME[more]} had the better chances"
+    fig, y = rb.open_page(
+        "Expected goals",
+        title,
+        "What each side's chances added up to. Every step up is a shot: the higher the step, the better the chance.",
+        "xG: how often a chance like that is scored. Own goals are not chances, so they do not lift a line.",
+    )
+    y = rb.figures(fig, y, [(f"{total[team]:.2f}", f"xG, {TEAM_NAME[team]}") for team in colours])
+    key = rb.inches(fig, [rb.LEFT, y - 0.052, 0.27, 0.048])
+    for x, colour in zip((0.10, 0.34), colours.values()):
+        rb.disc(key, x, 0.216, 0.09, colour, rb.INK, 2.0)
+    key.text(0.60, 0.216, "Goal", color=rb.SOFT, fontsize=12.5, va="center")
+
+    # ── the two lines, in tenths of an inch so the circles stay round ───────
+    rect = [0.375, 0.230, 0.520, 0.700]
+    wide, tall = rect[2] * rb.SIZE[0] * 10, rect[3] * rb.SIZE[1] * 10
+    ax = fig.add_axes(rect)
+    ax.set_xlim(0, wide)
+    ax.set_ylim(0, tall)
+    ax.patch.set_alpha(0)
+    for spine in ax.spines.values():
+        spine.set_visible(False)
+    top = max(max(total.values()) * 1.12, 0.5)
+
+    def across(minute):
+        return np.asarray(minute, dtype=float) / last * wide
+
+    def up(value):
+        return np.asarray(value, dtype=float) / top * tall
+
+    ticks = [t for t in mticker.MaxNLocator(5).tick_values(0, top) if 0 <= t <= top]
+    ax.set_xticks([])
+    ax.set_yticks([float(up(t)) for t in ticks])
+    ax.set_yticklabels([f"{t:.1f}" for t in ticks])
+    ax.tick_params(length=0, labelsize=12, colors=rb.SOFT, pad=7)
+    ax.grid(axis="y", color=rb.LINE, lw=0.8, alpha=0.40, zorder=0)
+    ax.set_axisbelow(True)
+    if half_time < last:
+        ax.plot([across(half_time)] * 2, [0, tall], color=rb.LINE, lw=1.2, ls=(0, (4, 4)))
+        ax.text(
+            float(across(half_time)) - 0.7,
+            tall - 0.2,
+            "HT",
+            color=rb.SOFT,
+            fontsize=12,
+            ha="right",
+            va="top",
+        )
+    discs, named, ends = [], [], {}
+    for team, colour in colours.items():
+        side = shots[shots["team_id"].eq(team)].sort_values("elapsed_min", kind="stable")
+        sums = np.concatenate([[0.0], side["_xg"].clip(lower=0).cumsum().to_numpy()])
+        at = np.concatenate([[0.0], side["elapsed_min"].fillna(0.0).to_numpy(), [last]])
+        xs, ys = across(at), up(np.append(sums, sums[-1]))
+        ax.step(
+            xs,
+            ys,
+            where="post",
+            color=colour,
+            lw=3.4,
+            solid_joinstyle="miter",
+            zorder=4,
+        )
+        ax.fill_between(xs, ys, step="post", color=colour, alpha=0.13, lw=0, zorder=2)
+        ends[team] = float(ys[-1])
+        # A name keeps off both lines: points along them count as circles of no size.
+        grid = np.arange(0.0, wide, 0.8)
+        level = ys[np.clip(np.searchsorted(xs, grid, side="right") - 1, 0, len(ys) - 1)]
+        discs += [(float(x), float(v), 0.25) for x, v in zip(grid, level)]
+        for i in range(1, len(sums)):
+            discs += [
+                (float(xs[i]), float(v), 0.25) for v in np.arange(ys[i - 1], ys[i] + 0.1, 0.8)
+            ]
+        for row in goals[goals["_credited"].eq(team)].itertuples():
+            gift = row.team_id != team
+            x = float(across(row.elapsed_min))
+            y_ = float(up(sums[int((side["elapsed_min"] <= row.elapsed_min).sum())]))
+            rb.disc(ax, x, y_, 0.95, colour, rb.INK, 2.4, zorder=7, clip=False)
+            discs.append((x, y_, 0.95))
+            text = _name_at(row.player, row.minute) + (" (own goal)" if gift else "")
+            named.append(((x, y_, 0.95), text))
+    _name_marks(fig, ax, 0.1, named, discs, (0.3, 0.3, wide - 0.3, tall - 0.3), (), 13, 14.0)
+    # The end of each line says whose it is; two that finish level are set apart.
+    gap, spots = 7.2, dict(ends)
+    high, low = sorted(spots, key=lambda team: -total[team])
+    if spots[high] - spots[low] < gap:
+        middle = min(max((spots[high] + spots[low]) / 2, gap / 2 + 2.4), tall - gap / 2 - 2.0)
+        spots[high], spots[low] = middle + gap / 2, middle - gap / 2
+    room = 0.985 - rect[0] - rect[2] - 0.012
+    for team, spot in spots.items():
+        made = int(shots["team_id"].eq(team).sum())
+        y_ = rect[1] + rect[3] * max(spot, 2.4) / tall
+        size = rb.fit(fig, TEAM_NAME[team], 14, room, fontweight="bold")
+        x = rect[0] + rect[2] + 0.012
+        fig.text(
+            x,
+            y_ + 0.014,
+            TEAM_NAME[team],
+            color=rb.INK,
+            fontsize=size,
+            fontweight="bold",
+            va="center",
+        )
+        fig.text(
+            x,
+            y_ - 0.016,
+            f"{made} {'shot' if made == 1 else 'shots'}",
+            color=rb.SOFT,
+            fontsize=12,
+            va="center",
+        )
+    _clock_axis(fig, rect[0], 0.200, rect[2], last, ahead_by)
+
+    # ── the score at the time, on the same clock ────────────────────────────
+    rb.heading(fig, rect[0], 0.128, "The score")
+    band = fig.add_axes([rect[0], 0.055, rect[2], 0.050])
+    band.set_xlim(0, last)
+    band.set_ylim(0, 1)
+    band.axis("off")
+    score, start, said = {HOME_ID: 0, AWAY_ID: 0}, 0.0, last * 0.10
+    steps = [(float(at), team) for at, team in zip(goals["elapsed_min"], goals["_credited"])]
+    for end, scorer in [*steps, (last, None)]:
+        gap_ = score[HOME_ID] - score[AWAY_ID]
+        face = rb.LINE if not gap_ else _dim(colours[HOME_ID if gap_ > 0 else AWAY_ID], 0.62)
+        long = max(end - start - last * 0.003, 0.0)
+        band.add_patch(Rectangle((start, 0), long, 1, color=face, lw=0))
+        text = f"{score[HOME_ID]}–{score[AWAY_ID]}"
+        if rb.text_width(fig, text, fontsize=13, fontweight="bold") < long / last * rect[2]:
+            band.text(
+                start + long / 2,
+                0.46,
+                text,
+                color=rb.INK,
+                fontsize=13,
+                fontweight="bold",
+                ha="center",
+                va="center",
+                path_effects=rb.halo(2.5),
+            )
+        elif long and start > said:
+            # Too short to hold the score: it goes above the strip.
+            band.text(
+                start + long / 2, 1.10, text, color=rb.SOFT, fontsize=11, ha="center", va="bottom"
+            )
+            said = end + last * 0.03
+        start = end
+        if scorer in score:
+            score[scorer] += 1
+    return save(fig, "01_xg_flow.png")
+
+
+def _player_scatter(fig, rect, rows, x_name, x_fmt, y_fmt, x_low=None) -> None:
+    """A circle for each ``(x, y, weight, team, name)``, bigger for more ``weight``, and its name."""
+    rb = report_board
+    # Drawn in tenths of an inch, so the circles stay round.
+    wide, tall = rect[2] * rb.SIZE[0] * 10, rect[3] * rb.SIZE[1] * 10
+    ax = fig.add_axes(rect)
+    ax.set_facecolor("none")
+    for spine in ax.spines.values():
+        spine.set_visible(False)
+    ax.set_xlim(0, wide)
+    ax.set_ylim(0, tall)
+    span = max(row[0] for row in rows) - min(row[0] for row in rows) or 1.0
+    low = min(row[0] for row in rows) - 0.09 * span if x_low is None else x_low - 0.06 * span
+    high = max(row[0] for row in rows) + 0.09 * span
+    high_y = max(max(row[1] for row in rows) * 1.08, 0.05)
+
+    def spot(x, y):
+        return (x - low) / (high - low) * wide, 2.4 + y / high_y * (tall - 4.8)
+
+    xs = mticker.MaxNLocator(5, integer=True).tick_values(max(low, 0), high)
+    ys = mticker.MaxNLocator(5, steps=[1, 2, 5, 10]).tick_values(0, high_y)
+    xs, ys = (
+        [t for t in xs if max(low, 0) <= t <= high],
+        [t for t in ys if 0 <= t <= high_y],
+    )
+    ax.set_xticks([spot(t, 0)[0] for t in xs])
+    ax.set_xticklabels([x_fmt.format(t) for t in xs])
+    ax.set_yticks([spot(low, t)[1] for t in ys])
+    ax.set_yticklabels([y_fmt.format(t) for t in ys])
+    ax.tick_params(length=0, labelsize=12, colors=rb.SOFT, pad=7)
+    ax.grid(axis="y", color=rb.LINE, lw=0.8, alpha=0.40, zorder=0)
+    ax.set_axisbelow(True)
+    middle = rect[0] + rect[2] / 2
+    fig.text(middle, 0.045, x_name, color=rb.SOFT, fontsize=12, ha="center", va="center")
+    # Counts tie often, and one circle hid the other: ties are set side by side.
+    tied: dict = {}
+    for i, row in enumerate(rows):
+        tied.setdefault((round(row[0], 3), round(row[1], 3)), []).append(i)
+    most = max(max(row[2] for row in rows), 1)
+    discs = [None] * len(rows)
+    for (x, y), found in tied.items():
+        for k, i in enumerate(found):
+            across, up = spot(x, y)
+            discs[i] = (
+                across + (k - (len(found) - 1) / 2) * 1.5,
+                up,
+                0.55 + 0.90 * float(np.sqrt(max(rows[i][2], 0) / most)),
+            )
+    for k, i in enumerate(sorted(range(len(rows)), key=lambda i: -rows[i][2])):
+        rb.disc(
+            ax,
+            *discs[i],
+            _team_mark_color(rows[i][3]),
+            rb.PAGE,
+            1.6,
+            zorder=4 + k * 0.01,
+        )
+    order = sorted(
+        range(len(rows)),
+        key=lambda i: -(rows[i][1] / high_y + 0.5 * (rows[i][0] - low) / (high - low)),
+    )
+    named = [(discs[i], _surname(str(rows[i][4]))) for i in order]
+    _name_marks(fig, ax, 0.1, named, discs, (0.3, 0.3, wide - 0.2, tall - 0.2), (), 11.5, 2.5)
+
+
+def progression_and_creation(people):
+    """Who took the ball forward by passing, and who made the chances; None with nobody to draw."""
+    rb = report_board
+    people = people.dropna(subset=["progressions", "xA", "team_id"])
+    people = people[
+        people["minutes"].ge(30)
+        & ~people["role"].astype(str).str.upper().isin(["GK", "GOALKEEPER"])
+    ]
+    if people.empty:
+        return None
+    colours = {team: _team_mark_color(team) for team in (HOME_ID, AWAY_ID)}
+    by_pass = people.sort_values(["progressions", "xA"], ascending=False, kind="stable")
+    by_chance = people.sort_values(["xA", "progressions"], ascending=False, kind="stable")
+    first, maker = by_pass.iloc[0], by_chance.iloc[0]
+    mover, creator = _surname(str(first["player"])), _surname(str(maker["player"]))
+    # Several players often share a small count; the title names one only when they led alone.
+    alone = int(by_pass["progressions"].eq(first["progressions"]).sum()) == 1
+    chances = float(maker["xA"]) >= 0.005
+    if alone and chances and first["player"] == maker["player"]:
+        title = f"{mover} led both for passes forward and for chances made"
+    elif alone and chances:
+        title = f"{mover} moved it forward most, {creator} made the best chances"
+    elif chances:
+        title = f"{creator} made the best chances"
+    else:
+        title = f"{mover} moved it forward most" if alone else "Nobody made a chance"
+    fig, y = rb.open_page(
+        "Moving it forward and making chances",
+        title,
+        "Further right = more passes that took the ball clearly closer to goal. Higher = better chances made for others. Bigger circle = more touches.",
+        "Chances made (xA): the xG of the shots a player's passes set up. Players with 30 minutes "
+        "or more, goalkeepers left out.",
+    )
+    _sides_key(fig, y - 0.006, [(colours[team], TEAM_NAME[team]) for team in colours])
+    rb.heading(fig, 0.345, 0.942, "Chances made (xA)")
+    _player_scatter(
+        fig,
+        [0.385, 0.110, 0.330, 0.790],
+        [
+            (float(r.progressions), float(r.xA), float(r.touches), r.team_id, r.player)
+            for r in people.itertuples()
+        ],
+        "Passes that took it forward",
+        "{:.0f}",
+        "{:.2f}",
+        x_low=0,
+    )
+
+    def block(name, frame, column, fmt):
+        frame = frame[frame[column] >= 0.005].head(5)
+        rows = [(_surname(str(p)), float(v)) for p, v in zip(frame["player"], frame[column])]
+        return name, rows, [colours[t] for t in frame["team_id"]], fmt, ""
+
+    blocks = [
+        block("Passes forward", by_pass, "progressions", "{:.0f}"),
+        block("Chances made (xA)", by_chance, "xA", "{:.2f}"),
+    ]
+    rb.lists(fig, [b for b in blocks if b[1]], x=0.760, wide=0.210)
+    return save(fig, "50_player_progression_creation.png")
+
+
+def possession_funnel(counts):
+    """How far each side's possessions got; ``counts`` holds the five stages for each side."""
+    rb = report_board
+
+    def attacks(n):
+        return "1 attack" if n == 1 else f"{n} attacks"
+
+    box, all_ = {t: counts[t][2] for t in counts}, {t: counts[t][0] for t in counts}
+    more, less = sorted(counts, key=lambda team: -box[team])
+    title = (
+        f"Both reached the box in {attacks(box[more])}"
+        if box[more] == box[less]
+        else f"{TEAM_NAME[more]} reached the box in {attacks(box[more])}, {TEAM_NAME[less]} in {box[less]}"
+    )
+    fig, y = rb.open_page(
+        "From having the ball to a shot",
+        title,
+        "How many of each side's possessions got as far as each stage. The share is of the stage above it.",
+        "Each stage counts only the possessions that passed the one above it, so a shot from a "
+        "possession that never reached the box is not here.",
+    )
+    rb.figures(
+        fig,
+        y,
+        [(str(all_[team]), f"possessions, {TEAM_NAME[team]}") for team in counts],
+    )
+    _mirror_heads(fig)
+    rows = []
+    stages = (
+        "Possessions",
+        "Reached the final third",
+        "Then the box",
+        "Then a shot",
+        "On target",
+    )
+    for i, name in enumerate(stages):
+        pair = tuple(int(counts[team][i]) for team in counts)
+        said = tuple(
+            str(n)
+            + (f"  ·  {100 * n / counts[team][i - 1]:.0f}%" if i and counts[team][i - 1] else "")
+            for team, n in zip(counts, pair)
+        )
+        rows.append((name, pair, said))
+    _mirrored(fig, [0.345, 0.075, 0.625, 0.800], rows)
+    return save(fig, "55_possession_funnel.png")
+
+
+def entry_routes_board(routes):
+    """Where each side's ways into the box began, and which of them a shot followed."""
+    rb = report_board
+    lanes = {"Left": "left", "Centre": "middle", "Right": "right"}
+    count = routes.groupby(["team_id", "lane"]).size() if len(routes) else pd.Series(dtype=int)
+    if len(count) and int(count.eq(count.max()).sum()) == 1:
+        (team, lane), n = count.idxmax(), int(count.max())
+        often = "once" if n == 1 else f"{n} times"
+        title = f"{TEAM_NAME[team]} went into the box from the {lanes[lane]} {often}"
+    elif len(count):
+        both = [int(routes["team_id"].eq(team).sum()) for team in (HOME_ID, AWAY_ID)]
+        title = f"Passes into the box: {HOME_NAME} {both[0]}, {AWAY_NAME} {both[1]}"
+    else:
+        title = "Nobody passed it into the box"
+    fig, y = rb.open_page(
+        "Ways into the box",
+        title,
+        "Every completed pass into the box from outside it. The lane is the one it was played from.",
+        "A shot followed: in the same possession, by any player, so two passes can lead to one shot.",
+    )
+    colours = {team: _team_mark_color(team) for team in (HOME_ID, AWAY_ID)}
+    key = rb.inches(fig, [rb.LEFT, y - 0.096, 0.27, 0.088])
+    for i, (kind, text) in enumerate(((True, "A shot followed"), (False, "No shot followed"))):
+        at = 0.396 * (i + 0.5)
+        for x, colour in zip((0.0, 0.62), colours.values()):
+            _route(key, (x, at), (x + 0.46, at), kind, colour)
+        key.text(1.30, at, text, color=rb.SOFT, fontsize=12, va="center")
+    most = int(count.max()) if len(count) else 1
+    for team, ax, inch, left in _two_halves(fig):
+        own = routes[routes["team_id"].eq(team)]
+        for lane, low, high in (
+            ("Right", 0, 33.3),
+            ("Centre", 33.3, 66.7),
+            ("Left", 66.7, 100),
+        ):
+            n = int(own["lane"].eq(lane).sum())
+            _pitch_patch(ax, 50, 100, low, high, colours[team], 0.04 + 0.22 * n / most)
+        for row in own.sort_values("shot_followed", kind="stable").itertuples():
+            (x0, x1), (y0, y1) = attack_xy([row.x, row.end_x], [row.y, row.end_y])
+            _route(ax, (x0, y0), (x1, y1), bool(row.shot_followed), colours[team])
+        for text in ax.texts:
+            if getattr(text, "arrow_patch", None) is not None:
+                text.arrow_patch.set_clip_on(True)
+                text.arrow_patch.set_clip_box(ax.bbox)
+
+        def told(part):
+            if not len(part):
+                return "none"
+            shots = int(part["shot_followed"].sum())
+            return f"{len(part)}  ·  {shots or 'none'} with a shot after"
+
+        kinds = own["kind"].astype(str)
+        rows = [
+            ("All", told(own)),
+            ("From the left", told(own[own["lane"].eq("Left")])),
+            ("From the middle", told(own[own["lane"].eq("Centre")])),
+            ("From the right", told(own[own["lane"].eq("Right")])),
+            (
+                "Crosses and cutbacks",
+                told(own[kinds.isin(["Cross", "Cut-back candidate"])]),
+            ),
+            ("Other passes", told(own[~kinds.isin(["Cross", "Cut-back candidate"])])),
+        ]
+        _figure_rows(fig, left + 0.004, 0.370, 0.292, rows, 0.052)
+    return save(fig, "56_entry_routes.png")
+
+
+def _route(ax, start, end, shot, colour) -> None:
+    if shot:
+        _move(ax, start, end, colour, 2.6, 1.0, 5, 14)
+    else:
+        _move(ax, start, end, _dim(colour, 0.55), 1.3, 1.0, 3, 9)
+
+
+def season_board(hist, today, x, y, words, filename):
+    """This match against the season's others: ``x`` across, ``y`` up, a circle for each side of each.
+
+    ``words`` holds the page's text and says which end of each axis is the better one.
+    """
+    rb = report_board
+    colours = {team: _team_mark_color(team) for team in (HOME_ID, AWAY_ID)}
+    hist = hist.dropna(subset=[x, y])
+    today = today.dropna(subset=[x, y]) if len(today) else today
+    title, told = words["title"], []
+    for team in colours:
+        now = today[today["team"].eq(TEAM_NAME[team])] if len(today) else today
+        rest = hist.loc[hist["team"].eq(TEAM_NAME[team]), words["told"]].dropna()
+        if len(now) and len(rest) >= 3:
+            value = float(now[words["told"]].iloc[0])
+            above, below = int((rest > value).sum()), int((rest < value).sum())
+            told += [
+                (above, len(rest), words["below"], team),
+                (below, len(rest), words["above"], team),
+            ]
+    if told:
+        beaten, n, did, team = max(told, key=lambda item: item[0] / item[1])
+        title = f"{TEAM_NAME[team]} {did} than in {beaten if beaten < n else 'any'} of their other {n} matches"
+    fig, y_ = rb.open_page(words["kind"], title, words["note"], words["foot"])
+    key = rb.inches(fig, [rb.LEFT, y_ - 0.230, 0.27, 0.220])
+    for i, team in enumerate(colours):
+        at = 0.396 * (2 * i + 0.5)
+        rb.disc(key, 0.14, at, 0.13, colours[team], rb.INK, 2.2)
+        rb.disc(key, 0.14, at + 0.396, 0.075, colours[team], rb.PAGE, 0.8)
+        for text, dy in (
+            (f"{TEAM_NAME[team]}, this match", 0),
+            ("Their other matches", 0.396),
+        ):
+            size = rb.fit(fig, text, 12, 0.235)
+            key.text(0.42, at + dy, text, color=rb.SOFT, fontsize=size, va="center")
+    at = 0.396 * 4.5
+    rb.disc(key, 0.14, at, 0.065, rb.PAGE, rb.DIM, 1.2)
+    key.text(0.42, at, "Other teams", color=rb.SOFT, fontsize=12, va="center")
+
+    rect = [0.385, 0.110, 0.590, 0.790]
+    wide, tall = rect[2] * rb.SIZE[0] * 10, rect[3] * rb.SIZE[1] * 10
+    ax = fig.add_axes(rect)
+    ax.set_facecolor("none")
+    for spine in ax.spines.values():
+        spine.set_visible(False)
+    ax.set_xlim(0, wide)
+    ax.set_ylim(0, tall)
+    every = pd.concat([hist[[x, y]], today[[x, y]]]) if len(today) else hist[[x, y]]
+    limits = {}
+    for name in (x, y):
+        low, high = float(every[name].min()), float(every[name].max())
+        edge = 0.05 * ((high - low) or 1.0)
+        limits[name] = max(low - edge, 0.0), high + edge
+
+    def spot(name, value, room, turned):
+        low, high = limits[name]
+        share = (np.asarray(value, dtype=float) - low) / (high - low)
+        return 1.4 + (1 - share if turned else share) * (room - 2.8)
+
+    def place(frame):
+        return spot(x, frame[x], wide, words["turn_x"]), spot(y, frame[y], tall, words["turn_y"])
+
+    for name, room, turned, fmt, put in (
+        (x, wide, words["turn_x"], words["x_fmt"], (ax.set_xticks, ax.set_xticklabels)),
+        (y, tall, words["turn_y"], words["y_fmt"], (ax.set_yticks, ax.set_yticklabels)),
+    ):
+        low, high = limits[name]
+        ticks = [t for t in mticker.MaxNLocator(6).tick_values(low, high) if low <= t <= high]
+        put[0]([float(spot(name, t, room, turned)) for t in ticks])
+        put[1]([fmt.format(t) for t in ticks])
+    ax.tick_params(length=0, labelsize=12, colors=rb.SOFT, pad=7)
+    ax.grid(color=rb.LINE, lw=0.8, alpha=0.40, zorder=0)
+    ax.set_axisbelow(True)
+    middle = rect[0] + rect[2] / 2
+    fig.text(
+        middle,
+        0.045,
+        words["x_name"],
+        color=rb.SOFT,
+        fontsize=12,
+        ha="center",
+        va="center",
+    )
+    rb.heading(fig, 0.345, 0.942, words["y_name"])
+    names = {TEAM_NAME[team]: team for team in colours}
+    # Hollow: filled grey dots read as the matches of a side whose colour is grey.
+    others = hist[~hist["team"].isin(names)]
+    ax.scatter(
+        *place(others),
+        s=34,
+        facecolors="none",
+        edgecolors=rb.DIM,
+        lw=1.2,
+        label="Other teams",
+    )
+    for name, team in names.items():
+        frame = hist[hist["team"].eq(name)]
+        ax.scatter(
+            *place(frame),
+            s=70,
+            color=colours[team],
+            edgecolors=rb.PAGE,
+            lw=0.8,
+            label=name,
+            zorder=4,
+        )
+    discs, named = [], []
+    for name, team in names.items():
+        for frame in [today[today["team"].eq(name)]] if len(today) else []:
+            for at_x, at_y in zip(*place(frame)):
+                rb.disc(
+                    ax,
+                    float(at_x),
+                    float(at_y),
+                    1.15,
+                    colours[team],
+                    rb.INK,
+                    2.6,
+                    zorder=7,
+                )
+                discs.append((float(at_x), float(at_y), 1.15))
+                named.append((discs[-1], f"{name}, this match"))
+    dots = [(float(a), float(b), 0.4) for a, b in zip(*place(hist[hist["team"].isin(names)]))]
+    _name_marks(
+        fig,
+        ax,
+        0.1,
+        named,
+        discs + dots,
+        (0.3, 0.3, wide - 0.3, tall - 0.3),
+        (),
+        13,
+        9.0,
+    )
+    return save(fig, filename)
+
+
+def _mirrored(fig, rect, rows) -> None:
+    """Rows of ``(label, (home, away), (home text, away text))``: one scale, home to the left."""
+    rb = report_board
+    sides = [_team_mark_color(HOME_ID), _team_mark_color(AWAY_ID)]
+    ax = rb.inches(fig, rect)
+    wide, step = rect[2] * rb.SIZE[0], rect[3] * rb.SIZE[1] / max(len(rows), 1)
+    size = min(14.0, step * 24)
+    label = max(rb.text_width(fig, name, fontsize=size) for name, _, _ in rows) * rb.SIZE[0]
+    texts = [text for *_, pair in rows for text in pair]
+    said = max(rb.text_width(fig, t, fontsize=size, fontweight="bold") for t in texts)
+    middle, gap = wide / 2, label / 2 + 0.18
+    reach = middle - gap - said * rb.SIZE[0] - 0.12
+    most = max((v for _, pair, _ in rows for v in pair), default=0) or 1
+    for i, (name, pair, texts) in enumerate(rows):
+        at = (i + 0.5) * step
+        ax.text(middle, at, name, color=rb.INK, fontsize=size, ha="center", va="center")
+        for colour, way, value, text in zip(sides, (-1, 1), pair, texts):
+            edge, long = middle + way * gap, reach * value / most
+            tall = min(step * 0.52, 0.42)
+            ax.add_patch(
+                Rectangle(
+                    (edge + min(0, way * long), at - tall / 2),
+                    long,
+                    tall,
+                    color=colour,
+                    lw=0,
+                )
+            )
+            ax.text(
+                edge + way * (long + 0.10),
+                at,
+                text,
+                color=rb.INK if value == max(pair) else rb.SOFT,
+                fontsize=size,
+                fontweight="bold",
+                ha="left" if way > 0 else "right",
+                va="center",
+            )
+
+
+def _mirror_heads(fig, y=0.936, left=0.345, wide=0.625) -> None:
+    """The two clubs over a mirrored block, each over its own bars."""
+    for team, at in zip((HOME_ID, AWAY_ID), (left, left + wide / 2 + 0.085)):
+        _team_heading(fig, at, y, team, wide / 2 - 0.085)
+
+
 SHOT_OUTCOMES = (
     ("Goal", "Goal"),
     ("SavedShot", "Saved"),
@@ -3997,46 +4834,9 @@ def _with_others(rows, total):
 
 
 def high_regains(events, team_id, number):
+    """Every ball won back high up, marked by what the attack that followed came to."""
+    rb = report_board
     frame = high_regain_events(events, team_id).dropna(subset=["x", "y"]).copy()
-    _ann, _pos = build_possessions(events)
-    _shots = (
-        _ann.loc[frame.index, "possession_id"]
-        .map(_pos.set_index("possession_id")["shots"])
-        .fillna(0)
-    )
-    n_regains = int(_fact(team_id, "high_regains", len(frame)))
-    n_shot = int(_fact(team_id, "high_regains_to_shot", int((_shots > 0).sum())))
-    fig, pitch, side = pitch_axes(
-        f"{TEAM_NAME[team_id]} won the ball back high {n_regains} "
-        f"{'time' if n_regains == 1 else 'times'} · {n_shot} led to a shot",
-        "High regains: open-play regains in the attacking 40% · coloured by what the possession "
-        "went on to do",
-    )
-    draw_long_pitch(pitch)
-    threshold_y = 60 * PITCH_LENGTH / 100
-    crop_to_attack(pitch, side, threshold_y - 12.0)
-    # On the grass only: axhspan and axhline ran past both touchlines.
-    pitch.add_patch(
-        Rectangle(
-            (-PITCH_WIDTH / 2, threshold_y),
-            PITCH_WIDTH,
-            PITCH_LENGTH - threshold_y,
-            facecolor=FOCUS,
-            edgecolor="none",
-            alpha=0.055,
-        )
-    )
-    pitch.plot(
-        [-PITCH_WIDTH / 2, PITCH_WIDTH / 2],
-        [threshold_y, threshold_y],
-        color=FOCUS,
-        lw=1.0,
-        ls=(0, (5, 4)),
-    )
-    # Coloured by what the possession went on to do, not by the kind of touch
-    # that won it: a regain is worth what followed it, and "loose ball played"
-    # beside "ball recovery" answered a question nobody reading it had asked.
-    team_mark = _team_mark_color(team_id)
     annotated, possessions = build_possessions(events)
     by_id = possessions.set_index("possession_id")
     pid = annotated.loc[frame.index, "possession_id"]
@@ -4044,76 +4844,83 @@ def high_regains(events, team_id, number):
     box_after = pid.map(by_id["box_entries"]).fillna(0)
     xg_after = pid.map(by_id["xG"]).fillna(0)
     outcome = np.where(shots_after > 0, "shot", np.where(box_after > 0, "box", "none"))
-    groups = [
-        ("Nothing followed", outcome == "none", MUTED, "o", 70, 0.6),
-        ("Reached the box", outcome == "box", team_mark, "s", 130, 0.95),
-        ("Led to a shot", outcome == "shot", EVENT_HIGHLIGHT, "*", 320, 1.0),
-    ]
-    for label, mask, colour, marker, size, alpha in groups:
-        subset = frame[mask]
-        if subset.empty:
-            continue
-        px, py = attack_xy(subset["x"], subset["y"])
-        pitch.scatter(
-            px,
-            py,
-            s=size,
-            marker=marker,
-            color=colour,
-            alpha=alpha,
-            edgecolor=BG,
-            linewidth=0.8,
-            zorder=5,
-            label=f"{label} ({len(subset)})",
-        )
-    # Minutes only on the regains that became shots, alternating above and below
-    # so two in the same spot do not print as one number.
-    shot_rows = frame[outcome == "shot"]
-    labelled = []
-    for _, row in shot_rows.iterrows():
-        rx, ry = attack_xy([row["x"]], [row["y"]])
-        near = [d for (qx, qy, d) in labelled if abs(rx[0] - qx) < 8 and abs(ry[0] - qy) < 5]
-        dy = -16 if near and near[-1] > 0 else 10
-        # Near the goal line a label above the mark ran into the "ATTACK" tag.
-        if ry[0] > PITCH_LENGTH - 6:
-            dy = -16
-        labelled.append((rx[0], ry[0], dy))
-        pitch.annotate(
-            f"{int(float(row['minute']))}′",
-            (rx[0], ry[0]),
-            xytext=(0, dy),
-            textcoords="offset points",
-            ha="center",
-            color=EVENT_HIGHLIGHT,
-            fontsize=8.5,
+    n_regains = int(_fact(team_id, "high_regains", len(frame)))
+    n_shot = int(_fact(team_id, "high_regains_to_shot", int((shots_after > 0).sum())))
+    worth = float(_fact(team_id, "high_regain_xg", xg_after[outcome == "shot"].sum()))
+    team_name, colour = TEAM_NAME[team_id], _team_mark_color(team_id)
+    fig, y = rb.open_page(
+        f"Won back high  ·  {team_name}",
+        f"Won it back high {n_regains} {'time' if n_regains == 1 else 'times'}"
+        if n_regains
+        else "Never won it back high",
+        "Every ball won back in open play beyond the dashed line, in the 40% of the pitch nearest the other goal.",
+        rule=colour,
+    )
+    y = rb.figures(
+        fig, y, [(str(n_shot), "led to a shot"), (f"{worth:.2f}", "xG from those shots")]
+    )
+
+    looks = {
+        "shot": ("Led to a shot", colour, rb.INK, 2.4),
+        "box": ("Reached the box, no shot", _dim(colour), colour, 2.0),
+        "none": ("Nothing followed", rb.PAGE, rb.OUTLINE, 1.8),
+    }
+    key = rb.inches(fig, [rb.LEFT, y - 0.132, 0.27, 0.126])
+    for i, (kind, (label, face, edge, width)) in enumerate(looks.items()):
+        y_ = 0.378 * (i + 0.5)
+        rb.disc(key, 0.13, y_, 0.105, face, edge, width)
+        key.text(0.40, y_, label, color=rb.SOFT, fontsize=12, va="center")
+        key.text(
+            3.05,
+            y_,
+            str(int((outcome == kind).sum())),
+            color=rb.INK,
+            fontsize=12.5,
             fontweight="bold",
-            zorder=8,
-            path_effects=[path_effects.withStroke(linewidth=2.6, foreground=BG)],
+            ha="right",
+            va="center",
         )
-    pitch.legend(
-        loc="upper center",
-        bbox_to_anchor=(0.5, -0.02),
-        ncol=3,
-        frameon=False,
-        labelcolor=TEXT,
-        fontsize=9,
+    y -= 0.132 + 0.034
+    leaders = frame.groupby("player").size().sort_values(ascending=False, kind="stable").head(5)
+    if len(leaders):
+        rb.heading(fig, rb.LEFT, y, "Who won it back")
+        text = "  ·  ".join(f"{_surname(str(n))} {int(v)}" for n, v in leaders.items())
+        others = len(frame) - int(leaders.sum())
+        text += f"  ·  Others {others}" if others > 0 else ""
+        for i, line in enumerate(rb.wrap(fig, text, rb.PANEL_RIGHT - rb.LEFT, fontsize=12.5)[:3]):
+            fig.text(rb.LEFT, y - 0.032 - 0.028 * i, line, color=rb.INK, fontsize=12.5, va="center")
+
+    line_y = 0.60 * PITCH_LENGTH
+    ax, inch = _report_pitch(
+        fig, [0.322, 0.035, 0.660, 0.930], 52.4, PITCH_LENGTH + 0.5, PITCH_WIDTH / 2 + 0.6
     )
-    side_title(side, "WHAT THE REGAINS LED TO")
-    side_kpis(
-        side,
-        [
-            ("High regains", str(n_regains)),
-            (
-                "Led to a shot",
-                f"{n_shot} · "
-                f"{float(_fact(team_id, 'high_regain_xg', xg_after[outcome == 'shot'].sum())):.2f} xG",
-            ),
-            ("Reached the box only", str(int((outcome == "box").sum()))),
-            ("Nothing followed", str(int((outcome == "none").sum()))),
-        ],
-        start=0.82,
-        gap=0.17,
+    half = PITCH_WIDTH / 2
+    ax.add_patch(
+        Rectangle(
+            (-half, line_y),
+            PITCH_WIDTH,
+            PITCH_LENGTH - line_y,
+            facecolor=colour,
+            alpha=0.10,
+            lw=0,
+            zorder=0,
+        )
     )
+    ax.plot([-half, half], [line_y, line_y], color=rb.SOFT, lw=1.4, ls=(0, (5, 4)), zorder=1)
+    px, py = attack_xy(frame["x"], frame["y"])
+    radius = 0.17 / inch * 0.8
+    for kind, z in (("none", 4), ("box", 5), ("shot", 6)):
+        _, face, edge, width = looks[kind]
+        for i in np.flatnonzero(outcome == kind):
+            rb.disc(ax, px[i], py[i], radius, face, edge, width, zorder=z)
+    named = [
+        ((px[i], py[i], radius), _name_at(row.player, row.minute))
+        for i, row in enumerate(frame.itertuples())
+        if outcome[i] == "shot"
+    ]
+    bounds = (-half + 0.4, 53.0, half - 0.4, PITCH_LENGTH - 0.3)
+    discs = [(x, y_, radius) for x, y_ in zip(px, py)]
+    _name_marks(fig, ax, inch, named, discs, bounds, size=13, reach=10.0)
     return save(fig, f"{number:02d}_high_regains_{_team_slug(team_id)}.png")
 
 
@@ -4652,308 +5459,113 @@ def _punished_share(dangerous, exposures):
 
 
 def transition_outcomes(events):
+    """Every break by both sides, those that ended in a shot drawn stronger."""
+    rb = report_board
     annotated, possessions = build_possessions(events)
-    team_data = {}
-    for team_id in [HOME_ID, AWAY_ID]:
-        transitions = possessions[
-            possessions["team_id"].eq(team_id) & possessions["is_transition"].astype(bool)
-        ].copy()
-        total = len(transitions)
-        chances = (
-            int(
-                (
-                    pd.to_numeric(transitions["transition_shots"], errors="coerce").fillna(0) > 0
-                ).sum()
-            )
-            if total
-            else 0
-        )
-        shots = (
-            int(pd.to_numeric(transitions["transition_shots"], errors="coerce").fillna(0).sum())
-            if total
-            else 0
-        )
-        goals = (
-            int(pd.to_numeric(transitions["transition_goals"], errors="coerce").fillna(0).sum())
-            if total
-            else 0
-        )
-        paths = []
-        for transition in transitions.itertuples():
-            window = annotated[
-                annotated["possession_id"].eq(int(transition.possession_id))
-                & annotated["team_id"].eq(team_id)
-                & (
-                    pd.to_numeric(annotated["_clock_seconds"], errors="coerce")
-                    <= float(transition.start_time) + 12.0
-                )
-            ].copy()
-            points = [(float(transition.start_x), float(transition.start_y))]
-            for _, row in window.iterrows():
-                for x_value, y_value in [
-                    (row.get("_x", np.nan), row.get("_y", np.nan)),
-                    (row.get("_end_x", np.nan), row.get("_end_y", np.nan)),
-                ]:
-                    if pd.notna(x_value) and pd.notna(y_value):
-                        points.append((float(x_value), float(y_value)))
-            end_x, end_y = max(points, key=lambda point: point[0])
-            paths.append(
-                {
-                    "start_x": float(transition.start_x),
-                    "start_y": float(transition.start_y),
-                    "end_x": end_x,
-                    "end_y": end_y,
-                    "shot": int(transition.transition_shots) > 0,
-                    "goal": int(transition.transition_goals) > 0,
-                    "minute": int(float(transition.start_time) // 60),
-                }
-            )
-        team_data[team_id] = {
-            "total": total,
-            "chances": chances,
-            "shots": shots,
-            "goals": goals,
-            "xg": float(
-                pd.to_numeric(transitions["transition_xG"], errors="coerce").fillna(0).sum()
-            )
-            if total
-            else 0.0,
-            "box_entries": int(
-                pd.to_numeric(transitions["transition_box_entries"], errors="coerce")
-                .fillna(0)
-                .sum()
-            )
-            if total
-            else 0,
-            "paths": paths,
-        }
-
-    fig = plt.figure(figsize=(14, 9), facecolor=BG)
-    fig.text(0.055, 0.95, "Transition Map & Outcomes", fontsize=23, fontweight="bold", color=TEXT)
-    fig.text(
-        0.055,
-        0.908,
-        "Regain or turnover to the furthest point reached in 12 seconds · grey = average per zone, coloured = made a chance",
-        fontsize=10.5,
-        color=MUTED,
+    data = {team: _breaks(annotated, possessions, team) for team in (HOME_ID, AWAY_ID)}
+    worth = {team: sum(p["xg"] for p in paths) for team, paths in data.items()}
+    first, second = sorted((HOME_ID, AWAY_ID), key=lambda team: -worth[team])
+    if not any(data.values()):
+        title = "Neither side broke forward"
+    elif not any(p["shots"] for paths in data.values() for p in paths):
+        title = "No break led to a shot"
+    elif round(worth[first], 2) == 0:
+        title = "No break led to a real chance"
+    elif round(worth[first], 2) == round(worth[second], 2):
+        title = "Breaks were worth the same to both sides"
+    else:
+        title = f"{TEAM_NAME[first]} made more of their breaks"
+    fig, y = rb.open_page(
+        "Breaks forward",
+        title,
+        "Every break, as a line from where the ball was won to the furthest it got in the next 12 seconds.",
+        "Break: the ball won in open play and, within 12 seconds, carried or passed 20 metres "
+        "forward, into the final third, or a shot taken. xG counts shots inside the 12 seconds.",
     )
-    fig.add_artist(
-        Line2D([0.055, 0.945], [0.872, 0.872], transform=fig.transFigure, color=GRID, lw=1)
+    y = rb.figures(
+        fig,
+        y,
+        [
+            (f"{worth[team]:.2f}", f"xG from {TEAM_NAME[team]} breaks")
+            for team in (HOME_ID, AWAY_ID)
+        ],
     )
+    colours = {team: _team_mark_color(team) for team in data}
 
-    layouts = [
-        (HOME_ID, [0.055, 0.145, 0.265, 0.675], [0.335, 0.215, 0.135, 0.515], 0.19),
-        (AWAY_ID, [0.525, 0.145, 0.265, 0.675], [0.805, 0.215, 0.135, 0.515], 0.66),
-    ]
-    for team_id, pitch_rect, card_rect, title_x in layouts:
-        data = team_data[team_id]
+    def line(ax, start, end, team, kind, size, z):
+        colour = colours[team]
+        quiet = kind == "none"
+        ax.plot(
+            [start[0], end[0]],
+            [start[1], end[1]],
+            color=_dim(colour, 0.55) if quiet else colour,
+            lw=1.3 if quiet else 2.8,
+            zorder=z,
+            solid_capstyle="round",
+        )
+        if quiet:
+            rb.disc(ax, *end, size * 0.55, rb.PAGE, _dim(colour, 0.55), 1.3, zorder=z + 0.5)
+        elif kind == "shot":
+            rb.disc(ax, *end, size, _dim(colour), colour, 2.2, zorder=z + 0.5)
+        else:
+            rb.disc(ax, *end, size * 1.25, colour, rb.INK, 2.8, zorder=z + 0.5)
+
+    key = rb.inches(fig, [rb.LEFT, y - 0.142, 0.27, 0.132])
+    for i, (kind, label) in enumerate(
+        (("goal", "Ended in a goal"), ("shot", "Ended in a shot"), ("none", "No shot"))
+    ):
+        y_ = 0.396 * (i + 0.5)
+        line(key, (0, y_), (0.48, y_), HOME_ID, kind, 0.09, 3)
+        line(key, (0.80, y_), (1.28, y_), AWAY_ID, kind, 0.09, 3)
+        key.text(1.55, y_, label, color=rb.SOFT, fontsize=12, va="center")
+
+    for k, team in enumerate((HOME_ID, AWAY_ID)):
+        left, paths = 0.345 + k * 0.325, data[team]
+        crests.place_crest(
+            fig,
+            left + 0.013,
+            0.936,
+            team,
+            monogram=TEAM_NAME[team][:3].upper(),
+            colour=TEAM_COLOR.get(team),
+            width=0.026,
+            background=rb.PAGE,
+        )
+        size = rb.fit(fig, TEAM_NAME[team], 17, 0.25, fontweight="bold")
         fig.text(
-            title_x,
-            0.835,
-            TEAM_NAME[team_id],
-            color=TEXT,
-            fontsize=14,
+            left + 0.036,
+            0.936,
+            TEAM_NAME[team],
+            color=rb.INK,
+            fontsize=size,
             fontweight="bold",
-            ha="center",
+            va="center",
         )
-        pitch = fig.add_axes(pitch_rect)
-        # The final third as a patch on the grass: an axhspan ran the shading
-        # past both touchlines to the edge of the axes.
-        third_y = 66.7 * PITCH_LENGTH / 100
-        pitch.add_patch(
-            Rectangle(
-                (-PITCH_WIDTH / 2, third_y),
-                PITCH_WIDTH,
-                PITCH_LENGTH - third_y,
-                facecolor=FOCUS,
-                edgecolor="none",
-                alpha=0.035,
-                zorder=0,
+        shots = sum(p["shots"] > 0 for p in paths)
+        goals = sum(p["goals"] for p in paths)
+        said = f"{len(paths)} break{'' if len(paths) == 1 else 's'}  ·  {shots} led to a shot"
+        said += f"  ·  {goals} goal{'' if goals == 1 else 's'}" if goals else ""
+        fig.text(left, 0.888, said, color=rb.SOFT, fontsize=13, va="center")
+        ax, inch = _report_pitch(
+            fig, [left, 0.040, 0.300, 0.820], -0.8, PITCH_LENGTH + 0.8, PITCH_WIDTH / 2 + 0.5
+        )
+        radius, discs, named = 0.085 / inch, [], []
+        order = sorted(paths, key=lambda p: (p["goals"] > 0, p["shots"] > 0))
+        for n, path in enumerate(order):
+            start, end = (
+                tuple(float(v[0]) for v in attack_xy([p[0]], [p[1]]))
+                for p in (path["start"], path["end"])
             )
-        )
-        draw_long_pitch(pitch)
-        team_mark = _team_mark_color(team_id)
-        # The transitions that went nowhere are a flow, not forty separate lines:
-        # one average arrow per zone, so the few that made a chance stand out.
-        quiet = pd.DataFrame(
-            [
-                {k: path[k] for k in ("start_x", "start_y", "end_x", "end_y")}
-                for path in data["paths"]
-                if not path["shot"] and not path["goal"]
-            ]
-        )
-        if not quiet.empty:
-            draw_zone_flow(
-                pitch,
-                quiet.rename(columns={"start_x": "x", "start_y": "y"}),
-                np.ones(len(quiet), dtype=bool),
-                _mix(EVENT_NEUTRAL, BG, 0.45),
-                min_count=2,
-                labels=False,
-                scale=0.55,
-            )
-        ordered_paths = sorted(
-            (path for path in data["paths"] if path["shot"] or path["goal"]),
-            key=lambda item: (item["goal"], item["shot"]),
-        )
-        for path in ordered_paths:
-            sx, sy = player_position_xy([path["start_x"]], [path["start_y"]])
-            ex, ey = player_position_xy([path["end_x"]], [path["end_y"]])
-            if path["goal"]:
-                color, alpha, width, marker, size, line_style = (
-                    EVENT_HIGHLIGHT,
-                    0.95,
-                    2.25,
-                    "*",
-                    75,
-                    "-",
-                )
-            elif path["shot"]:
-                # In the side's own colour. One shared blue for both made
-                # Barcelona's chances read as PSG's.
-                color, alpha, width, marker, size, line_style = (
-                    team_mark,
-                    0.82,
-                    1.35,
-                    "D",
-                    25,
-                    "-",
-                )
-            else:
-                color, alpha, width, marker, size, line_style = (
-                    EVENT_NEUTRAL,
-                    0.24,
-                    0.62,
-                    None,
-                    0,
-                    QUIET_DASH,
-                )
-            pitch.annotate(
-                "",
-                xy=(ex[0], ey[0]),
-                xytext=(sx[0], sy[0]),
-                arrowprops=dict(
-                    arrowstyle="-|>",
-                    color=color,
-                    alpha=alpha,
-                    lw=width,
-                    linestyle=line_style,
-                    mutation_scale=7 if not path["goal"] else 10,
-                ),
-                zorder=3,
-            )
-            pitch.scatter(
-                sx[0],
-                sy[0],
-                s=8,
-                facecolors=BG,
-                edgecolors=color,
-                linewidth=0.55,
-                alpha=max(alpha, 0.35),
-                zorder=4,
-            )
-            if marker:
-                pitch.scatter(
-                    ex[0],
-                    ey[0],
-                    s=size,
-                    marker=marker,
-                    color=color,
-                    edgecolor=TEXT,
-                    linewidth=0.55,
-                    zorder=5,
-                )
-            if path["goal"]:
-                pitch.text(
-                    ex[0],
-                    ey[0] + 2.0,
-                    f"{path['minute']}′",
-                    color=EVENT_HIGHLIGHT,
-                    fontsize=6.5,
-                    fontweight="bold",
-                    ha="center",
-                    zorder=6,
-                )
-
-        card = fig.add_axes(card_rect)
-        card.set_facecolor(PANEL)
-        card.set_xlim(0, 1)
-        card.set_ylim(0, 1)
-        card.set_xticks([])
-        card.set_yticks([])
-        for spine in card.spines.values():
-            spine.set_color(GRID)
-        side_title(card, "OUTCOMES")
-        side_kpis(
-            card,
-            [
-                ("Transitions", data["total"]),
-                ("Created chance", data["chances"]),
-                ("Goals", data["goals"]),
-                ("Transition xG", f"{data['xg']:.2f}"),
-                ("Box entries", data["box_entries"]),
-            ],
-            start=0.82,
-            gap=0.135,
-        )
-        chance_rate = 100 * data["chances"] / max(data["total"], 1)
-        card.text(
-            0.08,
-            0.065,
-            f"Chance rate: {chance_rate:.1f}%",
-            color=TEXT,
-            fontsize=7.5,
-            fontweight="bold",
-        )
-
-    legend = [
-        # Solid, as drawn: draw_zone_flow paints full arrows, and the dashed
-        # key described a line that was not on the pitch.
-        Line2D(
-            [0],
-            [0],
-            color=_mix(EVENT_NEUTRAL, BG, 0.45),
-            lw=2.2,
-            label="Average transition without a shot, by zone",
-        ),
-        Line2D(
-            [0],
-            [0],
-            color=TEXT,
-            lw=2,
-            marker="D",
-            markersize=5,
-            label="Created a chance (side's colour)",
-        ),
-        Line2D(
-            [0],
-            [0],
-            color=EVENT_HIGHLIGHT,
-            lw=2.5,
-            marker="*",
-            markersize=8,
-            label="Ended in a goal",
-        ),
-    ]
-    fig.legend(
-        handles=legend,
-        loc="lower center",
-        bbox_to_anchor=(0.5, 0.067),
-        ncol=3,
-        frameon=False,
-        labelcolor=TEXT,
-        fontsize=8,
-    )
-    fig.text(
-        0.055,
-        0.032,
-        "DEFINITION  Open-play regain/turnover that within 12s progresses ≥20m, reaches the final third/box, or produces a shot · restarts excluded.",
-        color=NEUTRAL,
-        fontsize=7.5,
-    )
-    fig.text(
-        0.945, 0.032, "ARROW = START → MOST ADVANCED POINT", ha="right", fontsize=7.5, color=NEUTRAL
-    )
+            kind = "goal" if path["goals"] else "shot" if path["shots"] else "none"
+            line(ax, start, end, team, kind, radius, 3 + n * 0.01 + (kind != "none"))
+            reach = radius * (1.25 if kind == "goal" else 1.0)
+            if kind != "none":
+                discs.append((*end, reach))
+            if kind == "goal":
+                named.append(((*end, reach), path["goal_by"]))
+        half = PITCH_WIDTH / 2
+        bounds = (-half + 0.6, 0.6, half - 0.6, PITCH_LENGTH + 0.6)
+        _name_marks(fig, ax, inch, named, discs, bounds, size=12.5, reach=12.0)
     return save(fig, "32_transition_outcomes.png")
 
 
@@ -4980,269 +5592,156 @@ def _game_state_durations(events):
 
 
 def game_state(events, team_metrics):
-    durations, match_seconds = _game_state_durations(events)
-    scenarios = [
-        {
-            "title": "SCORE LEVEL",
-            "subtitle": f"{HOME_NAME} level · {AWAY_NAME} level",
-            "duration_key": "drawing",
-            "home_state": "drawing",
-            "away_state": "drawing",
-            "color": NEUTRAL,
-        },
-        {
-            "title": f"{HOME_NAME.upper()} AHEAD",
-            "subtitle": f"{HOME_NAME} leading · {AWAY_NAME} trailing",
-            "duration_key": "home_ahead",
-            "home_state": "leading",
-            "away_state": "trailing",
-            "color": HOME,
-        },
-        {
-            "title": f"{AWAY_NAME.upper()} AHEAD",
-            "subtitle": f"{HOME_NAME} trailing · {AWAY_NAME} leading",
-            "duration_key": "away_ahead",
-            "home_state": "trailing",
-            "away_state": "leading",
-            "color": AWAY,
-        },
+    """What each side made while level, ahead and behind, and how long each lasted."""
+    rb = report_board
+    durations, _ = _game_state_durations(events)
+    level = "#8A8F98" if not base.IS_LIGHT_THEME else "#9AA3AD"
+    states = [
+        ("Level", "drawing", "drawing", "drawing", level),
+        (f"{HOME_NAME} ahead", "home_ahead", "leading", "trailing", _team_mark_color(HOME_ID)),
+        (f"{AWAY_NAME} ahead", "away_ahead", "trailing", "leading", _team_mark_color(AWAY_ID)),
     ]
+    minutes = {key: durations[key] / 60 for _, key, *_ in states}
+    longest = max(states, key=lambda s: minutes[s[1]])
+    spent = f"{minutes[longest[1]]:.0f} minutes"
+    title = (
+        f"Level for {spent}"
+        if longest[1] == "drawing"
+        else f"{longest[0].removesuffix(' ahead')} led for {spent}"
+    )
+    if durations[longest[1]] < 3:
+        title = "No match time on record"
+    never = [
+        f"{name.removesuffix(' ahead')} never led"
+        if key != "drawing"
+        else "The score was never level"
+        for name, key, *_ in states
+        if durations[key] < 3
+    ]
+    fig, y = rb.open_page(
+        "By the score",
+        title,
+        "What each side made while the match was level and while one of them was ahead.",
+        "Break: the ball won in open play and taken 20 metres forward, into the final third or to a shot within "
+        "12 seconds. An attack belongs to the score it began at; added time is included.",
+    )
+    y = _sides_key(
+        fig,
+        y - 0.006,
+        [(_team_mark_color(HOME_ID), HOME_NAME), (_team_mark_color(AWAY_ID), AWAY_NAME)],
+    )
+    for i, line in enumerate(never):
+        fig.text(rb.LEFT, y - 0.022 - 0.032 * i, line, color=rb.INK, fontsize=13, va="center")
+
+    active = [s for s in states if durations[s[1]] >= 3]
+    left, wide = 0.345, 0.625
+    rb.heading(fig, left, 0.942, "Minutes at each score")
+    x = left
+    for name, key, _, _, colour in active:
+        share = wide * durations[key] / max(sum(durations[s[1]] for s in active), 1)
+        fig.add_artist(
+            Rectangle(
+                (x, 0.872),
+                max(share - 0.002, 0.001),
+                0.042,
+                transform=fig.transFigure,
+                facecolor=colour,
+                edgecolor="none",
+            )
+        )
+        label = f"{minutes[key]:.0f}"
+        if rb.text_width(fig, label, fontsize=14, fontweight="bold") < share - 0.008:
+            fig.text(
+                x + share / 2,
+                0.892,
+                label,
+                color=text_on_fill(colour),
+                fontsize=14,
+                fontweight="bold",
+                ha="center",
+                va="center",
+            )
+        x += share
+
     specs = [
         ("Shots", "shots", "{:.0f}"),
         ("xG", "xG", "{:.2f}"),
-        ("Transitions", "transitions", "{:.0f}"),
-        ("Box entries", "box_entries", "{:.0f}"),
+        ("Breaks forward", "transitions", "{:.0f}"),
+        ("Times into the box", "box_entries", "{:.0f}"),
+        ("xG per 30 minutes", None, "{:.2f}"),
     ]
-    fig = plt.figure(figsize=(14, 9), facecolor=BG)
-    fig.text(
-        0.055,
-        0.95,
-        "Game-State Output by Match Situation",
-        fontsize=23,
-        fontweight="bold",
-        color=TEXT,
-    )
-    fig.text(
-        0.055,
-        0.908,
-        "Each card is one shared scoreboard situation · values are totals from possessions starting in that situation",
-        fontsize=10.5,
-        color=MUTED,
-    )
-    fig.add_artist(
-        Line2D([0.055, 0.945], [0.872, 0.872], transform=fig.transFigure, color=GRID, lw=1)
-    )
-
-    timeline = fig.add_axes([0.075, 0.775, 0.85, 0.065])
-    timeline.set_xlim(0, max(match_seconds, 1))
-    timeline.set_ylim(0, 1)
-    timeline.axis("off")
-    left = 0.0
-    for scenario in scenarios:
-        duration = durations[scenario["duration_key"]]
-        if duration > 0:
-            timeline.barh(
-                0.56,
-                duration,
-                left=left,
-                height=0.36,
-                color=scenario["color"],
-                alpha=0.82,
-                edgecolor=BG,
-                linewidth=1.0,
+    table = {}
+    for name, key, home_state, away_state, _ in active:
+        for label, metric, _fmt in specs:
+            pair = [
+                base.metric_lookup(team_metrics, side, f"game_state_{state}_{metric or 'xG'}")
+                for side, state in (("home", home_state), ("away", away_state))
+            ]
+            if metric is None:
+                # Under five minutes the rate says more about the clock than the football.
+                pair = [v * 30 / minutes[key] for v in pair] if round(minutes[key]) >= 5 else None
+            table[name, label] = pair
+    gap = 0.035
+    each = (wide - gap * (len(active) - 1)) / max(len(active), 1)
+    each = min(each, 0.40)
+    for k, (name, key, *_, colour) in enumerate(active):
+        x0 = left + k * (each + gap)
+        size = rb.fit(fig, name, 17, each * 0.72, fontweight="bold")
+        fig.text(x0, 0.808, name, color=rb.INK, fontsize=size, fontweight="bold", va="center")
+        fig.text(
+            x0 + each,
+            0.808,
+            f"{minutes[key]:.0f} min",
+            color=rb.SOFT,
+            fontsize=13,
+            ha="right",
+            va="center",
+        )
+        fig.add_artist(
+            Rectangle((x0, 0.778), each, 0.004, transform=fig.transFigure, facecolor=colour, lw=0)
+        )
+        ax = rb.inches(fig, [x0, 0.060, each, 0.700])
+        span, step = each * rb.SIZE[0], 0.700 * rb.SIZE[1] / len(specs)
+        room = span / 2 - 0.62
+        for i, (label, _metric, fmt) in enumerate(specs):
+            top, pair = i * step, table[name, label]
+            ax.text(
+                span / 2, top + 0.30, label, color=rb.SOFT, fontsize=13, ha="center", va="center"
             )
-            if duration / max(match_seconds, 1) > 0.10:
-                timeline.text(
-                    left + duration / 2,
-                    0.56,
-                    scenario["title"],
-                    color=TEXT,
-                    fontsize=7.5,
-                    fontweight="bold",
+            if pair is None:
+                ax.text(
+                    span / 2,
+                    top + 0.72,
+                    "too short to say",
+                    color=rb.DIM,
+                    fontsize=12,
                     ha="center",
                     va="center",
                 )
-        left += duration
-    timeline.text(0, 0.03, "MATCH TIME SHARE", color=MUTED, fontsize=6.8, ha="left")
-    timeline.text(
-        max(match_seconds, 1),
-        0.03,
-        f"TOTAL · {match_seconds / 60:.1f} min",
-        color=MUTED,
-        fontsize=6.8,
-        ha="right",
-    )
-    legend_x = [0.15, 0.42, 0.70]
-    for x, scenario in zip(legend_x, scenarios):
-        minutes = durations[scenario["duration_key"]] / 60
-        fig.add_artist(
-            Rectangle(
-                (x, 0.735),
-                0.014,
-                0.014,
-                transform=fig.transFigure,
-                facecolor=scenario["color"],
-                edgecolor=TEXT,
-                lw=0.45,
-                alpha=0.9,
-            )
-        )
-        fig.text(
-            x + 0.020,
-            0.742,
-            # Not .title(): it turned "PSG AHEAD" into "Psg Ahead".
-            f"{scenario['title'].capitalize().replace(HOME_NAME.upper().capitalize(), HOME_NAME).replace(AWAY_NAME.upper().capitalize(), AWAY_NAME)} · {minutes:.0f} min",
-            color=TEXT,
-            fontsize=8,
-            va="center",
-        )
-
-    active_scenarios = [
-        scenario for scenario in scenarios if durations[scenario["duration_key"]] >= 3.0
-    ]
-    inactive_scenarios = [
-        scenario for scenario in scenarios if durations[scenario["duration_key"]] < 3.0
-    ]
-    if len(active_scenarios) == 3:
-        card_positions = [
-            [0.055, 0.16, 0.285, 0.535],
-            [0.3575, 0.16, 0.285, 0.535],
-            [0.66, 0.16, 0.285, 0.535],
-        ]
-    elif len(active_scenarios) == 2:
-        card_positions = [[0.06, 0.16, 0.415, 0.535], [0.525, 0.16, 0.415, 0.535]]
-    else:
-        card_positions = [[0.20, 0.16, 0.60, 0.535]]
-    if inactive_scenarios:
-        inactive_labels = {
-            f"{HOME_NAME.upper()} AHEAD": f"{HOME_NAME} never led",
-            f"{AWAY_NAME.upper()} AHEAD": f"{AWAY_NAME} never led",
-            "SCORE LEVEL": "The score was never level",
-        }
-        note = " · ".join(inactive_labels[scenario["title"]] for scenario in inactive_scenarios)
-        fig.text(
-            0.50,
-            0.705,
-            f"NOT PLAYED · {note}",
-            color=FOCUS,
-            fontsize=8.2,
-            fontweight="bold",
-            ha="center",
-            bbox=dict(boxstyle="round,pad=0.38", fc=PANEL, ec=GRID, lw=0.7),
-        )
-    for rect, scenario in zip(card_positions, active_scenarios):
-        ax = fig.add_axes(rect)
-        ax.set_facecolor(PANEL)
-        ax.set_xlim(0, 1)
-        ax.set_ylim(0, 1)
-        ax.set_xticks([])
-        ax.set_yticks([])
-        for spine in ax.spines.values():
-            spine.set_color(scenario["color"])
-            spine.set_linewidth(1.2)
-        duration_minutes = durations[scenario["duration_key"]] / 60
-        ax.text(0.06, 0.93, scenario["title"], color=TEXT, fontsize=12, fontweight="bold", va="top")
-        ax.text(0.06, 0.865, scenario["subtitle"], color=MUTED, fontsize=7.4, va="top")
-        ax.text(
-            0.94,
-            0.93,
-            f"{duration_minutes:.1f} min",
-            color=TEXT,
-            fontsize=9,
-            fontweight="bold",
-            ha="right",
-            va="top",
-        )
-        ax.plot([0.06, 0.94], [0.81, 0.81], color=GRID, lw=0.8)
-        ax.text(
-            0.57, 0.755, HOME_NAME.upper(), color=HOME, fontsize=7.5, fontweight="bold", ha="center"
-        )
-        ax.text(
-            0.84, 0.755, AWAY_NAME.upper(), color=AWAY, fontsize=7.5, fontweight="bold", ha="center"
-        )
-        # The rate belongs on this card, not on a page of its own. It used to
-        # live in a second chart that repeated these same three states with a
-        # different denominator, so a reader comparing "Chelsea ahead" totals
-        # with "Chelsea ahead" rates had to hold two pages open. Twelve minutes
-        # level and ninety-four ahead cannot be read from totals alone.
-        for idx, (label, key, fmt) in enumerate(specs):
-            y = 0.66 - idx * 0.115
-            home_value = base.metric_lookup(
-                team_metrics, "home", f"game_state_{scenario['home_state']}_{key}"
-            )
-            away_value = base.metric_lookup(
-                team_metrics, "away", f"game_state_{scenario['away_state']}_{key}"
-            )
-            ax.text(0.07, y, label, color=TEXT, fontsize=8.5, va="center")
-            ax.text(
-                0.57,
-                y,
-                fmt.format(home_value),
-                color=TEXT,
-                fontsize=12,
-                fontweight="bold",
-                ha="center",
-                va="center",
-            )
-            ax.text(
-                0.84,
-                y,
-                fmt.format(away_value),
-                color=TEXT,
-                fontsize=12,
-                fontweight="bold",
-                ha="center",
-                va="center",
-            )
-            ax.plot([0.07, 0.93], [y - 0.055, y - 0.055], color=GRID, lw=0.55, alpha=0.75)
-            if key == "xG":
-                home_xg, away_xg = home_value, away_value
-        rate_y = 0.66 - len(specs) * 0.115
-        ax.text(0.07, rate_y, "xG / 30 min", color=TEXT, fontsize=8.5, va="center", style="italic")
-        for x, value in [(0.57, home_xg), (0.84, away_xg)]:
-            # Below five minutes the ratio says more about the clock than the
-            # football, which is the rule the separate chart already used.
-            text = f"{value * 30 / duration_minutes:.2f}" if duration_minutes >= 5 else "—"
-            ax.text(
-                x,
-                rate_y,
-                text,
-                color=MUTED,
-                fontsize=11,
-                fontweight="bold",
-                ha="center",
-                va="center",
-            )
-        ax.text(
-            0.07,
-            0.075,
-            "Rows above are totals; the italic row is the rate over this state's minutes.",
-            color=NEUTRAL,
-            fontsize=6.7,
-        )
-
-    fig.text(
-        0.055,
-        0.095,
-        f"HOW TO READ  {HOME_NAME} ahead pairs {HOME_NAME}'s leading output with {AWAY_NAME}'s trailing output; {AWAY_NAME} ahead does the reverse.",
-        color=MUTED,
-        fontsize=8.2,
-    )
-    fig.text(
-        0.055,
-        0.066,
-        "Game state is assigned at possession start · minutes are counted per half, added time included.",
-        color=NEUTRAL,
-        fontsize=7.5,
-    )
-    fig.text(
-        0.945,
-        0.035,
-        f"{HOME_NAME.upper()} · {AWAY_NAME.upper()} · REAL MATCH DATA",
-        ha="right",
-        fontsize=7.5,
-        color=NEUTRAL,
-    )
+                continue
+            most = max((max(table[s[0], label] or [0]) for s in active), default=0) or 1
+            for value, team, way in zip(pair, (HOME_ID, AWAY_ID), (-1, 1)):
+                long = room * value / most
+                ax.add_patch(
+                    Rectangle(
+                        (span / 2 + min(0, way * long), top + 0.53),
+                        long,
+                        0.36,
+                        color=_team_mark_color(team),
+                        lw=0,
+                    )
+                )
+                ax.text(
+                    span / 2 + way * (long + 0.08),
+                    top + 0.71,
+                    fmt.format(value),
+                    color=rb.INK if value == max(pair) else rb.SOFT,
+                    fontsize=14,
+                    fontweight="bold",
+                    ha="left" if way > 0 else "right",
+                    va="center",
+                )
+            ax.plot([span / 2] * 2, [top + 0.49, top + 0.93], color=rb.INK, lw=1.4, zorder=5)
     return save(fig, "33_game_state_splits.png")
 
 
@@ -5372,346 +5871,243 @@ def _momentum_spells(grid, signal, last, floor=8.0):
 def momentum(events):
     """Who was on top, minute to minute, and the spells the match divided into.
 
-    Three changes from the board this replaces, and the last two matter more
-    than the first.
+    The window slides rather than binning, so the page is a shape and not a row of
+    blocks whose edges were decided by the clock. It reads threat rather than shots: a
+    side can pin the other in its own box for ten minutes and not get a shot away. Each
+    side keeps its own area, because ten minutes in which nothing happened and ten in
+    which both traded chances both come out near zero once one is taken from the other.
 
-    The window slides rather than binning, so the page is a shape rather than a
-    row of blocks whose edges were decided by the clock.
-
-    It reads threat rather than shots. A side can pin the other in its own box
-    for ten minutes and not get a shot away; the old page drew that spell as an
-    empty bar, because a shot was the only thing it counted.
-
-    Each side keeps its own area rather than being differenced away. Ten
-    minutes in which nothing happened and ten in which both sides traded
-    chances both come out near zero once you subtract one from the other, and
-    the old page drew them identically.
-
-    The band underneath names the passages and prices them in chances. Each
-    block is split by the share of threat inside it, so a fixture one side
-    controlled throughout does not print the same sentence four times, and a
-    close match -- which a solid fill could not tell from a rout -- reads as
-    slivers either side of the middle.
+    The strip underneath names the passages and prices them in chances, each split by
+    the share of threat inside it.
     """
-    elapsed = elapsed_match_seconds(events) / 60.0
-    order = event_period_order(events)
-    raw_min = pd.to_numeric(events.get("minute"), errors="coerce").fillna(0.0) + (
-        pd.to_numeric(events.get("second", 0.0), errors="coerce").fillna(0.0).clip(0.0, 59.999)
-        / 60.0
-    )
-    if order.eq(2).any():
-        p2_mask = order.eq(2)
-        p2_shift = float((elapsed[p2_mask] - raw_min[p2_mask]).min())
-        ht_x = 45.0 + p2_shift
-    elif "period_code" in events.columns and order.eq(1).any():
-        p2_shift = max(0.0, float(elapsed[order.eq(1)].max()) - 45.0)
-        ht_x = 45.0 + p2_shift
-    else:
-        p2_shift = 0.0
-        ht_x = 45.0
-    work = events.assign(elapsed_min=elapsed, _period_ord=order)
+    rb = report_board
+    # A shootout is not play: its kicks stretched the clock past the final whistle.
+    events = events[
+        ~as_bool(events.get("is_penalty_shootout", pd.Series(False, index=events.index)))
+    ].reset_index(drop=True)
+    elapsed, order, half_time, ahead_by = _match_clock(events)
 
+    def match_minute(at, opening=False) -> int:
+        # A spell that opens on a restart takes the new period's clock; one that closes on it, the old.
+        begun = [s for start, s in ahead_by.values() if at > start or (opening and at == start)]
+        return int(round(at - (begun[-1] if begun else 0.0)))
+
+    work = events.assign(elapsed_min=elapsed, _period_ord=order)
     threat = pd.to_numeric(work.get("xT"), errors="coerce").fillna(0.0)
     grid, home, away, last = _momentum_rolling(events, "xT", threat > 0)
-    if not len(grid) or float(np.max(home) + np.max(away)) <= 0:
-        fig, ax = base.page("Match Momentum", "No recorded movement to measure")
-        base.clean_ax(ax)
-        ax.text(0.5, 0.5, "No recorded movement", color=MUTED, ha="center", va="center")
+    colours = {HOME_ID: _team_mark_color(HOME_ID), AWAY_ID: _team_mark_color(AWAY_ID)}
+    made = {team: float(threat[(threat > 0) & work["team_id"].eq(team)].sum()) for team in colours}
+    both = sum(made.values())
+    ahead = max(made, key=made.get)
+    share_ahead = round(100 * made[ahead] / both) if both else 0
+    if not both:
+        title = "No danger on record"
+    elif share_ahead == 50:
+        title = "The danger was shared evenly"
+    else:
+        title = f"{TEAM_NAME[ahead]} made {share_ahead}% of the danger"
+    fig, y = rb.open_page(
+        "Momentum",
+        title,
+        "How much danger each side was making, minute by minute. The bigger the shape, the more danger.",
+        "Danger (xT): how much completed passes raised the chance of a goal, over a rolling eight minutes; the spells are cut from sixteen.",
+    )
+    y = _sides_key(
+        fig,
+        y - 0.006,
+        [
+            (colours[HOME_ID], f"{HOME_NAME}, above the line"),
+            (colours[AWAY_ID], f"{AWAY_NAME}, below the line"),
+        ],
+    )
+    key = rb.inches(fig, [rb.LEFT, y - 0.092, 0.27, 0.088])
+    rb.disc(key, 0.10, 0.20, 0.09, rb.SOFT, rb.INK, 2.0)
+    key.text(0.384, 0.20, "Goal", color=rb.SOFT, fontsize=12.5, va="center")
+    for x, marker in ((0.05, "v"), (0.17, "^")):
+        key.scatter([x], [0.60], marker=marker, s=46, color=rb.SOFT, lw=0)
+    key.text(0.384, 0.60, "Substitution", color=rb.SOFT, fontsize=12.5, va="center")
+    if not len(grid) or not both:
+        fig.text(0.65, 0.5, "No recorded movement", color=rb.SOFT, fontsize=16, ha="center")
         return save(fig, "35_match_momentum.png")
 
-    # The spells come off a wider window than the area above them: the area is
-    # meant to move with play, and a lead that flips every ninety seconds is
-    # not a passage of play.
+    # ── the shape. Units are tenths of an inch, so marks stay round ─────────
+    rect = [0.340, 0.330, 0.640, 0.620]
+    wide, tall = rect[2] * rb.SIZE[0] * 10, rect[3] * rb.SIZE[1] * 10
+    ax = fig.add_axes(rect)
+    ax.set_xlim(0, wide)
+    ax.set_ylim(-tall / 2, tall / 2)
+    ax.axis("off")
+    room = tall / 2 - 6.0
+    top = max(float(home.max()), float(away.max()), 1e-6)
+
+    def across(minute):
+        return np.asarray(minute, dtype=float) / last * wide
+
+    xs, up, down = across(grid), home / top * room, -away / top * room
+    for heights, team in ((up, HOME_ID), (down, AWAY_ID)):
+        ax.fill_between(xs, 0, heights, color=colours[team], lw=0, zorder=3)
+    ax.plot([0, wide], [0, 0], color=rb.PAGE, lw=2.4, zorder=4)
+    if half_time < last:
+        ht = float(across(half_time))
+        ax.plot([ht] * 2, [-tall / 2, tall / 2], color=rb.SOFT, lw=1.2, ls=(0, (4, 4)))
+        ax.text(
+            ht - 0.7,
+            tall / 2 - 0.2,
+            "HT",
+            color=rb.SOFT,
+            fontsize=12,
+            ha="right",
+            va="top",
+        )
+
+    is_goal = as_bool(work.get("is_goal", pd.Series(False, index=work.index)))
+    own = as_bool(work.get("is_own_goal", pd.Series(False, index=work.index)))
+    goals = work[is_goal].dropna(subset=["minute", "elapsed_min"])
+    discs, named, taken = [], [], []
+    for row in goals.itertuples():
+        side = row.team_id
+        gift = bool(own.loc[row.Index])
+        if gift:
+            side = AWAY_ID if side == HOME_ID else HOME_ID
+        x = float(across(row.elapsed_min))
+        y_ = float(np.interp(x, xs, up if side == HOME_ID else down))
+        rb.disc(ax, x, y_, 0.95, colours[side], rb.INK, 2.4, zorder=7)
+        discs.append((x, y_, 0.95))
+        text = _name_at(row.player, row.minute) + (" (own goal)" if gift else "")
+        named.append((side, ((x, y_, 0.95), text)))
+    # A name keeps off the coloured shapes: points inside them count as circles of no size.
+    for heights in (up, down):
+        for x, h in list(zip(xs, heights))[::3]:
+            discs += [(x, v, 0.0) for v in np.arange(0, h, 1.2 if h > 0 else -1.2)] + [(x, h, 0.0)]
+
+    # Sendings-off and substitutions on the same clock: a surge after a red card or a
+    # double change is the first thing a reader asks about.
+    kinds = work.get("type", pd.Series("", index=work.index)).astype(str)
+    marks = work.get("qualifier_names", pd.Series("", index=work.index)).astype(str)
+    subs = work[kinds.eq("SubstitutionOn")].dropna(subset=["minute", "elapsed_min"])
+    for (_, _, team), group in subs.groupby(["_period_ord", "minute", "team_id"]):
+        sign = 1 if team == HOME_ID else -1
+        x, y_ = float(across(group["elapsed_min"].iloc[0])), sign * (tall / 2 - 1.2)
+        ax.scatter(
+            [x],
+            [y_],
+            marker="v" if sign > 0 else "^",
+            s=60,
+            color=colours.get(team),
+            lw=0,
+            zorder=8,
+        )
+        taken.append((x - 1.2, y_ - 1.2, x + 1.2, y_ + 1.2))
+        if len(group) > 1:
+            ax.text(
+                x + 1.1,
+                y_,
+                f"×{len(group)}",
+                color=rb.SOFT,
+                fontsize=11,
+                va="center",
+                zorder=8,
+            )
+            taken.append((x, y_ - 1.2, x + 4.0, y_ + 1.2))
+    reds = work[
+        kinds.eq("Card")
+        & (marks.str.contains("SecondYellow") | marks.str.contains(r"['\"]Red['\"]", regex=True))
+    ].dropna(subset=["elapsed_min"])
+    for row in reds.itertuples():
+        x, sign = float(across(row.elapsed_min)), 1 if row.team_id == HOME_ID else -1
+        ax.plot(
+            [x, x],
+            [0, sign * tall / 2],
+            color="#EF4444",
+            lw=1.8,
+            ls=(0, (4, 3)),
+            zorder=6,
+        )
+        text = f"{_name_at(row.player, None) or 'Player'} sent off"
+        long = rb.text_width(fig, text, fontsize=12, fontweight="bold") * rb.SIZE[0] * 10
+        left_of = x + 0.8 + long > wide
+        y_ = sign * (tall / 2 - 4.0)
+        ax.text(
+            x - 0.8 if left_of else x + 0.8,
+            y_,
+            text,
+            color=rb.INK,
+            fontsize=12,
+            fontweight="bold",
+            ha="right" if left_of else "left",
+            va="center",
+            zorder=9,
+            path_effects=rb.halo(3.5),
+        )
+        x0 = x - 0.8 - long if left_of else x + 0.8
+        taken.append((x0, y_ - 1.1, x0 + long, y_ + 1.1))
+    if half_time < last:
+        taken.append((ht - 3.6, tall / 2 - 2.2, ht, tall / 2))
+    # Each name stays on its own side of the line.
+    for team, low, high in (
+        (HOME_ID, 0.4, tall / 2 - 0.2),
+        (AWAY_ID, -tall / 2 + 0.2, -0.4),
+    ):
+        mine = [item for side, item in named if side == team]
+        _name_marks(fig, ax, 0.1, mine, discs, (0.2, low, wide - 0.2, high), taken, 13, 20.0)
+
+    _clock_axis(fig, rect[0], 0.290, rect[2], last, ahead_by)
+
+    # ── spells, cut from a wider window: a lead that flips every ninety seconds
+    # is not a passage of play ──────────────────────────────────────────────
     _, slow_home, slow_away, _ = _momentum_rolling(events, "xT", threat > 0, window=16.0)
     pair = slow_home + slow_away
     share = np.divide(slow_home, pair, out=np.full_like(slow_home, 0.5), where=pair > 0)
     runs = _momentum_spells(grid, share - float(share.mean()), last)
-
-    is_shot = work.get("is_shot", pd.Series(False, index=work.index))
-    is_own = (
-        work.get("is_own_goal", pd.Series(False, index=work.index))
-        .astype(str)
-        .str.lower()
-        .isin(("true", "1"))
-    )
-    is_pso = (
-        work.get("is_penalty_shootout", pd.Series(False, index=work.index))
-        .astype(str)
-        .str.lower()
-        .isin(("true", "1"))
-    )
-    shots = work[is_shot.astype(str).str.lower().isin(("true", "1")) & ~is_own & ~is_pso].copy()
-    shots["minute"] = pd.to_numeric(shots.get("minute"), errors="coerce")
-    shots["xG"] = pd.to_numeric(shots.get("xG"), errors="coerce").fillna(0.0)
-
-    is_goal = work.get("is_goal", pd.Series(False, index=work.index))
-    goals = work[is_goal.astype(str).str.lower().isin(("true", "1")) & ~is_pso].copy()
-    goals["minute"] = pd.to_numeric(goals.get("minute"), errors="coerce")
-    goals = goals.dropna(subset=["minute", "elapsed_min"])
-
-    home_colour = _team_mark_color(HOME_ID)
-    away_colour = _team_mark_color(AWAY_ID)
-
-    fig = plt.figure(figsize=(14, 8.6), facecolor=BG)
-    base.amoled_header(
-        fig,
-        "Match Momentum",
-        "Threat built in a rolling eight minutes, and the spells the match divided into",
-    )
+    shots = work[as_bool(work.get("is_shot", pd.Series(False, index=work.index))) & ~own]
+    xg = pd.to_numeric(shots.get("xG"), errors="coerce").fillna(0.0)
+    rb.heading(fig, rect[0], 0.222, "The match in spells")
     fig.text(
-        0.945,
-        0.035,
-        "FULL VISUAL REDESIGN · REAL MATCH DATA",
+        rect[0] + rect[2],
+        0.222,
+        "each block is split by who made the danger; under it, the xG of both sides",
+        color=rb.SOFT,
+        fontsize=11.5,
         ha="right",
-        fontsize=8,
-        color=NEUTRAL,
+        va="center",
     )
-
-    ax = fig.add_axes([0.075, 0.335, 0.875, 0.435])
-    band = fig.add_axes([0.075, 0.150, 0.875, 0.075])
-    for panel in (ax, band):
-        base.clean_ax(panel)
-        panel.set_xlim(0, last)
-        panel.patch.set_alpha(0)
-
-    top = max(float(home.max()), float(away.max()), 0.05) * 1.18
-    ax.set_ylim(-top, top)
-    ax.fill_between(grid, 0, home, color=home_colour, alpha=0.85, lw=0, zorder=3)
-    ax.fill_between(grid, 0, -away, color=away_colour, alpha=0.85, lw=0, zorder=3)
-    ax.plot(grid, home, color=home_colour, lw=1.2, zorder=4)
-    ax.plot(grid, -away, color=away_colour, lw=1.2, zorder=4)
-    ax.axhline(0, color=TEXT, lw=1.2, alpha=0.75, zorder=5)
-    ax.axvline(ht_x, color=MUTED, lw=0.9, ls=(0, (3, 4)), zorder=2)
-    ax.text(ht_x + 0.5, top * 0.95, "HT", color=MUTED, fontsize=7.5, va="top")
-    ax.grid(axis="y", color=GRID, lw=0.7, alpha=0.55, zorder=0)
-    # Round steps, not the limit split in four: the axis read 4.1 / 2.0 / 0.0.
-    step = 0.5 if top <= 2.5 else (1.0 if top <= 6 else 2.0)
-    reach = np.floor(top / step) * step
-    marks = np.arange(-reach, reach + step / 2, step)
-    ax.set_yticks(marks)
-    ax.set_yticklabels([f"{abs(v):.1f}" for v in marks])
-    ax.set_xticks([])
-    ax.tick_params(labelsize=8)
-    ax.set_ylabel("xT built in the window", fontsize=8.5, color=MUTED)
-    # Team names in the right-hand corners: on the left they sat on the
-    # labels of early goals.
-    ax.text(
-        0.996,
-        0.97,
-        HOME_NAME.upper(),
-        transform=ax.transAxes,
-        color=home_colour,
-        fontsize=9.5,
-        fontweight="bold",
-        va="top",
-        ha="right",
-    )
-    ax.text(
-        0.996,
-        0.03,
-        AWAY_NAME.upper(),
-        transform=ax.transAxes,
-        color=away_colour,
-        fontsize=9.5,
-        fontweight="bold",
-        va="bottom",
-        ha="right",
-    )
-
-    for row in goals.itertuples():
-        colour = home_colour if row.team_id == HOME_ID else away_colour
-        gx = float(row.elapsed_min)
-        y = float(np.interp(gx, grid, home if row.team_id == HOME_ID else -away))
-        ax.scatter([gx], [y], s=95, marker="o", color=colour, edgecolor=BG, lw=1.8, zorder=7)
-        # An early goal's label, centred on its dot, sat on the team names
-        # printed in the corners: push those to the right of the dot.
-        early = gx < 12
-        ax.annotate(
-            f"{_surname(str(row.player))} {int(row.minute)}'",
-            (gx, y),
-            textcoords="offset points",
-            xytext=(10 if early else 0, 15 if y >= 0 else -21),
-            ha="left" if early else "center",
-            color=TEXT,
-            fontsize=8.5,
-            fontweight="bold",
-            zorder=9,
-        )
-
-    # Sendings-off and substitutions on the same clock: a surge after a red
-    # card or a double change is the first thing a reader asks about, and the
-    # curve gave no way to see either.
-    kinds = work.get("type", pd.Series("", index=work.index)).astype(str)
-    q = work.get("qualifier_names", pd.Series("", index=work.index)).astype(str)
-    reds = work[
-        kinds.eq("Card")
-        & (q.str.contains("SecondYellow") | q.str.contains(r"['\"]Red['\"]", regex=True))
-    ].dropna(subset=["elapsed_min"])
-    for row in reds.itertuples():
-        minute = float(row.elapsed_min)
-        home_side = row.team_id == HOME_ID
-        ax.axvline(minute, color="#EF4444", lw=1.3, ls=(0, (4, 3)), alpha=0.9, zorder=6)
-        ax.text(
-            minute + 0.6,
-            top * (0.80 if home_side else -0.80),
-            f"{_surname(str(row.player))} sent off",
-            color="#EF4444",
-            fontsize=8,
-            fontweight="bold",
-            va="center",
-            zorder=9,
-        )
-    subs = work[kinds.eq("SubstitutionOn")].copy()
-    subs["minute"] = pd.to_numeric(subs.get("minute"), errors="coerce")
-    subs = subs.dropna(subset=["minute", "elapsed_min"])
-    for (_period, _minute), cluster in subs.groupby(["_period_ord", "minute"]):
-        sx = float(cluster["elapsed_min"].iloc[0])
-        for tid, part in cluster.groupby("team_id"):
-            home_side = tid == HOME_ID
-            ax.scatter(
-                [sx],
-                [top * (0.97 if home_side else -0.97)],
-                marker="v" if home_side else "^",
-                s=34,
-                color=home_colour if home_side else away_colour,
-                edgecolor=BG,
-                lw=0.6,
-                zorder=8,
-            )
-            if len(part) > 1:
-                ax.text(
-                    sx + 0.7,
-                    top * (0.97 if home_side else -0.97),
-                    f"×{len(part)}",
-                    color=MUTED,
-                    fontsize=7,
-                    va="center",
-                    zorder=8,
-                )
-    ax.text(
-        # Above the plot: the away team's name sits at (0.996, 0.03) and this
-        # key used the same anchor, so the two overprinted on every match.
-        0.996,
-        1.02,
-        "▼▲ substitutions   ┆ red card",
-        transform=ax.transAxes,
-        ha="right",
-        color=MUTED,
-        fontsize=7.5,
-        va="bottom",
-    )
-
+    band = fig.add_axes([rect[0], 0.060, rect[2], 0.140])
+    band.set_xlim(0, last)
     band.set_ylim(0, 1)
-    band.set_yticks([])
-    narrow_side = 1
-    # Mixed with the page rather than see-through: the figures sit on these, so
-    # their ink has to be chosen for the colour that is really drawn, and the
-    # home slice must not let the away colour underneath show through.
-    home_fill, away_fill = (
-        mcolors.to_hex(_mix(colour, BG, 0.12)) for colour in (home_colour, away_colour)
-    )
+    band.axis("off")
     for lo, hi, _sign in runs:
         window = (grid >= lo) & (grid < hi)
-        home_threat = float(slow_home[window].sum()) if window.any() else 0.0
-        away_threat = float(slow_away[window].sum()) if window.any() else 0.0
-        both = home_threat + away_threat
-        held = home_threat / both if both else 0.5
-        segment = shots[(shots["elapsed_min"] >= lo) & (shots["elapsed_min"] < hi)]
-        home_xg = float(segment.loc[segment["team_id"].eq(HOME_ID), "xG"].sum())
-        away_xg = float(segment.loc[segment["team_id"].eq(AWAY_ID), "xG"].sum())
-
-        band.add_patch(Rectangle((lo, 0.0), hi - lo, 1.0, facecolor=away_fill, lw=0, zorder=3))
+        parts = float(slow_home[window].sum()), float(slow_away[window].sum())
+        held = parts[0] / sum(parts) if sum(parts) else 0.5
+        inside = shots["elapsed_min"].between(lo, hi, inclusive="left" if hi < last else "both")
+        worth = [float(xg[inside & shots["team_id"].eq(team)].sum()) for team in colours]
+        block = max(hi - lo - 0.25, 0.01)
+        band.add_patch(Rectangle((lo, 0.62), block * held, 0.38, color=colours[HOME_ID], lw=0))
         band.add_patch(
-            Rectangle((lo, 0.0), (hi - lo) * held, 1.0, facecolor=home_fill, lw=0, zorder=4)
+            Rectangle(
+                (lo + block * held, 0.62),
+                block * (1 - held),
+                0.38,
+                color=colours[AWAY_ID],
+                lw=0,
+            )
         )
-        band.plot([hi, hi], [0, 1], color=BG, lw=1.4, zorder=6)
-
-        lo_lbl = int(round(lo - p2_shift)) if lo > ht_x else int(round(lo))
-        hi_lbl = int(round(hi - p2_shift)) if hi > ht_x else int(round(hi))
-        span = f"{lo_lbl}–{hi_lbl}'"
-        split = f"{100 * held:.0f} / {100 * (1 - held):.0f}"
-        figures = f"{home_xg:.2f} – {away_xg:.2f} xG"
-        if (hi - lo) >= 11.0:
-            # On the wider of the two slices, so the boundary between them
-            # never runs through the middle of the label.
-            anchor = lo + (hi - lo) * (held / 2 if held >= 0.5 else (1 + held) / 2)
-            fill = home_fill if held >= 0.5 else away_fill
+        ends = [match_minute(lo, opening=True), match_minute(hi)]
+        cell = block / last * rect[2]
+        for text, at, size, ink, weight in (
+            (f"{ends[0]}–{ends[1]}′", 0.40, 12.5, rb.INK, "bold"),
+            (f"{worth[0]:.2f} – {worth[1]:.2f}", 0.12, 11.5, rb.SOFT, "normal"),
+        ):
             band.text(
-                anchor,
-                0.66,
-                f"{span}   {split}",
+                lo + block / 2,
+                at,
+                text,
+                color=ink,
+                fontsize=rb.fit(fig, text, size, cell, fontweight=weight),
+                fontweight=weight,
                 ha="center",
                 va="center",
-                color=text_on_fill(fill),
-                fontsize=9,
-                fontweight="bold",
-                zorder=7,
             )
-            band.text(
-                anchor,
-                0.30,
-                figures,
-                ha="center",
-                va="center",
-                color=text_on_fill(fill),
-                fontsize=8,
-                zorder=7,
-            )
-        else:
-            # Too narrow for two lines. It goes under the band on alternating
-            # rows, so two short spells side by side cannot collide.
-            narrow_side *= -1
-            y = -0.55 if narrow_side < 0 else -1.35
-            mid = (lo + hi) / 2.0
-            band.plot(
-                [mid, mid],
-                [-0.08, y + 0.30],
-                color=MUTED,
-                lw=0.9,
-                alpha=0.8,
-                clip_on=False,
-                zorder=4,
-            )
-            band.text(
-                mid,
-                y,
-                f"{span}  {split}\n{figures}",
-                ha="center",
-                va="top",
-                color=MUTED,
-                fontsize=7.6,
-                linespacing=1.5,
-                clip_on=False,
-                zorder=6,
-            )
-
-    band.text(
-        0.0,
-        1.42,
-        "SPELLS",
-        transform=band.transAxes,
-        color=MUTED,
-        fontsize=7.5,
-        fontweight="bold",
-        va="center",
-    )
-    band.text(
-        1.0,
-        1.42,
-        "each block is split by the share of threat inside it · the pair beneath is the xG it produced",
-        transform=band.transAxes,
-        color=MUTED,
-        fontsize=7.5,
-        va="center",
-        ha="right",
-    )
-    tick_pairs = [(float(t), str(t)) for t in (0, 15, 30, 45) if t <= last] + [
-        (t + p2_shift, str(t)) for t in (60, 75, 90) if t + p2_shift <= last
-    ]
-    band.set_xticks([pos for pos, _ in tick_pairs])
-    band.set_xticklabels([lbl for _, lbl in tick_pairs], fontsize=8)
-    band.tick_params(colors=MUTED, labelsize=8, pad=44)
-    band.set_xlabel("Match minute", fontsize=9, color=MUTED, labelpad=16)
     return save(fig, "35_match_momentum.png")
 
 
@@ -5719,232 +6115,156 @@ NOTE_STRUCK_AS_DESERVED = "struck as well as" + chr(10) + "the chance was worth"
 
 
 def finishing_quality(events):
-    """Chance quality, striking quality and what actually went in.
+    """What the chances were worth, what the strikes were worth, and what went in.
 
-    The package priced every chance before the shot and counted what went in,
-    and had nothing in between. Those two numbers cannot separate a side that
-    finished well from one that was handed better chances: 3.11 xG and four
-    goals is the same line whether the shots were placed in the corners or
-    scuffed past a keeper who should have saved them.
-
-    Post-shot xG is the missing middle. It re-prices an attempt once the
-    placement is known, so the step from xG to post-shot xG is how well the
-    ball was struck and the step from post-shot xG to goals is what the
-    goalkeepers and the woodwork did with it.
-
-    Off-target attempts have no placement to price, so they carry a post-shot
-    value of zero and the first stage counts every attempt while the second
-    counts only the twelve that reached the frame. That is the point of the
-    panel, not a gap in it: a side that misses the target has already spent
-    the chance.
+    Post-shot xG prices an attempt again once its placement is known, so the step from xG to
+    it is how well the ball was struck, and the step from it to goals is what the keepers did.
+    An attempt off target has no placement to price and is worth nothing there: a side that
+    misses the target has already spent the chance.
     """
-
+    rb = report_board
     shots = events[as_bool(events.get("is_shot"))].copy()
-    shots = shots[~as_bool(shots.get("is_penalty_shootout", pd.Series(False, index=shots.index)))]
-    own_goal = as_bool(shots.get("is_own_goal", pd.Series(False, index=shots.index)))
-    shots = shots[~own_goal]
-    if shots.empty:
-        shots["_psxg"] = []
-    else:
-        shots["_psxg"] = (
-            pd.to_numeric(post_shot_xg(events), errors="coerce").reindex(shots.index).fillna(0.0)
-        )
+    for flag in ("is_penalty_shootout", "is_own_goal"):
+        shots = shots[~as_bool(shots.get(flag, pd.Series(False, index=shots.index)))]
+    shots["_psxg"] = (
+        pd.to_numeric(post_shot_xg(events), errors="coerce").reindex(shots.index).fillna(0.0)
+        if len(shots)
+        else 0.0
+    )
     shots["xG"] = pd.to_numeric(shots["xG"], errors="coerce").fillna(0).clip(lower=0)
-    on_target = shots["shot_whoscored_type"].astype(str).isin(["Goal", "SavedShot"])
+    framed = shots["shot_whoscored_type"].astype(str).isin(["Goal", "SavedShot"])
+    scored = as_bool(shots.get("is_goal", pd.Series(False, index=shots.index)))
 
-    fig = plt.figure(figsize=(14, 9), facecolor=BG)
-    base.amoled_header(
-        fig,
-        "Chance Quality against Finishing",
-        "Pre-shot xG, post-shot xG once the placement is known, and the goals that followed",
-    )
-
-    # -- the four stages, as paired bars --------------------------------------
-    # Bars, not a slope. The stages are separate measurements, and a line
-    # joining them drew a trend from "reached the frame" to "struck" that does
-    # not exist, with both sides' figures colliding where the lines crossed.
-    ax = fig.add_axes([0.105, 0.335, 0.37, 0.43])
-    base.clean_ax(ax)
-    # Four stages, not three: the on-target subset makes every step like for
-    # like -- what reached the frame, how it was struck, what went in.
-    stages = ["Chances\ncreated", "Reached\nthe frame", "Value once\nstruck", "Goals"]
-    sides = [(HOME_ID, HOME), (AWAY_ID, AWAY)]
-    ceiling = 0.0
-    for row, (team_id, colour) in enumerate(sides):
-        own = shots[shots["team_id"].eq(team_id)]
-        framed_rows = own.loc[on_target.reindex(own.index, fill_value=False)]
-        values = [
-            float(own["xG"].sum()),
-            float(framed_rows["xG"].sum()),
-            float(framed_rows["_psxg"].sum()),
-            float(as_bool(own.get("is_goal", pd.Series(False, index=own.index))).sum()),
+    def stages(team):
+        own = shots["team_id"].eq(team)
+        return [
+            float(shots.loc[own, "xG"].sum()),
+            float(shots.loc[own & framed, "xG"].sum()),
+            float(shots.loc[own & framed, "_psxg"].sum()),
+            float((own & scored).sum()),
         ]
-        ceiling = max(ceiling, max(values))
-        ys = np.arange(4) + (-0.2 if row == 0 else 0.2)
-        ax.barh(ys, values, height=0.36, color=colour, alpha=0.92, label=TEAM_NAME[team_id])
-        for y, value, index in zip(ys, values, range(4)):
-            ax.text(
-                value,
-                y,
-                f"  {value:.2f}" if index < 3 else f"  {value:.0f}",
-                va="center",
-                color=TEXT,
-                fontsize=10,
-                fontweight="bold",
-            )
-    ax.set_yticks(np.arange(4), stages, color=TEXT, fontsize=9.5)
-    ax.set_ylim(3.6, -0.6)
-    ax.set_xlim(0, max(ceiling, 0.5) * 1.22)
-    ax.grid(axis="x", color=GRID, lw=0.7, alpha=0.7)
-    ax.tick_params(labelsize=8.5)
-    ax.set_xlabel("Expected goals / goals", fontsize=9, color=MUTED)
-    ax.legend(
-        loc="lower right",
-        bbox_to_anchor=(1.0, 1.01),
-        frameon=False,
-        labelcolor=TEXT,
-        fontsize=8.5,
-        ncol=2,
-        borderaxespad=0.0,
-    )
-    fig.text(0.075, 0.795, "From chance to goal", color=TEXT, fontsize=13, fontweight="bold")
 
-    # -- every shot that reached the frame, one row each ------------------------
-    # The scatter coloured every attempt in nearly the same blue and named no
-    # one, so Verbruggen's seven saves at City were seven anonymous dots. Each
-    # attempt is now a row: who, when, the chance (open ring) and the strike
-    # (filled), joined; a goal ends in a star.
-    from football_analysis.metrics.frame_values import short_name
-
-    ax2 = fig.add_axes([0.655, 0.335, 0.30, 0.43])
-    base.clean_ax(ax2)
-    framed = shots[on_target.reindex(shots.index, fill_value=False)].sort_values("_psxg")
-    rows_n = max(len(framed), 1)
-    label_size = 9 if rows_n <= 12 else 7.5 if rows_n <= 20 else 6.5
-    for j, (_, attempt) in enumerate(framed.iterrows()):
-        colour = HOME if attempt["team_id"] == HOME_ID else AWAY
-        pre, post = float(attempt["xG"]), float(attempt["_psxg"])
-        scored = str(attempt.get("is_goal")).lower() == "true"
-        ax2.plot([pre, post], [j, j], color=colour, lw=2.2, alpha=0.85, zorder=3)
-        ax2.scatter([pre], [j], s=42, facecolor=BG, edgecolor=colour, lw=1.4, zorder=4)
-        ax2.scatter(
-            [post],
-            [j],
-            s=190 if scored else 46,
-            marker="*" if scored else "o",
-            color=EVENT_HIGHLIGHT if scored else colour,
-            edgecolor=BG,
-            lw=0.6,
-            zorder=5,
-        )
-        ax2.text(
-            -0.03,
-            j,
-            f"{short_name(attempt.get('player'))} {int(attempt['minute'])}'",
-            transform=ax2.get_yaxis_transform(),
-            ha="right",
-            va="center",
-            color=colour,
-            fontsize=label_size,
-        )
-    limit = (
-        max(
-            float(framed["xG"].max() if not framed.empty else 0),
-            float(framed["_psxg"].max() if not framed.empty else 0),
-            0.4,
-        )
-        * 1.12
+    found = {team: stages(team) for team in (HOME_ID, AWAY_ID)}
+    # The side whose goals were furthest from what its chances were worth.
+    told = max(found, key=lambda team: abs(found[team][3] - found[team][0]))
+    goals, worth = int(found[told][3]), found[told][0]
+    title = (
+        f"{TEAM_NAME[told]} scored {goals or 'none'} from chances worth {worth:.2f}"
+        if len(shots)
+        else "No shots"
     )
-    ax2.set_xlim(0, limit)
-    ax2.set_ylim(-0.7, rows_n - 0.3)
-    ax2.set_yticks([])
-    ax2.set_xlabel("Chance (○) → value once struck (●)", fontsize=9, color=MUTED)
-    ax2.grid(axis="x", color=GRID, lw=0.7, alpha=0.6)
-    ax2.tick_params(labelsize=8.5)
-    fig.text(
-        0.565,
-        0.795,
-        "Every attempt that reached the frame",
-        color=TEXT,
-        fontsize=13,
-        fontweight="bold",
-    )
-    fig.text(
-        0.565,
-        0.775,
-        "A long line to the right is a well-struck ball · star = goal · the rest were saved",
-        color=MUTED,
-        fontsize=8.5,
-    )
-
-    # -- the reading ----------------------------------------------------------
-    lines = []
-    for team_id in (HOME_ID, AWAY_ID):
-        own = shots[shots["team_id"].eq(team_id)]
-        framed_rows = own.loc[on_target.reindex(own.index, fill_value=False)]
-        pre = float(own["xG"].sum())
-        framed_xg = float(framed_rows["xG"].sum())
-        post = float(framed_rows["_psxg"].sum())
-        goals = int(as_bool(own.get("is_goal", pd.Series(False, index=own.index))).sum())
-        # The verdict reads post-shot xG against the xG of every attempt, not
-        # against the on-target subset. Post-shot xG is zero off target, so its
-        # total is what the chances were worth once struck -- misses included
-        # -- and across 841 stored matches it sums to 2657.9 against 2715.3 xG
-        # and 2596 goals. The on-target subset is not a fair baseline: a shot
-        # that reached the frame has already beaten the chance of missing that
-        # pre-shot xG prices in, so it out-priced its own xG in 95.5% of
-        # team-matches and the line praised nearly every side. Against all
-        # attempts the same data splits 47.7% / 52.3%. (The comparison once
-        # ran low the other way, when the placement heuristic underpriced
-        # post-shot xG; the fitted model replaced it.)
-        gap = post - pre
-        if abs(gap) < 0.15:
-            verdict = "struck them about as well as the chances were worth"
-        elif gap > 0:
-            verdict = "struck them better than the chances were worth"
-        else:
-            verdict = "struck them worse than the chances were worth"
-        lines.append(
-            f"{TEAM_NAME[team_id]}: {pre:.2f} xG created, {framed_xg:.2f} of it reached the "
-            f"frame, worth {post:.2f} once struck, {goals} scored - {verdict}."
-        )
-    fig.text(0.075, 0.215, lines[0], color=HOME, fontsize=11.5)
-    fig.text(0.075, 0.178, lines[1], color=AWAY, fontsize=11.5)
-    # Say where the middle figure came from. Opta's post-shot value knows the
-    # pace of the shot and where the keeper stood; the local estimate knows the
-    # placement only, and reads well below it on the chances that matter.
-    framed_all = shots[on_target.reindex(shots.index, fill_value=False)]
-    from_opta = (
-        pd.to_numeric(framed_all.get("xgot_reference"), errors="coerce").notna().sum()
-        if "xgot_reference" in framed_all
+    published = (
+        int(pd.to_numeric(shots.loc[framed, "xgot_reference"], errors="coerce").notna().sum())
+        if "xgot_reference" in shots
         else 0
     )
-    if len(framed_all) and from_opta == len(framed_all):
-        source_note = (
-            "Post-shot xG here is a published reference value: where the ball crossed the "
-            "line, how hard it was struck and where the goalkeeper stood."
-        )
-    elif from_opta:
-        source_note = (
-            f"Post-shot xG is a published reference value for {from_opta} of {len(framed_all)} "
-            "attempts on target; the rest are a local placement estimate without pace or "
-            "keeper position."
-        )
-    else:
-        source_note = (
-            "Post-shot xG is a local placement estimate. It has no shot velocity and no goalkeeper "
-            "position, so it prices where the ball went, not how hard it was to stop."
-        )
-    fig.text(0.075, 0.115, source_note, color=NEUTRAL, fontsize=8.5)
-
-    fig.text(
-        0.945,
-        0.035,
-        "FULL VISUAL REDESIGN · REAL MATCH DATA",
-        ha="right",
-        fontsize=8,
-        color=NEUTRAL,
+    source = (
+        "published values, which know how hard the ball was hit and where the keeper stood."
+        if framed.any() and published == int(framed.sum())
+        else f"published values for {published} of {int(framed.sum())} shots on target, an estimate from where the ball went for the rest."
+        if published
+        else "an estimate from where the ball went; it does not know the pace of the shot."
     )
+    fig, y = rb.open_page(
+        "Finishing",
+        title,
+        "What the chances were worth before the shot, and again once we know where the ball was heading.",
+        f"Value once struck (post-shot xG): {source} Own goals are left out.",
+    )
+
+    def verdict(team):
+        gap = found[team][2] - found[team][0]
+        return "as well as" if abs(gap) < 0.15 else "better than" if gap > 0 else "worse than"
+
+    y = _sides_key(
+        fig,
+        y - 0.006,
+        [(_team_mark_color(HOME_ID), HOME_NAME), (_team_mark_color(AWAY_ID), AWAY_NAME)],
+    )
+    for team in found:
+        if not shots["team_id"].eq(team).any():
+            continue
+        text = f"{TEAM_NAME[team]} struck the ball {verdict(team)} the chances were worth."
+        for line in rb.wrap(fig, text, rb.PANEL_RIGHT - rb.LEFT, fontsize=13):
+            fig.text(rb.LEFT, y - 0.024, line, color=rb.INK, fontsize=13, va="center")
+            y -= 0.030
+        y -= 0.014
+
+    left, wide = 0.345, 0.265
+    rb.heading(fig, left, 0.942, "From chance to goal")
+    ax = rb.inches(fig, [left, 0.055, wide, 0.855])
+    most = max([v for side in found.values() for v in side] + [0.5])
+    reach, step = wide * rb.SIZE[0] - 0.75, 0.855 * rb.SIZE[1] / 4
+    labels = (
+        ("Chances created", "xG of every shot"),
+        ("Shots on target", "xG of those shots only"),
+        ("Value once struck", "post-shot xG"),
+        ("Goals", ""),
+    )
+    for i, (label, small) in enumerate(labels):
+        top = i * step
+        ax.text(0, top + 0.18, label, color=rb.INK, fontsize=15, fontweight="bold", va="center")
+        if small:
+            ax.text(0, top + 0.44, small, color=rb.SOFT, fontsize=11.5, va="center")
+        for k, team in enumerate(found):
+            value, at = found[team][i], top + 0.66 + 0.44 * k
+            ax.add_patch(
+                Rectangle((0, at), reach * value / most, 0.34, color=_team_mark_color(team), lw=0)
+            )
+            ax.text(
+                reach * value / most + 0.10,
+                at + 0.17,
+                f"{value:.2f}" if i < 3 else f"{value:.0f}",
+                color=rb.INK,
+                fontsize=14.5,
+                fontweight="bold",
+                va="center",
+            )
+
+    x0, x1 = 0.665, 0.970
+    rb.heading(fig, x0, 0.942, "Every shot on target")
+    rows = shots[framed].sort_values("_psxg", ascending=False, kind="stable")
+    if rows.empty:
+        fig.text(x0, 0.880, "None", color=rb.SOFT, fontsize=14, va="center")
+        return save(fig, "44_finishing_quality.png")
+    size = 13 if len(rows) <= 14 else 11 if len(rows) <= 20 else 9
+    texts = [_name_at(r.player, r.minute) for r in rows.itertuples()]
+    margin = max(rb.text_width(fig, t, fontsize=size, fontweight="bold") for t in texts) + 0.022
+    ax = rb.inches(fig, [x0, 0.055, x1 - x0, 0.860])
+    base_x, span = margin * rb.SIZE[0], (x1 - x0 - margin) * rb.SIZE[0] - 0.16
+    top_value = max(float(rows["xG"].max()), float(rows["_psxg"].max()), 0.4)
+    step = min(0.860 * rb.SIZE[1] / len(rows), 0.62)
+    radius = min(0.105, step * 0.30)
+    ax.plot([base_x, base_x], [0, step * len(rows)], color=rb.LINE, lw=1)
+    for i, (row, text) in enumerate(zip(rows.itertuples(), texts)):
+        at, goal = (i + 0.5) * step, bool(scored.loc[row.Index])
+        colour = _team_mark_color(int(row.team_id))
+        ax.text(
+            0,
+            at,
+            text,
+            color=rb.INK if goal else rb.SOFT,
+            fontsize=size,
+            fontweight="bold" if goal else "normal",
+            va="center",
+        )
+        a, b = (
+            base_x + span * float(rows[column].iloc[i]) / top_value for column in ("xG", "_psxg")
+        )
+        ax.plot([a, b], [at, at], color=colour, lw=2.6, zorder=3)
+        rb.disc(ax, a, at, radius * 0.8, rb.PAGE, colour, 1.8, zorder=4)
+        rb.disc(
+            ax,
+            b,
+            at,
+            radius * (1.25 if goal else 1),
+            colour,
+            rb.INK if goal else colour,
+            2.4 if goal else 1,
+            zorder=5,
+        )
+    said = "Open circle: xG.  Filled: once struck.  Bold name: a goal."
+    fig.text(x0, 0.033, said, color=rb.SOFT, fontsize=rb.fit(fig, said, 11.5, x1 - x0), va="center")
     return save(fig, "44_finishing_quality.png")
 
 
@@ -6131,92 +6451,88 @@ def pass_sonar(events):
 
 def set_pieces(events):
     """Where each side's shots came from, and what the dead ball was worth."""
-    sources = [
+    rb = report_board
+    names = [
         ("open_play", "Open play"),
         ("corner", "Corners"),
         ("free_kick", "Free kicks"),
         ("throw_in", "Throw-ins"),
         ("penalty", "Penalties"),
     ]
-    # A throw is a restart, not a dead ball: the defence is not set, nothing is
-    # rehearsed, and no analyst counts a goal three passes after a throw as a
-    # set-piece goal. Keeping it in this share had Chelsea at 39% "from a dead
-    # ball" in the same package whose article credited them with one set-piece
-    # goal, the corner. The row stays — where a possession started is worth
-    # showing — but it is not part of the claim in the line above the chart.
-    DEAD_BALL = DEAD_BALL_SITUATIONS
-    home = set_piece_breakdown(events, HOME_ID)
-    away = set_piece_breakdown(events, AWAY_ID)
-    # A source neither side shot from is an empty row twice over; both panels
-    # drop it together so the rows still line up side by side.
+    data = {team: set_piece_breakdown(events, team) for team in (HOME_ID, AWAY_ID)}
+    # A source neither side shot from is an empty row twice over.
     sources = [
-        (key, label) for key, label in sources if home[key]["shots"] + away[key]["shots"] > 0
-    ] or sources[:1]
-    # One shot scale for both panels: auto-scaled, a four-shot bar and a
-    # fourteen-shot bar came out the same length.
-    shot_max = max([data[key]["shots"] for data in (home, away) for key, _ in sources] + [1])
-
-    fig = plt.figure(figsize=(14, 9), facecolor=BG)
-    base.amoled_header(
-        fig,
-        "Set-Piece Contribution",
-        "Every shot traced back to how the possession started \u00b7 the source is read off the delivery, not the shot",
+        (key, label) for key, label in names if any(side[key]["shots"] for side in data.values())
+    ] or names[:1]
+    goals = sum(side[key]["goals"] for side in data.values() for key, _ in names)
+    # A throw is a restart, not a dead ball: the defence is not set and nothing is rehearsed.
+    # Its row stays, but it is no part of the claim in the title.
+    dead = sum(side[key]["goals"] for side in data.values() for key in DEAD_BALL_SITUATIONS)
+    if not goals:
+        title = "No goals from any source"
+    elif not dead:
+        title = "No goal came from a corner or free kick"
+    else:
+        title = f"{dead} of {goals} goals came from a corner or free kick"
+    fig, y = rb.open_page(
+        "Set pieces",
+        title,
+        "Every shot, by how the attack it ended began. The bars count shots.",
+        "Own goals are not shots, so they are not counted here.",
     )
-    for column, (team_name, data, color) in enumerate(
-        [(HOME_NAME, home, HOME), (AWAY_NAME, away, AWAY)]
-    ):
-        left = 0.075 + column * 0.475
-        fig.text(left, 0.795, team_name.upper(), color=color, fontsize=13, fontweight="bold")
-        dead_ball_xg = sum(data[key]["xG"] for key in DEAD_BALL)
-        total_xg = sum(data[key]["xG"] for key, _ in sources)
-        share = 100 * dead_ball_xg / max(total_xg, 0.01)
-        fig.text(
-            left,
-            0.768,
-            f"{share:.0f}% of xG came from a dead ball (corners and free kicks)",
-            color=MUTED,
-            fontsize=8.5,
-        )
+    shares = []
+    for team, side in data.items():
+        total = sum(side[key]["xG"] for key, _ in names)
+        worth = sum(side[key]["xG"] for key in DEAD_BALL_SITUATIONS)
+        if total:
+            shares.append((f"{100 * worth / total:.0f}%", f"of {TEAM_NAME[team]}'s xG from both"))
+    if shares:
+        y = rb.figures(fig, y, shares)
+        rows = "Corners and free kicks together."
+        fig.text(rb.LEFT, y - 0.012, rows, color=rb.SOFT, fontsize=12.5, va="center")
 
-        ax = fig.add_axes([left, 0.20, 0.39, 0.52])
-        base.clean_ax(ax)
-        labels = [label for _, label in sources]
-        shots = [data[key]["shots"] for key, _ in sources]
-        xgs = [data[key]["xG"] for key, _ in sources]
-        positions = np.arange(len(sources))
-        ax.barh(positions, shots, height=0.62, color=color, alpha=0.9)
-        ax.set_yticks(positions)
-        ax.set_yticklabels(labels, fontsize=9, color=TEXT)
-        ax.invert_yaxis()
-        # Fitted to the busiest row with room for its label, not padded to 20.
-        ax.set_xlim(0, shot_max * 1.30)
-        ax.grid(axis="x", color=GRID, lw=0.7, alpha=0.7)
-        ax.set_xlabel("Shots", fontsize=8.5, color=MUTED)
-        ax.tick_params(labelsize=8)
-        for position, (count, value, (key, _label)) in enumerate(zip(shots, xgs, sources)):
-            if count == 0:
-                # A row the other side filled: say none, rather than leave a
-                # label over an empty lane that reads as missing data.
-                ax.text(shot_max * 0.03, position, "none", color=MUTED, fontsize=8, va="center")
+    left, middle, wide = 0.345, 0.660, 0.630
+    for team, at in ((HOME_ID, left), (AWAY_ID, middle + 0.054)):
+        _team_heading(fig, at, 0.936, team, 0.220)
+    most = max(side[key]["shots"] for side in data.values() for key, _ in sources) or 1
+    step = min(0.80 / len(sources), 0.200)
+    ax = rb.inches(fig, [left, 0.055, wide, 0.820])
+    centre, half_gap = (middle - left) * rb.SIZE[0], 0.84
+    reach = centre - half_gap - 0.45
+    for i, (key, label) in enumerate(sources):
+        at = (i + 0.5) * step * rb.SIZE[1]
+        ax.text(centre, at, label, color=rb.INK, fontsize=15, ha="center", va="center")
+        for team, way in ((HOME_ID, -1), (AWAY_ID, 1)):
+            found, edge = data[team][key], centre + way * half_gap
+            count = found["shots"]
+            align = "left" if way > 0 else "right"
+            if not count:
+                ax.text(edge, at, "none", color=rb.DIM, fontsize=13, ha=align, va="center")
                 continue
-            ax.text(
-                count + shot_max * 0.03,
-                position,
-                f"{count}  \u00b7  {value:.2f} xG  \u00b7  {data[key]['goals']}G",
-                color=TEXT,
-                fontsize=8,
-                va="center",
-                fontweight="bold",
+            long = reach * count / most
+            ax.add_patch(
+                Rectangle(
+                    (edge + min(0, way * long), at - 0.24),
+                    long,
+                    0.48,
+                    color=_team_mark_color(team),
+                    lw=0,
+                )
             )
-
-    fig.text(
-        0.945,
-        0.035,
-        "FULL VISUAL REDESIGN \u00b7 REAL MATCH DATA",
-        ha="right",
-        fontsize=8,
-        color=NEUTRAL,
-    )
+            ax.text(
+                edge + way * (long + 0.10),
+                at,
+                str(count),
+                color=rb.INK,
+                fontsize=17,
+                fontweight="bold",
+                ha=align,
+                va="center",
+            )
+            said = f"{found['xG']:.2f} xG"
+            if found["goals"]:
+                said += f"  ·  {found['goals']} goal{'' if found['goals'] == 1 else 's'}"
+            ax.text(edge, at + 0.43, said, color=rb.SOFT, fontsize=12.5, ha=align, va="center")
     return save(fig, "36_set_pieces.png")
 
 
@@ -6295,165 +6611,141 @@ def _smoothed(frame, column, window=3):
 
 
 def shape_over_time(events):
-    """Where each side engaged, and when that changed.
+    """How high each side defended and how stretched it was, and when either changed.
 
-    Two raw five-minute series drawn as polylines produced two overlapping
-    zigzags: the chart had a shape but no reading. What a coach asks of it is
-    which side was higher and at what point that reversed, so the smoothed
-    lines are the subject, the gap between them is filled in the colour of
-    whoever is higher, and the raw samples stay on the page as faint dots so
-    nothing is hidden by the smoothing.
+    The lines are a rolling median of three five-minute windows, because one long clearance
+    moves a single window by ten metres; the windows themselves stay on the page as dots. The
+    band between the lines takes the colour of whichever side is above.
     """
-    fig = plt.figure(figsize=(14, 9), facecolor=BG)
-    base.amoled_header(
-        fig,
-        "Defensive Action Height and Touch Spread",
-        "Engagement height and compactness per five-minute window · the band shows which side was higher",
-    )
-    height_ax = fig.add_axes([0.075, 0.475, 0.86, 0.29])
-    spread_ax = fig.add_axes([0.075, 0.135, 0.86, 0.27])
-    for ax in (height_ax, spread_ax):
-        base.clean_ax(ax)
-        ax.grid(axis="y", color=GRID, lw=0.7, alpha=0.7)
-        ax.tick_params(labelsize=8)
-        ax.axvline(45, color=GRID, lw=0.9, ls=(0, (3, 4)))
-    height_ax.text(
-        45.6,
-        0.02,
-        "half time",
-        color=NEUTRAL,
-        fontsize=6.5,
-        va="bottom",
-        transform=height_ax.get_xaxis_transform(),
-    )
+    from football_analysis.metrics.match_metrics import DEFENSIVE_ACTION_TYPES
 
+    rb = report_board
+    metres = PITCH_LENGTH / 100
+    colours = {HOME_ID: _team_mark_color(HOME_ID), AWAY_ID: _team_mark_color(AWAY_ID)}
     panels = [
-        (height_ax, defensive_line_height, "height", "Mean x of defensive actions"),
-        (spread_ax, team_compactness, "vertical_spread", "Length of the team, up the pitch (IQR)"),
+        ("How high they defended", defensive_line_height, "height", "metres from their own goal"),
+        ("How stretched they were", team_compactness, "vertical_spread", "metres"),
     ]
-    for ax, source, column, label in panels:
-        series = {}
-        for team_id, colour in [(HOME_ID, HOME), (AWAY_ID, AWAY)]:
-            frame = _smoothed(source(events, team_id), column)
+    data = {
+        column: {team: _smoothed(source(events, team), column) for team in colours}
+        for _, source, column, _ in panels
+    }
+    own = events[events["type"].astype(str).isin(DEFENSIVE_ACTION_TYPES)]
+    mean = {
+        team: float(pd.to_numeric(own.loc[own["team_id"].eq(team), "x"], errors="coerce").mean())
+        * metres
+        for team in colours
+    }
+    known = [team for team in colours if mean[team] == mean[team]]
+    if len(known) < 2:
+        title = "Too little on record"
+    elif round(mean[HOME_ID]) == round(mean[AWAY_ID]):
+        title = "Both sides defended at the same height"
+    else:
+        title = f"{TEAM_NAME[max(known, key=mean.get)]} defended higher up the pitch"
+    fig, y = rb.open_page(
+        "Shape through the match",
+        title,
+        "Above: where each side made its defensive actions. Below: how far up and down the pitch its touches were spread.",
+        "Stretched: the length of pitch that holds the middle half of a side's touches. "
+        "Line: median of three five-minute windows; dots: each window.",
+    )
+    y = rb.figures(
+        fig,
+        y,
+        [(f"{mean[team]:.0f} m", f"{TEAM_NAME[team]}, on average") for team in known]
+        or [("–", "")],
+    )
+    _sides_key(fig, y - 0.004, [(colours[team], TEAM_NAME[team]) for team in colours])
+
+    last = max(
+        [float(f["window_start"].max()) for side in data.values() for f in side.values() if len(f)]
+        or [85.0]
+    )
+    for k, (name, _, column, unit) in enumerate(panels):
+        rect = [0.375, 0.545 - k * 0.455, 0.595, 0.345]
+        rb.heading(fig, 0.345, rect[1] + rect[3] + 0.040, name)
+        wide = rb.text_width(fig, name.upper(), fontsize=11.5, fontweight="bold")
+        fig.text(
+            0.345 + wide + 0.010,
+            rect[1] + rect[3] + 0.040,
+            unit,
+            color=rb.SOFT,
+            fontsize=11.5,
+            va="center",
+        )
+        ax = fig.add_axes(rect)
+        ax.set_facecolor("none")
+        for spine in ax.spines.values():
+            spine.set_visible(False)
+        lines, seen = {}, []
+        for team, frame in data[column].items():
             if frame.empty:
                 continue
-            series[team_id] = frame
-            minutes = frame["window_start"] + 2.5
-            ax.scatter(minutes, frame[column], s=11, color=colour, alpha=0.30, zorder=2)
-            ax.plot(
-                minutes,
-                frame["_smooth"],
-                color=colour,
-                lw=2.6,
-                zorder=4,
-                solid_capstyle="round",
-                label=TEAM_NAME[team_id],
+            at = frame["window_start"] + 2.5
+            raw, smooth = frame[column] * metres, frame["_smooth"] * metres
+            seen += list(raw) + list(smooth)
+            ax.scatter(at, raw, s=26, color=colours[team], alpha=0.40, lw=0, zorder=2)
+            ax.plot(at, smooth, color=colours[team], lw=3.6, solid_capstyle="round", zorder=4)
+            lines[team] = pd.Series(smooth.to_numpy(), index=at.to_numpy())
+        if len(lines) == 2:
+            # Every window either side has: on the shared ones alone a gap in one line cut
+            # straight through the other's curve.
+            every = sorted(set(lines[HOME_ID].index) | set(lines[AWAY_ID].index))
+            h, a = (
+                lines[t].reindex(every).interpolate(method="index", limit_direction="both")
+                for t in (HOME_ID, AWAY_ID)
             )
-
-        # The band is the finding: its colour names the side engaging higher
-        # and its thickness is by how much, so a crossover is a place where the
-        # fill changes hands rather than a point the reader has to hunt for.
-        if len(series) == 2:
-            home_frame, away_frame = series[HOME_ID], series[AWAY_ID]
-            # Both lines on every window either side has, interpolated across a
-            # window one side is missing. On the shared windows alone, a gap in
-            # one series became a straight cut through the other's curve and
-            # the fill drew a wedge where neither line went.
-            shared = sorted(set(home_frame["window_start"]) | set(away_frame["window_start"]))
-            if shared:
-                home_line = (
-                    home_frame.set_index("window_start")["_smooth"]
-                    .reindex(shared)
-                    .interpolate(limit_direction="both")
-                )
-                away_line = (
-                    away_frame.set_index("window_start")["_smooth"]
-                    .reindex(shared)
-                    .interpolate(limit_direction="both")
-                )
-                minutes = np.array(shared, dtype=float) + 2.5
+            for team, above in ((HOME_ID, h >= a), (AWAY_ID, h < a)):
                 ax.fill_between(
-                    minutes,
-                    home_line,
-                    away_line,
-                    where=home_line >= away_line,
+                    every,
+                    h,
+                    a,
+                    where=above,
                     interpolate=True,
-                    color=HOME,
-                    alpha=0.16,
-                    zorder=1,
-                    linewidth=0,
+                    color=colours[team],
+                    alpha=0.20,
+                    lw=0,
                 )
-                ax.fill_between(
-                    minutes,
-                    home_line,
-                    away_line,
-                    where=home_line < away_line,
-                    interpolate=True,
-                    color=AWAY,
-                    alpha=0.16,
-                    zorder=1,
-                    linewidth=0,
-                )
-        ax.set_ylabel(label, fontsize=8.5, color=MUTED)
-
-    # The data's own range, halfway always in view: on 0-100 the two lines
-    # sat in a band from 25 to 60 and the differences were flattened.
-    heights = pd.concat(
-        [defensive_line_height(events, HOME_ID), defensive_line_height(events, AWAY_ID)]
-    )
-    if not heights.empty:
-        low = min(float(heights["height"].min()) - 5, 45.0)
-        high = max(float(heights["height"].max()) + 8, 55.0)
-        height_ax.set_ylim(max(low, 0), min(high, 100))
-    else:
-        height_ax.set_ylim(0, 100)
-    height_ax.axhline(50, color=PITCH_LINE, lw=0.8, alpha=0.35)
-    height_ax.text(
-        0.995,
-        51,
-        "halfway",
-        color=MUTED,
-        fontsize=7.5,
-        va="bottom",
-        ha="right",
-        transform=height_ax.get_yaxis_transform(),
-    )
-    height_ax.legend(loc="upper right", frameon=False, labelcolor=TEXT, fontsize=8, ncol=2)
-    spread_ax.set_xlabel("Match minute", fontsize=9, color=MUTED)
-
-    for ax, source, column in [
-        (height_ax, defensive_line_height, "height"),
-        (spread_ax, team_compactness, "vertical_spread"),
-    ]:
-        combined = pd.concat([source(events, HOME_ID), source(events, AWAY_ID)])
-        if combined.empty:
-            continue
-        median_value = float(combined[column].median())
-        ax.axhline(median_value, color=TEXT, lw=0.8, ls=(0, (2, 3)), alpha=0.45)
-        ax.text(
-            99,
-            median_value + 1.5,
-            f"match median {median_value:.0f}",
-            color=MUTED,
-            fontsize=6.5,
-            ha="right",
-        )
-
-    fig.text(
-        0.075,
-        0.075,
-        "Line = rolling median of three windows · dots = the five-minute samples behind it",
-        color=NEUTRAL,
-        fontsize=8,
-    )
-    fig.text(
-        0.945,
-        0.035,
-        "FULL VISUAL REDESIGN · REAL MATCH DATA",
-        ha="right",
-        fontsize=8,
-        color=NEUTRAL,
-    )
+        seen = [v for v in seen if v == v]
+        low, high = (min(seen), max(seen)) if seen else (0, 60)
+        if column == "height":
+            low = min(low, PITCH_LENGTH / 2 - 3)
+            high = max(high, PITCH_LENGTH / 2 + 3)
+            ax.axhline(PITCH_LENGTH / 2, color=rb.SOFT, lw=1.0, ls=(0, (2, 3)), zorder=1)
+            ax.text(
+                1.0,
+                PITCH_LENGTH / 2,
+                "halfway line",
+                transform=ax.get_yaxis_transform(),
+                color=rb.SOFT,
+                fontsize=11,
+                ha="right",
+                va="bottom",
+                path_effects=rb.halo(3),
+                zorder=6,
+            )
+        ax.set_ylim(max(low - 4, 0), high + 4)
+        ax.set_xlim(0, last + 5)
+        if last + 5 > 45:
+            ax.axvline(45, color=rb.LINE, lw=1.2, ls=(0, (4, 4)), zorder=1)
+            ax.text(
+                45,
+                1.01,
+                "HT",
+                transform=ax.get_xaxis_transform(),
+                color=rb.SOFT,
+                fontsize=11.5,
+                ha="center",
+                va="bottom",
+            )
+        ticks = [t for t in range(0, 121, 15) if t <= last + 5]
+        ax.set_xticks(ticks)
+        ax.set_xticklabels([f"{t}′" for t in ticks])
+        ax.yaxis.set_major_locator(mticker.MaxNLocator(4, integer=True))
+        ax.tick_params(length=0, labelsize=12, colors=rb.SOFT, pad=7)
+        ax.grid(axis="y", color=rb.LINE, lw=0.8, alpha=0.40, zorder=0)
+        ax.set_axisbelow(True)
     return save(fig, "39_defensive_shape.png")
 
 
@@ -6639,19 +6931,19 @@ def playing_through(events, team_id, opponent_id, number):
 
 
 def action_value_leaders(events):
-    """One value ranking every position can appear in.
+    """The players whose actions were worth the most, and the single actions that were.
 
-    VAEP when the fitted model is present (scripts/fit_vaep.py): every on-ball
-    action priced by how much it changed the chance of scoring and of
-    conceding in the next ten actions. The explicit zone-value surface is the
-    fallback for a clone without the model.
+    VAEP when the fitted model is present (scripts/fit_vaep.py): every action on the ball
+    priced by how much it changed the chance of scoring and of conceding in the next ten.
+    The explicit zone-value surface is the fallback for a clone without the model.
     """
-    from football_analysis.metrics.vaep import load_model, player_vaep
+    from football_analysis.metrics.vaep import action_values, load_model, player_vaep
+    from football_analysis.visuals.vaep_visuals import _ACTION_WORDS, top_actions
 
+    rb = report_board
     fitted = load_model() is not None
     if fitted:
-        table = player_vaep(events)
-        ranked = table.rename(
+        ranked = player_vaep(events).rename(
             columns={
                 "offensive": "offensive_value",
                 "defensive": "defensive_value",
@@ -6660,223 +6952,131 @@ def action_value_leaders(events):
         )
     else:
         ranked = player_action_value(events)
-    # An event with no player attached is not a player: it printed as a nameless
-    # row with a value of +0.000 at the foot of the ranking.
+    # An event with no player attached is not a player: it printed as a nameless row.
     if not ranked.empty:
-        named = ranked["player"].notna() & ~ranked["player"].astype(str).str.strip().isin(
-            ["", "nan", "None"]
-        )
-        ranked = ranked[named]
-    fig = plt.figure(figsize=(14, 9), facecolor=BG)
-    leader = ranked.iloc[0] if not ranked.empty else None
-    base.amoled_header(
-        fig,
-        (
-            f"{_surname(leader['player'])} added the most to their side's chances"
-            if fitted and leader is not None
-            else "Action Value"
-        ),
-        (
-            "VAEP · every action valued by how much it raised the chance of scoring, and lowered "
-            "the chance of conceding, in the next ten actions"
-            if fitted
-            else "Every action priced on one scale in goals · on-ball gains and losses plus the threat "
-            "denied by defensive work"
-        ),
+        ranked = ranked[
+            ranked["player"].notna()
+            & ~ranked["player"].astype(str).str.strip().isin(["", "nan", "None"])
+        ].sort_values("total_value", ascending=False, kind="stable")
+    fig, y = rb.open_page(
+        "Value added",
+        f"{_surname(ranked.iloc[0]['player'])} did the most for {TEAM_NAME[ranked.iloc[0]['team_id']]}"
+        if len(ranked)
+        else "No valued actions",
+        "Every action on the ball, priced in goals: how much it raised the chance of scoring or lowered the chance of conceding.",
+        "Value (VAEP): the change in both chances over the next ten actions, from a model fitted on "
+        "every stored match. A goalkeeper's saves count as defending. Bars show what was gained; the "
+        "figure is after what was lost."
+        if fitted
+        else "Value: threat gained and lost on the ball, plus the threat denied by defending.",
     )
     if ranked.empty:
-        fig.text(0.5, 0.5, "No valued actions", color=MUTED, ha="center")
         return save(fig, "43_action_value.png")
-
+    values = action_values(events) if fitted else None
     if fitted:
-        # VAEP on the pitch: where each player added value, how much, and the
-        # single actions that moved the match most. A ranking table said who;
-        # this says where and how.
-        from football_analysis.metrics.vaep import action_values
-        from football_analysis.visuals.vaep_visuals import (
-            action_label,
-            draw_split_bars,
-            draw_value_map,
-            top_actions,
-        )
-
-        values = action_values(events)
-        spots = []
-        # Both sides on one pitch: home attacking right, away attacking left.
-        pax = fig.add_axes([0.03, 0.29, 0.66, 0.52])
-        placed: list = []
-        for i, (tid, colour, name) in enumerate(
-            ((HOME_ID, HOME, HOME_NAME), (AWAY_ID, AWAY, AWAY_NAME))
-        ):
-            spots.append(
+        y = rb.figures(
+            fig,
+            y,
+            [
                 (
-                    draw_value_map(
-                        pax,
-                        values,
-                        tid,
-                        colour,
-                        label_top=4,
-                        size_scale=1500,
-                        fontsize=7.5,
-                        flip=bool(i),
-                        draw_pitch=(i == 0),
-                        placed=placed,
-                    ),
-                    colour,
+                    f"{values.loc[values['team_id'] == team, 'vaep'].sum():+.2f}".replace("-", "−"),
+                    f"goals of value, {TEAM_NAME[team]}",
+                )
+                for team in (HOME_ID, AWAY_ID)
+            ],
+        )
+    y = _sides_key(
+        fig,
+        y - 0.004,
+        [(_team_mark_color(HOME_ID), HOME_NAME), (_team_mark_color(AWAY_ID), AWAY_NAME)],
+    )
+
+    left, wide = 0.345, 0.345 if fitted else 0.625
+    top = ranked.head(10)
+    rb.heading(fig, left, 0.942, "Most value added")
+    fig.text(
+        left + wide,
+        0.942,
+        "solid: attacking   dark: defending",
+        color=rb.SOFT,
+        fontsize=11.5,
+        ha="right",
+        va="center",
+    )
+    ax = rb.inches(fig, [left, 0.050, wide, 0.865])
+    step = 0.865 * rb.SIZE[1] / max(len(top), 6)
+    gain = [
+        (max(float(r.offensive_value), 0), max(float(r.defensive_value), 0))
+        for r in top.itertuples()
+    ]
+    most = max(sum(pair) for pair in gain) or 1
+    reach = wide * rb.SIZE[0] - 0.85
+    for i, (row, (attack, defend)) in enumerate(zip(top.itertuples(), gain)):
+        colour, at = _team_mark_color(int(row.team_id)), i * step
+        ax.text(
+            0,
+            at + step * 0.27,
+            _surname(str(row.player)),
+            color=rb.INK if i == 0 else rb.SOFT,
+            fontsize=13.5,
+            fontweight="bold" if i == 0 else "normal",
+            va="center",
+        )
+        x = 0.0
+        for part, face in ((attack, colour), (defend, _dim(colour, 0.5))):
+            ax.add_patch(
+                Rectangle((x, at + step * 0.48), reach * part / most, step * 0.30, color=face, lw=0)
+            )
+            x += reach * part / most
+        ax.text(
+            x + 0.10,
+            at + step * 0.63,
+            f"{float(row.total_value):+.2f}".replace("-", "−"),
+            color=rb.INK,
+            fontsize=13.5,
+            fontweight="bold",
+            va="center",
+        )
+    if fitted:
+        x, room = 0.735, 0.235
+        rb.heading(fig, x, 0.942, "Actions worth the most")
+        best = top_actions(values, 10)
+        gap = 0.865 / max(len(best), 6)
+        for i, (_, row) in enumerate(best.iterrows()):
+            at = 0.915 - gap * (i + 0.45)
+            colour = _team_mark_color(int(row["team_id"]))
+            word = _ACTION_WORDS.get(str(row["type"]), str(row["type"]).lower())
+            if word == "foul" and row["event_index"] in events.index:
+                # A foul is logged once for each side; this is the player who was fouled.
+                feed = events.loc[row["event_index"]]
+                if str(feed.get("outcome")).lower() == "successful":
+                    spot = "'Penalty'" in str(feed.get("qualifier_names"))
+                    word = "penalty won" if spot else "foul won"
+            fig.add_artist(
+                Rectangle(
+                    (x, at - 0.026), 0.004, 0.052, transform=fig.transFigure, color=colour, lw=0
                 )
             )
-            total = values[values["team_id"] == tid]["vaep"].sum()
+            name = _name_at(row["player"], row["minute"])
             fig.text(
-                0.04 if i == 0 else 0.68,
-                0.815,
-                f"{name.upper()}  {total:+.2f}  →"
-                if i == 0
-                else f"←  {name.upper()}  {total:+.2f}",
-                color=colour,
-                fontsize=10,
+                x + 0.016,
+                at + 0.013,
+                name,
+                color=rb.INK,
+                fontsize=rb.fit(fig, name, 13.5, room - 0.075, fontweight="bold"),
                 fontweight="bold",
-                ha="left" if i == 0 else "right",
+                va="center",
             )
-        fig.text(
-            0.04,
-            0.27,
-            "Disc = a player at the average spot of their actions, sized by value added · "
-            "ring = gave value away",
-            color=MUTED,
-            fontsize=7.5,
-        )
-        bars = fig.add_axes([0.11, 0.06, 0.55, 0.18])
-        draw_split_bars(bars, spots, n=6, fontsize=8)
-        fig.text(
-            0.72,
-            0.80,
-            "ACTIONS THAT MOVED THE MATCH MOST",
-            color=MUTED,
-            fontsize=8.5,
-            fontweight="bold",
-        )
-        for j, (_, r) in enumerate(top_actions(values, 8).iterrows()):
-            colour = HOME if r["team_id"] == HOME_ID else AWAY
-            y = 0.75 - j * 0.058
-            fig.text(0.72, y, action_label(r), color=TEXT, fontsize=9)
+            fig.text(x + 0.016, at - 0.015, word, color=rb.SOFT, fontsize=12, va="center")
             fig.text(
-                0.955,
-                y,
-                f"{r['vaep']:+.2f}",
-                color=colour,
-                fontsize=10,
-                fontweight="bold",
+                x + room,
+                at,
+                f"{float(row['vaep']):+.2f}".replace("-", "−"),
+                color=rb.INK,
                 ha="right",
+                va="center",
+                **display(24),
             )
-        fig.text(
-            0.72,
-            0.27,
-            "SOLID = ATTACK  ·  FADED = DEFENCE (bars, bottom left)",
-            color=MUTED,
-            fontsize=7.5,
-        )
-        fig.text(
-            0.945,
-            0.025,
-            "VAEP fitted on every stored match · goalkeepers' saves count as defence",
-            ha="right",
-            fontsize=7,
-            color=NEUTRAL,
-        )
-        return save(fig, "43_action_value.png")
-
-    top = ranked.head(14).iloc[::-1]
-    ax = fig.add_axes([0.20, 0.13, 0.62, 0.63])
-    base.clean_ax(ax)
-    positions = np.arange(len(top))
-    offensive = top["offensive_value"].to_numpy()
-    defensive = top["defensive_value"].to_numpy()
-
-    # Stacked from zero in both directions so a player who lost value on the
-    # ball but won it back still reads honestly.
-    for index, (off, dfn) in enumerate(zip(offensive, defensive)):
-        color = HOME if int(top.iloc[index]["team_id"]) == HOME_ID else AWAY
-        ax.barh(index, off, height=0.62, color=color, alpha=0.95)
-        ax.barh(index, dfn, left=max(off, 0.0), height=0.62, color=color, alpha=0.42)
-
-    ax.set_yticks(positions)
-    ax.set_yticklabels([_surname(name) for name in top["player"]], fontsize=8.5, color=TEXT)
-    ax.axvline(0, color=PITCH_LINE, lw=1.0, alpha=0.6)
-    ax.grid(axis="x", color=GRID, lw=0.7, alpha=0.7)
-    ax.set_xlabel(
-        "VAEP (goals added)" if fitted else "Action value (goals)", fontsize=9, color=MUTED
-    )
-    ax.tick_params(labelsize=8)
-    # Room on the right for those labels. Without it the widest bar reaches
-    # the axis edge and its number is drawn past it, over whatever sits beside
-    # the panel.
-    _reach = max([max(o, 0.0) + max(d, 0.0) for o, d in zip(offensive, defensive)] + [0.01])
-    _left = min(list(offensive) + [0.0])
-    _value_pad = _reach * 0.03
-    ax.set_xlim(_left * 1.15 if _left < 0 else 0.0, _reach * 1.30)
-
-    # Label at the bar's right edge, not at the total. When a player lost value
-    # on the ball the bar starts left of zero, so the two do not coincide and
-    # the number ended up printed across the bar.
-    for index, (off, dfn, total) in enumerate(
-        zip(offensive, defensive, top["total_value"].to_numpy())
-    ):
-        ax.text(
-            max(off, 0.0) + max(dfn, 0.0) + _value_pad,
-            index,
-            f"{total:+.3f}",
-            color=TEXT,
-            fontsize=8,
-            fontweight="bold",
-            va="center",
-        )
-
-    fig.text(
-        0.20,
-        0.80,
-        "SOLID = RAISING OWN CHANCES   ·   FADED = LOWERING THE OPPONENT'S"
-        if fitted
-        else "SOLID = ON-BALL   ·   FADED = DEFENSIVE",
-        color=MUTED,
-        fontsize=7.5,
-        fontweight="bold",
-    )
-    # Which bar is whose: the bars are coloured by team and nothing said so.
-    for slot, (name, colour) in enumerate([(HOME_NAME, HOME), (AWAY_NAME, AWAY)]):
-        key_x = 0.60 + slot * 0.11
-        fig.add_artist(
-            Rectangle((key_x, 0.797), 0.011, 0.016, transform=fig.transFigure, color=colour)
-        )
-        fig.text(
-            key_x + 0.016,
-            0.805,
-            name.upper(),
-            color=TEXT,
-            fontsize=7.5,
-            fontweight="bold",
-            va="center",
-        )
-    fig.text(
-        0.20,
-        0.075,
-        (
-            "VAEP (Decroos et al.) fitted on every stored match: two gradient-boosted models of "
-            "scoring and conceding within ten actions."
-            if fitted
-            else "Zone-value model, not a fitted VAEP: no labelled training data, so the value surface "
-            "is explicit rather than learned."
-        ),
-        color=NEUTRAL,
-        fontsize=7,
-    )
-    fig.text(
-        0.945,
-        0.035,
-        "FULL VISUAL REDESIGN · REAL MATCH DATA",
-        ha="right",
-        fontsize=8,
-        color=NEUTRAL,
-    )
     return save(fig, "43_action_value.png")
 
 
@@ -6884,835 +7084,562 @@ def pressing_timeline(events):
     """PPDA in 15-minute bins for both sides: when each side pressed, and when it stopped."""
     from football_analysis.metrics.match_extras import ppda_timeline
 
-    home = ppda_timeline(events, HOME_ID, AWAY_ID)
-    away = ppda_timeline(events, AWAY_ID, HOME_ID)
-    fig = plt.figure(figsize=(14, 9), facecolor=BG)
+    rb = report_board
+    rows = {
+        HOME_ID: ppda_timeline(events, HOME_ID, AWAY_ID),
+        AWAY_ID: ppda_timeline(events, AWAY_ID, HOME_ID),
+    }
 
-    def mean_ppda(rows):
-        p = sum(r["passes"] for r in rows)
-        a = sum(r["actions"] for r in rows)
-        return p / a if a else float("nan")
+    def whole(team):
+        passes = sum(r["passes"] for r in rows[team])
+        actions = sum(r["actions"] for r in rows[team])
+        return float(_fact(team, "ppda", passes / actions if actions else float("nan")))
 
-    # The headline names the side that pressed harder and the spell it did it in.
-    harder = HOME_NAME if mean_ppda(home) <= mean_ppda(away) else AWAY_NAME
-    rows = home if harder == HOME_NAME else away
-    best = min((r for r in rows if r["ppda"] is not None), key=lambda r: r["ppda"], default=None)
+    capped = any((r["ppda"] or 0) > 30 for side in rows.values() for r in side)
+    match = {team: whole(team) for team in rows}
+    known = [(r["ppda"], team, r) for team in rows for r in rows[team] if r["ppda"] is not None]
+    # The hardest quarter-hour of the match, whichever side it belonged to.
+    best = min(known, key=lambda item: item[0], default=None)
     title = (
-        f"{harder} pressed hardest between {best['start']}' and {best['end']}'"
+        f"{TEAM_NAME[best[1]]} pressed hardest in minutes {best[2]['start']}–{best[2]['end']}"
         if best
-        else "Pressing through the match"
+        else "No pressing on record"
     )
-    base.amoled_header(
-        fig,
+    fig, y = rb.open_page(
+        "Pressing through the match",
         title,
-        "PPDA per 15 minutes · opponent passes in their own 60% per defensive action there · "
-        "lower = more pressing",
+        "How many passes each side let the other make before stepping in. Fewer passes = a harder press, "
+        "so the line goes up when a side presses harder.",
+        "PPDA: opponent passes in their own 60% of the pitch for each tackle, interception, "
+        "challenge, recovery or foul there."
+        + (" Points above 30 are drawn at 30." if capped else ""),
     )
-    ax = fig.add_axes([0.08, 0.14, 0.86, 0.62])
-    base.clean_ax(ax)
-    labels = [f"{r['start']}–{r['end']}'" for r in home]
-    xs = np.arange(len(labels))
-    series = []
-    for rows_ in (home, away):
-        values = [r["ppda"] if r["ppda"] is not None else np.nan for r in rows_]
-        series.append((values, [min(v, 30) if v == v else np.nan for v in values]))
-    for side, (rows_, colour, name) in enumerate(
-        ((home, HOME, HOME_NAME), (away, AWAY, AWAY_NAME))
-    ):
-        values, capped = series[side]
-        other = series[1 - side][1]
-        ax.plot(xs, capped, color=colour, lw=3, marker="o", ms=8, label=name, zorder=4)
-        for x, v, c, o in zip(xs, values, capped, other):
-            if v == v:
-                # Whichever point sits higher on the page (the lower PPDA, the
-                # axis is inverted) takes its value above the marker, the other
-                # below. Home-above/away-below put a value on the other side's
-                # marker whenever the lines crossed. Offsets are in points.
-                higher = o != o or c <= o
-                ax.annotate(
-                    f"{v:.1f}",
-                    (x, c),
-                    xytext=(0, 11 if higher else -17),
-                    textcoords="offset points",
-                    color=colour,
-                    ha="center",
-                    fontsize=9,
-                    fontweight="bold",
-                )
-    ax.set_xticks(xs)
-    ax.set_xticklabels(labels, fontsize=10, color=TEXT)
-    ax.invert_yaxis()  # pressing harder reads as higher on the page
-    ax.set_ylabel("PPDA (inverted: higher = more pressing)", fontsize=9, color=MUTED)
-    ax.grid(axis="y", color=GRID, lw=0.7, alpha=0.7)
-    ax.legend(loc="lower right", frameon=False, fontsize=10, labelcolor=TEXT)
-    fig.text(
-        0.08,
-        0.075,
-        "Bins with no defensive actions are left out; values above 30 are drawn at 30.",
-        color=NEUTRAL,
-        fontsize=7.5,
+    y = rb.figures(
+        fig,
+        y,
+        [
+            (f"{value:.1f}" if value == value else "–", f"{TEAM_NAME[team]}, whole match")
+            for team, value in match.items()
+        ],
     )
+    colours = {team: _team_mark_color(team) for team in rows}
+    _sides_key(fig, y - 0.004, [(colours[team], TEAM_NAME[team]) for team in rows])
+
+    if not known:
+        return save(fig, "70_pressing_timeline.png")
+    ax = fig.add_axes([0.375, 0.105, 0.595, 0.815])
+    ax.set_facecolor("none")
+    for spine in ax.spines.values():
+        spine.set_visible(False)
+    drawn = {
+        team: [min(r["ppda"], 30) if r["ppda"] is not None else np.nan for r in rows[team]]
+        for team in rows
+    }
+    count = len(rows[HOME_ID])
+    values = [v for series in drawn.values() for v in series if v == v] or [10]
+    low, high = min(values), max(values)
+    pad = max((high - low) * 0.12, 1.2)
+    ax.set_xlim(-0.35, count - 0.65)
+    ax.set_ylim(high + pad, max(low - pad, 0))
+    after = next((i for i, r in enumerate(rows[HOME_ID]) if r["start"] >= 45), None)
+    if after:
+        ax.axvline(after - 0.5, color=rb.LINE, lw=1.2, ls=(0, (4, 4)), zorder=1)
+        ax.text(
+            after - 0.5,
+            1.015,
+            "HT",
+            transform=ax.get_xaxis_transform(),
+            color=rb.SOFT,
+            fontsize=12,
+            ha="center",
+            va="bottom",
+        )
+    for team, other in ((HOME_ID, AWAY_ID), (AWAY_ID, HOME_ID)):
+        ax.plot(
+            range(count),
+            drawn[team],
+            color=colours[team],
+            lw=4,
+            marker="o",
+            ms=13,
+            mec=rb.PAGE,
+            mew=2.5,
+            zorder=4,
+        )
+        for i, value in enumerate(drawn[team]):
+            if value != value:
+                continue
+            # The higher point takes its figure above, the lower one below.
+            said, rival = rows[team][i]["ppda"], rows[other][i]["ppda"]
+            above = rival is None or said < rival or (said == rival and team == HOME_ID)
+            # Off to the side its own line does not leave from.
+            near = [drawn[team][j] if 0 <= j < count else np.nan for j in (i - 1, i + 1)]
+            crosses = [(v < value) if above else (v > value) for v in near]
+            aside = 17 * (crosses[0] - crosses[1])
+            ax.annotate(
+                f"{said:.1f}",
+                (i, value),
+                xytext=(aside, 15 if above else -15),
+                textcoords="offset points",
+                color=rb.INK,
+                fontsize=14,
+                fontweight="bold",
+                ha="center",
+                va="bottom" if above else "top",
+                zorder=6,
+                path_effects=rb.halo(4),
+            )
+    ax.set_xticks(range(count))
+    ax.set_xticklabels([f"{r['start']}–{r['end']}′" for r in rows[HOME_ID]])
+    ax.tick_params(length=0, labelsize=13, colors=rb.SOFT, pad=10)
+    ax.yaxis.set_major_locator(mticker.MaxNLocator(5, integer=True))
+    ax.grid(axis="y", color=rb.LINE, lw=0.8, alpha=0.45, zorder=0)
+    ax.set_axisbelow(True)
     fig.text(
-        0.945,
-        0.035,
-        "FULL VISUAL REDESIGN · REAL MATCH DATA",
-        ha="right",
-        fontsize=8,
-        color=NEUTRAL,
+        0.345,
+        0.952,
+        "▲  Harder press",
+        color=rb.ACCENT,
+        fontsize=12,
+        fontweight="bold",
+        va="center",
     )
     return save(fig, "70_pressing_timeline.png")
 
 
 def control_and_points(events):
-    """Who deserved what: expected points from the shots, and minutes as the likelier winner."""
+    """What the chances deserved, and who was the likelier winner as the match went on."""
     from football_analysis.metrics.match_extras import expected_points, game_control
     from football_analysis.metrics.match_metrics import win_probability
 
+    rb = report_board
     xp = expected_points(events, HOME_ID, AWAY_ID)
     control = game_control(events, HOME_ID, AWAY_ID)
     curve = win_probability(events, HOME_ID, AWAY_ID)
-    fig = plt.figure(figsize=(14, 9), facecolor=BG)
-    favoured = HOME_NAME if xp["home_xpts"] >= xp["away_xpts"] else AWAY_NAME
-    base.amoled_header(
-        fig,
-        f"The chances were worth {xp['home_xpts']:.1f} points to {HOME_NAME} and "
-        f"{xp['away_xpts']:.1f} to {AWAY_NAME}",
-        "Expected points: every shot replayed at its xG · the curve is each side's chance of "
-        "winning as the match went on",
+    level = "#8A8F98" if not base.IS_LIGHT_THEME else "#9AA3AD"
+    ends = [
+        (xp["home_win"], _team_mark_color(HOME_ID), f"{HOME_NAME} win"),
+        (xp["draw"], level, "Draw"),
+        (xp["away_win"], _team_mark_color(AWAY_ID), f"{AWAY_NAME} win"),
+    ]
+    likely = max(ends, key=lambda e: e[0])
+    title = (
+        f"On these chances a draw comes up {likely[0]:.0%} of the time"
+        if likely[2] == "Draw"
+        else f"On these chances {likely[2]} {likely[0]:.0%} of the time"
     )
-    # Left: the three outcomes as one stacked bar.
-    bar = fig.add_axes([0.08, 0.60, 0.84, 0.12])
-    bar.set_axis_off()
-    left = 0.0
-    for share, colour, label in (
-        (xp["home_win"], HOME, f"{HOME_NAME} win"),
-        (xp["draw"], NEUTRAL, "Draw"),
-        (xp["away_win"], AWAY, f"{AWAY_NAME} win"),
-    ):
-        bar.barh(0, share, left=left, color=colour, height=0.8)
-        if share >= 0.07:
-            bar.text(
-                left + share / 2,
-                0,
-                f"{label}\n{share:.0%}",
+    fig, y = rb.open_page(
+        "Expected points",
+        title,
+        "Every shot replayed at its xG: how often each side would win, and the points it would take on average.",
+        "The curve is a simple estimate from the score, the time left and the chances so far. "
+        "It is not a betting model.",
+    )
+    y = rb.figures(
+        fig,
+        y,
+        [
+            (f"{xp['home_xpts']:.2f}", f"expected points, {HOME_NAME}"),
+            (f"{xp['away_xpts']:.2f}", f"expected points, {AWAY_NAME}"),
+        ],
+    )
+    _sides_key(fig, y - 0.004, [(colour, label) for _, colour, label in ends])
+
+    left, wide = 0.345, 0.625
+    rb.heading(fig, left, 0.942, "If the chances were played again")
+    x = left
+    for share, colour, _label in ends:
+        cell = wide * share
+        fig.add_artist(
+            Rectangle(
+                (x, 0.800),
+                max(cell - 0.002, 0.0005),
+                0.108,
+                transform=fig.transFigure,
+                facecolor=colour,
+                edgecolor="none",
+            )
+        )
+        text = f"{share:.0%}"
+        if rb.text_width(fig, text, **display(34)) < cell - 0.008:
+            fig.text(
+                x + cell / 2,
+                0.852,
+                text,
+                color=text_on_fill(colour),
                 ha="center",
                 va="center",
-                fontsize=10,
-                fontweight="bold",
-                color=text_on_fill(colour),
+                **display(34),
             )
-        left += share
-    bar.set_xlim(0, 1)
-    # Below: the win-probability curve with the control shares.
-    ax = fig.add_axes([0.08, 0.14, 0.84, 0.38])
-    base.clean_ax(ax)
-    if not curve.empty:
-        ax.fill_between(curve["minute"], 0, curve["home_win"], color=HOME, alpha=0.35, lw=0)
-        ax.plot(curve["minute"], curve["home_win"], color=HOME, lw=2.4, label=f"{HOME_NAME} win")
-        ax.plot(curve["minute"], curve["away_win"], color=AWAY, lw=2.4, label=f"{AWAY_NAME} win")
-        ax.plot(curve["minute"], curve["draw"], color=NEUTRAL, lw=1.4, ls="--", label="Draw")
+        x += cell
+
+    rb.heading(fig, left, 0.725, "Who was likelier to win, minute by minute")
+    said = [
+        f"{name} {control[side]:.0f}% of the match"
+        for side, name in (("home", HOME_NAME), ("away", AWAY_NAME))
+    ]
+    said.append(f"neither {control['level']:.0f}%")
+    text = "Likelier winner:  " + "  ·  ".join(said)
+    size = rb.fit(fig, text, 13, wide)
+    fig.text(left, 0.688, text, color=rb.SOFT, fontsize=size, va="center")
+    ax = fig.add_axes([left + 0.040, 0.095, wide - 0.040, 0.560])
+    ax.set_facecolor("none")
+    for spine in ax.spines.values():
+        spine.set_visible(False)
+    for column, (_, colour, _label), lw in zip(("home_win", "draw", "away_win"), ends, (4, 2.2, 4)):
+        if not curve.empty:
+            ax.plot(
+                curve["minute"],
+                curve[column],
+                color=colour,
+                lw=lw,
+                ls="-" if lw > 3 else (0, (4, 3)),
+                zorder=4 if lw > 3 else 3,
+                solid_capstyle="round",
+                clip_on=False,
+            )
+    last = max(1.0, float(curve["minute"].max())) if not curve.empty else 90.0
+    ax.set_xlim(0, last)
     ax.set_ylim(0, 1)
+    ax.yaxis.set_major_locator(mticker.MultipleLocator(0.25))
     ax.yaxis.set_major_formatter(mticker.PercentFormatter(1.0))
-    ax.set_xlabel("Minute", fontsize=9, color=MUTED)
-    ax.grid(axis="y", color=GRID, lw=0.7, alpha=0.7)
-    ax.legend(loc="upper left", frameon=False, fontsize=9, labelcolor=TEXT, ncol=3)
-    fig.text(
-        0.08,
-        0.80,
-        f"LIKELIER WINNER FOR   {HOME_NAME.upper()} {control['home']:.0f}% OF THE MATCH   ·   "
-        f"{AWAY_NAME.upper()} {control['away']:.0f}%   ·   LEVEL {control['level']:.0f}%",
-        color=TEXT,
-        fontsize=9,
-        fontweight="bold",
-    )
-    fig.text(
-        0.08,
-        0.075,
-        f"On these chances {favoured} wins the replay most often. The curve is a transparent "
-        "heuristic on score, time and xG, not a betting model.",
-        color=NEUTRAL,
-        fontsize=7.5,
-    )
-    fig.text(
-        0.945,
-        0.035,
-        "FULL VISUAL REDESIGN · REAL MATCH DATA",
-        ha="right",
-        fontsize=8,
-        color=NEUTRAL,
-    )
+    ticks = [t for t in (0, 15, 30, 45, 60, 75, 90, 105, 120) if t <= last]
+    ax.set_xticks(ticks)
+    ax.set_xticklabels([f"{t}′" for t in ticks])
+    ax.tick_params(length=0, labelsize=12.5, colors=rb.SOFT, pad=8)
+    ax.grid(axis="y", color=rb.LINE, lw=0.8, alpha=0.45, zorder=0)
+    ax.set_axisbelow(True)
     return save(fig, "71_control_and_points.png")
 
 
 def creation_corridors_map(events):
-    """Dual attacking-half pitch maps showing Zone 14, half-spaces, cutbacks & through-balls."""
-    from matplotlib.patches import FancyArrowPatch
+    """Passes into the three pockets round the edge of the box, cutbacks and through balls."""
     from football_analysis.metrics.match_extras import cutbacks as get_cutbacks
     from football_analysis.metrics.match_metrics import (
         BOX_X,
         FINAL_THIRD_X,
-        _bool_series,
-        _numeric_series,
         _qualifier_tokens,
         channel_creation_breakdown,
         live_event_mask,
     )
 
-    fig = plt.figure(figsize=(14.8, 9.6), facecolor=BG)
-    base.amoled_header(
-        fig,
-        f"Creation Corridors: Zone 14 & Half-Spaces · {HOME_NAME} vs {AWAY_NAME}",
-        "Completed passes into Zone 14 & half-spaces · Cutbacks & through-balls highlighted",
+    rb = report_board
+    counts = {team: channel_creation_breakdown(events, team) for team in (HOME_ID, AWAY_ID)}
+    total = {
+        team: found["zone14_passes"] + found["half_space_passes"] for team, found in counts.items()
+    }
+    more, less = sorted(total, key=lambda team: -total[team])
+    title = (
+        f"{total[more]} passes each into the pockets"
+        if total[more] == total[less]
+        else f"{TEAM_NAME[more]} found the pockets {total[more]} times, {TEAM_NAME[less]} {total[less]}"
     )
-
-    z14_col = EVENT_HIGHLIGHT
-    rhs_col = "#16B3A3"
-    lhs_col = "#3B8CE8"
-    cut_col = "#FACC15" if not IS_LIGHT_THEME else "#D97706"
-    tb_col = "#F97316"
-
-    y_low = 48.0 * PITCH_LENGTH / 100.0
-    panels = [
-        (HOME_ID, HOME, HOME_NAME, 0.045),
-        (AWAY_ID, AWAY, AWAY_NAME, 0.525),
-    ]
-
-    live_ok = (
-        live_event_mask(events)
-        & _bool_series(events, "is_pass")
-        & events.get("outcome", pd.Series("", index=events.index))
-        .astype(str)
-        .str.lower()
-        .eq("successful")
+    fig, y = rb.open_page(
+        "Passes into the pockets",
+        title,
+        "Completed passes into the three shaded areas: in front of the box and down each side of it.",
+        "The areas are known as Zone 14 and the half-spaces. Corners, free kicks and throws are left "
+        "out of their count. Cutback: a pass pulled back from near the goal line. Cutbacks and "
+        "through balls are drawn whether completed or not.",
     )
+    key = rb.inches(fig, [rb.LEFT, y - 0.140, 0.27, 0.132])
+    colours = {team: _team_mark_color(team) for team in counts}
+    kinds = (("pass", "Pass into a pocket"), ("cut", "Cutback"), ("through", "Through ball"))
 
-    for tid, tcol, tname, left in panels:
-        pitch = fig.add_axes([left, 0.17, 0.43, 0.61])
-        pitch.set_facecolor(BG)
-        draw_long_pitch(pitch)
-        pitch.set_xlim(-PITCH_WIDTH / 2 - 2.5, PITCH_WIDTH / 2 + 2.5)
-        pitch.set_ylim(y_low, PITCH_LENGTH + 6.5)
-        pitch_clip = Rectangle(
-            (-PITCH_WIDTH / 2, y_low),
-            PITCH_WIDTH,
-            PITCH_LENGTH - y_low,
-            transform=pitch.transData,
-        )
+    def draw(ax, start, end, kind, colour, z=3.0):
+        if kind == "pass":
+            _move(ax, start, end, _dim(colour, 0.75), 1.4, 0.95, z, 8)
+        else:
+            ink = rb.INK if kind == "cut" else rb.ACCENT
+            _move(ax, start, end, ink, 2.4, 1.0, z + 2, 13)
 
-        ch = channel_creation_breakdown(events, tid)
-        cb_df = get_cutbacks(events, tid)
-        own_live = events[events["team_id"].eq(tid) & live_event_mask(events)]
-        tb_df = own_live[
-            own_live.get("qualifier_names", pd.Series("", index=own_live.index)).map(
-                lambda v: "throughball" in _qualifier_tokens(v)
-            )
-            & _bool_series(own_live, "is_pass")
-        ].dropna(subset=["x", "y", "end_x", "end_y"])
+    for i, (kind, label) in enumerate(kinds):
+        at = 0.396 * (i + 0.5)
+        if kind == "pass":
+            draw(key, (0, at), (0.36, at), kind, colours[HOME_ID])
+            draw(key, (0.46, at), (0.82, at), kind, colours[AWAY_ID])
+        else:
+            draw(key, (0, at), (0.82, at), kind, rb.INK)
+        size = rb.fit(fig, label, 12, 0.200)
+        key.text(1.02, at, label, color=rb.SOFT, fontsize=size, va="center")
 
-        # Shade the 3 creation pockets (x in [66.7, 83.5]): LHS (y 63.2..78.9), Z14 (36.8..63.2), RHS (21.1..36.8)
-        zones = [
-            ("LHS", 63.2, 78.9, lhs_col, ch["left_half_space_passes"]),
-            ("ZONE 14", 36.8, 63.2, z14_col, ch["zone14_passes"]),
-            ("RHS", 21.1, 36.8, rhs_col, ch["right_half_space_passes"]),
-        ]
-        for zlabel, y0, y1, zcol, zcnt in zones:
-            zx1, zy1 = attack_xy([FINAL_THIRD_X], [y0])
-            zx2, zy2 = attack_xy([BOX_X], [y1])
-            rx0, rx1 = min(zx1[0], zx2[0]), max(zx1[0], zx2[0])
-            ry0, ry1 = min(zy1[0], zy2[0]), max(zy1[0], zy2[0])
-            pitch.add_patch(
-                Rectangle(
-                    (rx0, ry0),
-                    rx1 - rx0,
-                    ry1 - ry0,
-                    facecolor=zcol,
-                    alpha=0.14 if not IS_LIGHT_THEME else 0.18,
-                    edgecolor=zcol,
-                    lw=1.3,
-                    ls="--",
-                    zorder=1,
-                )
-            )
-            pitch.text(
-                (rx0 + rx1) / 2,
-                ry0 - 1.2,
-                f"{zlabel}: {zcnt}",
-                color=TEXT,
-                fontsize=7.6,
-                fontweight="bold",
+    for team, ax, _inch, left in _two_halves(fig):
+        colour, found = colours[team], counts[team]
+        pockets = _pocket_passes(events, team)
+        spots = {
+            "left": (63.2, 78.9, 94.2, found["left_half_space_passes"]),
+            "centre": (36.8, 63.2, BOX_X, found["zone14_passes"]),
+            "right": (21.1, 36.8, 94.2, found["right_half_space_passes"]),
+        }
+        for name, (y0, y1, far, n) in spots.items():
+            x, _ = _pitch_patch(ax, FINAL_THIRD_X, far, y0, y1, colour, 0.22, _dim(colour, 0.7))
+            ax.text(
+                x,
+                FINAL_THIRD_X * PITCH_LENGTH / 100 - 3.4,
+                str(n),
+                color=rb.INK,
                 ha="center",
-                va="top",
-                bbox=dict(boxstyle="round,pad=0.22", fc=PANEL, ec=zcol, lw=1.0, alpha=0.94),
-                zorder=6,
+                va="center",
+                zorder=9,
+                path_effects=rb.halo(4),
+                **display(26),
             )
-
-        # Plot completed corridor passes (clipped strictly inside the cropped pitch)
-        t_passes = events[events["team_id"].eq(tid) & live_ok].dropna(
+            for row in pockets[name].itertuples():
+                start, end = (
+                    tuple(float(v[0]) for v in attack_xy([a], [b]))
+                    for a, b in ((row.x, row.y), (row.end_x, row.end_y))
+                )
+                draw(ax, start, end, "pass", colour)
+        cuts = get_cutbacks(events, team)
+        live = events[
+            events["team_id"].eq(team) & live_event_mask(events) & as_bool(events["is_pass"])
+        ]
+        names = live.get("qualifier_names", pd.Series("", index=live.index)).map(_qualifier_tokens)
+        through = live[names.map(lambda t: "throughball" in t)].dropna(
             subset=["x", "y", "end_x", "end_y"]
         )
-        ex_v = _numeric_series(t_passes, "end_x", np.nan)
-        ey_v = _numeric_series(t_passes, "end_y", np.nan)
-        in_z = ex_v.ge(FINAL_THIRD_X) & ex_v.lt(BOX_X)
-        corridor_sets = [
-            (t_passes[in_z & ey_v.between(36.8, 63.2)], z14_col, 0.72, 1.35, 3),
-            (t_passes[in_z & ey_v.ge(21.1) & ey_v.lt(36.8)], rhs_col, 0.72, 1.35, 3),
-            (t_passes[in_z & ey_v.gt(63.2) & ey_v.le(78.9)], lhs_col, 0.72, 1.35, 3),
-        ]
-        for sub, col, al, lw_, zo in corridor_sets:
-            if sub.empty:
-                continue
-            sx, sy = attack_xy(sub["x"], sub["y"])
-            dx, dy = attack_xy(sub["end_x"], sub["end_y"])
-            for x0, y0, x1, y1 in zip(sx, sy, dx, dy):
-                arr = FancyArrowPatch(
-                    (x0, y0),
-                    (x1, y1),
-                    arrowstyle="-|>",
-                    mutation_scale=9.5,
-                    color=col,
-                    lw=lw_,
-                    alpha=al,
-                    shrinkA=0,
-                    shrinkB=0,
-                    zorder=zo,
-                    clip_on=True,
+        for kind, frame in (("cut", cuts), ("through", through)):
+            for row in frame.dropna(subset=["x", "y", "end_x", "end_y"]).itertuples():
+                start, end = (
+                    tuple(float(v[0]) for v in attack_xy([a], [b]))
+                    for a, b in ((row.x, row.y), (row.end_x, row.end_y))
                 )
-                arr.set_clip_path(pitch_clip)
-                pitch.add_patch(arr)
-            pitch.scatter(
-                dx, dy, s=16, color=col, edgecolors=BG, linewidths=0.5, alpha=0.95, zorder=zo + 1
-            )
-
-        # Overlay cutbacks & through-balls
-        for extra_df, col, zo in ((cb_df, cut_col, 5), (tb_df, tb_col, 5)):
-            if extra_df is None or extra_df.empty:
-                continue
-            ed = extra_df.dropna(subset=["x", "y", "end_x", "end_y"])
-            if ed.empty:
-                continue
-            sx, sy = attack_xy(ed["x"], ed["y"])
-            dx, dy = attack_xy(ed["end_x"], ed["end_y"])
-            for x0, y0, x1, y1 in zip(sx, sy, dx, dy):
-                arr = FancyArrowPatch(
-                    (x0, y0),
-                    (x1, y1),
-                    arrowstyle="-|>",
-                    mutation_scale=11.0,
-                    color=col,
-                    lw=2.1,
-                    alpha=0.94,
-                    shrinkA=0,
-                    shrinkB=0,
-                    zorder=zo,
-                    clip_on=True,
-                )
-                arr.set_clip_path(pitch_clip)
-                pitch.add_patch(arr)
-            pitch.scatter(
-                dx, dy, s=30, marker="D", color=col, edgecolors=BG, linewidths=0.7, zorder=zo + 1
-            )
-
-        pitch.set_title(
-            f"{tname}  ·  Z14: {ch['zone14_passes']}  ·  Half-spaces: {ch['half_space_passes']} (L {ch['left_half_space_passes']} / R {ch['right_half_space_passes']})  ·  Cutbacks: {len(cb_df)}  ·  Through-balls: {len(tb_df)}",
-            color=tcol,
-            fontsize=9.4,
-            fontweight="bold",
-            pad=8,
+                draw(ax, start, end, kind, colour)
+        for artist in list(ax.texts):
+            if getattr(artist, "arrow_patch", None) is not None:
+                artist.arrow_patch.set_clip_on(True)
+                artist.arrow_patch.set_clip_box(ax.bbox)
+        _figure_rows(
+            fig,
+            left + 0.004,
+            0.372,
+            0.292,
+            [
+                ("In front of the box", str(found["zone14_passes"])),
+                ("Left strip", str(found["left_half_space_passes"])),
+                ("Right strip", str(found["right_half_space_passes"])),
+                ("Cutbacks", str(len(cuts))),
+                ("Through balls tried", str(len(through))),
+            ],
+            0.058,
         )
-
-    # Bottom shared legend bar
-    leg = fig.add_axes([0.045, 0.085, 0.91, 0.055], facecolor=PANEL)
-    leg.set_xticks([])
-    leg.set_yticks([])
-    for sp in leg.spines.values():
-        sp.set_color(GRID)
-    items = [
-        ("o", z14_col, "Zone 14 pass (central edge)"),
-        ("o", rhs_col, "Right half-space pass"),
-        ("o", lhs_col, "Left half-space pass"),
-        ("D", cut_col, "Cutback (inside box)"),
-        ("D", tb_col, "Through-ball attempt"),
-    ]
-    xs = np.linspace(0.04, 0.80, len(items))
-    for x0, (mk, col, lab) in zip(xs, items):
-        leg.scatter([x0], [0.5], s=55, marker=mk, color=col, edgecolors=BG, linewidths=0.8)
-        leg.text(
-            x0 + 0.015,
-            0.5,
-            lab,
-            color=TEXT,
-            fontsize=8.4,
-            fontweight="bold",
-            va="center",
-            ha="left",
-        )
-    leg.set_xlim(0, 1)
-    leg.set_ylim(0, 1)
-
-    fig.text(
-        0.945,
-        0.035,
-        "FULL VISUAL REDESIGN · REAL MATCH DATA",
-        ha="right",
-        fontsize=8,
-        color=NEUTRAL,
-    )
     return save(fig, "72_creation_corridors.png")
 
 
 def shot_zones_map(events):
-    """Dual attacking-box shot anatomy maps: 6-yard box, 18-yard box, outside, headed & first-touch."""
-    from football_analysis.metrics.match_metrics import (
-        BOX_X,
-        _bool_series,
-        _numeric_series,
-        _qualifier_tokens,
-        shot_breakdown_zones,
-    )
+    """How close each side's shots were taken from, and how they were struck."""
+    from football_analysis.metrics.match_metrics import shot_breakdown_zones
 
-    fig = plt.figure(figsize=(14.8, 9.6), facecolor=BG)
-    base.amoled_header(
+    rb = report_board
+    zones = {team: shot_breakdown_zones(events, team) for team in (HOME_ID, AWAY_ID)}
+    inside = sum(z["box_shots"] for z in zones.values())
+    total = inside + sum(z["out_of_box_shots"] for z in zones.values())
+    mask = as_bool(events["is_shot"])
+    for flag in ("is_own_goal", "is_penalty_shootout"):
+        mask &= ~as_bool(events.get(flag, pd.Series(False, index=events.index)))
+    shots = events[mask].dropna(subset=["x", "y"]).copy()
+    shots["_worth"] = pd.to_numeric(shots["xG"], errors="coerce").fillna(0).clip(lower=0)
+    shots["_goal"] = as_bool(shots.get("is_goal", pd.Series(False, index=shots.index)))
+    fig, y = rb.open_page(
+        "Where the shots came from",
+        f"{inside} of {total} shots came from inside the box" if total else "No shots",
+        "Every shot by how close it was. Bigger circle = better chance (xG).",
+        "Penalties count as shots inside the box. First-time: hit without a touch to control it. "
+        "Own goals are left out.",
+    )
+    y = rb.figures(
         fig,
-        f"Shot Anatomy & Pitch Zones (npxG) · {HOME_NAME} vs {AWAY_NAME}",
-        "6-yard box vs 18-yard box vs outside box · Marker shape = header / first-touch / foot · Size = xG",
+        y,
+        [
+            (f"{zones[team]['npxG']:.2f}", f"{TEAM_NAME[team]}, xG without penalties")
+            for team in zones
+        ],
     )
+    key = rb.inches(fig, [rb.LEFT, y - 0.096, 0.27, 0.088])
+    for i, (goal, label) in enumerate(((True, "Goal"), (False, "No goal"))):
+        at = 0.396 * (i + 0.5)
+        for k, team in enumerate(zones):
+            colour = _team_mark_color(team)
+            face, edge = (colour, rb.INK) if goal else (_dim(colour), colour)
+            rb.disc(key, 0.13 + 0.32 * k, at, 0.105, face, edge, 2.4 if goal else 1.8)
+        key.text(0.72, at, label, color=rb.SOFT, fontsize=12, va="center")
 
-    sb_col = EVENT_HIGHLIGHT
-    box_col = "#3B8CE8"
-    out_col = "#9CA3AF" if not IS_LIGHT_THEME else "#6B7280"
-    y_low = 56.0 * PITCH_LENGTH / 100.0
-
-    sh_mask = (
-        _bool_series(events, "is_shot")
-        & ~_bool_series(events, "is_own_goal")
-        & ~_bool_series(events, "is_penalty_shootout")
-    )
-
-    for tid, tcol, tname, left in (
-        (HOME_ID, HOME, HOME_NAME, 0.045),
-        (AWAY_ID, AWAY, AWAY_NAME, 0.525),
-    ):
-        pitch = fig.add_axes([left, 0.21, 0.43, 0.57])
-        pitch.set_facecolor(BG)
-        draw_long_pitch(pitch)
-        pitch.set_xlim(-PITCH_WIDTH / 2 - 2.5, PITCH_WIDTH / 2 + 2.5)
-        pitch.set_ylim(y_low, PITCH_LENGTH + 6.5)
-
-        # Shade 18-yard box and 6-yard box
-        bx1, by1 = attack_xy([BOX_X], [21.1])
-        bx2, by2 = attack_xy([100.0], [78.9])
-        pitch.add_patch(
-            Rectangle(
-                (min(bx1[0], bx2[0]), min(by1[0], by2[0])),
-                abs(bx2[0] - bx1[0]),
-                abs(by2[0] - by1[0]),
-                facecolor=box_col,
-                alpha=0.11 if not IS_LIGHT_THEME else 0.14,
-                edgecolor="none",
-                zorder=1,
-            )
-        )
-        sx1, sy1 = attack_xy([94.2], [36.8])
-        sx2, sy2 = attack_xy([100.0], [63.2])
-        pitch.add_patch(
-            Rectangle(
-                (min(sx1[0], sx2[0]), min(sy1[0], sy2[0])),
-                abs(sx2[0] - sx1[0]),
-                abs(sy2[0] - sy1[0]),
-                facecolor=sb_col,
-                alpha=0.22 if not IS_LIGHT_THEME else 0.26,
-                edgecolor=sb_col,
-                lw=1.2,
-                zorder=2,
-            )
-        )
-
-        shots = events[sh_mask & events["team_id"].eq(tid)].dropna(subset=["x", "y"]).copy()
-        if not shots.empty:
-            xg_v = _numeric_series(shots, "xG", 0.0).clip(lower=0.0)
-            x_v = _numeric_series(shots, "x", np.nan)
-            y_v = _numeric_series(shots, "y", np.nan)
-            tokens = shots.get("qualifier_names", pd.Series("", index=shots.index)).map(
-                _qualifier_tokens
-            )
-            is_pen = _bool_series(shots, "is_penalty") | tokens.map(lambda s: "penalty" in s)
-            q_small = tokens.map(
-                lambda s: bool(s & {"smallboxcentre", "smallboxleft", "smallboxright"})
-            )
-            q_box = (
-                q_small
-                | tokens.map(
-                    lambda s: bool(
-                        s & {"boxcentre", "boxleft", "boxright", "deepboxleft", "deepboxright"}
-                    )
+    for team, ax, _inch, left in _two_halves(fig):
+        colour, found = _team_mark_color(team), zones[team]
+        for deep, wide, shade in ((16.5, 40.32, 0.12), (5.5, 18.32, 0.22)):
+            ax.add_patch(
+                Rectangle(
+                    (-wide / 2, PITCH_LENGTH - deep),
+                    wide,
+                    deep,
+                    facecolor=mcolors.to_rgba(colour, shade),
+                    edgecolor="none",
+                    zorder=1,
                 )
-                | is_pen
             )
-            q_out = tokens.map(
-                lambda s: bool(s & {"outofboxcentre", "outofboxleft", "outofboxright"})
+        own = shots[shots["team_id"].eq(team)].sort_values("_worth", ascending=False, kind="stable")
+        px, py = attack_xy(own["x"], own["y"])
+        for i, row in enumerate(own.itertuples()):
+            goal, worth = bool(own["_goal"].iloc[i]), float(own["_worth"].iloc[i])
+            face, edge = (colour, rb.INK) if goal else (_dim(colour), colour)
+            radius = 0.85 + 2.1 * np.sqrt(worth)
+            rb.disc(
+                ax,
+                px[i],
+                py[i],
+                radius,
+                face,
+                edge,
+                2.4 if goal else 1.7,
+                zorder=5 + i * 0.02 + goal,
             )
-            small_box = q_small | (~q_out & ~q_box & x_v.ge(94.2) & y_v.between(36.8, 63.2))
-            in_box = q_box | small_box | (~q_out & x_v.ge(BOX_X) & y_v.between(21.1, 78.9))
-            is_head = _bool_series(shots, "is_header") | tokens.map(lambda s: "head" in s)
-            is_first = tokens.map(lambda s: "firsttouch" in s)
-            is_goal = _bool_series(shots, "is_goal")
 
-            px, py = attack_xy(x_v, y_v)
-            sizes = 80 + xg_v.to_numpy() * 820
-            colors = np.where(small_box, sb_col, np.where(in_box, box_col, out_col))
+        # The box counts penalties and the figure in the panel does not: say so, or a part
+        # reads as larger than its whole.
+        spots = own.get("qualifier_names", pd.Series("", index=own.index)).astype(str)
+        pens = as_bool(own.get("is_penalty", pd.Series(False, index=own.index)))
+        pens = int((pens | spots.str.contains("'Penalty'")).sum())
+        with_pens = f", {pens} {'penalty' if pens == 1 else 'penalties'}" if pens else ""
 
-            for i in range(len(shots)):
-                mk = "^" if is_head.iloc[i] else ("D" if is_first.iloc[i] else "o")
-                ec = SHOT_GOAL if is_goal.iloc[i] else BG
-                lw_ = 2.0 if is_goal.iloc[i] else 0.9
-                pitch.scatter(
-                    [px[i]],
-                    [py[i]],
-                    s=sizes[i] * (1.2 if is_goal.iloc[i] else 1.0),
-                    marker=mk,
-                    facecolors=colors[i],
-                    edgecolors=ec,
-                    linewidths=lw_,
-                    alpha=0.95,
-                    zorder=5 if is_goal.iloc[i] else 4,
-                )
+        def said(name, found=found):
+            n = found[f"{name}_shots"]
+            return f"{n}  ·  {found[f'{name}_xg']:.2f} xG" if n else "none"
 
-        zb = shot_breakdown_zones(events, tid)
-        # The zones count penalties and npxG does not: the box printed more
-        # xG than the side's whole total, with nothing to say why.
-        pens = 0 if shots.empty else int(is_pen.sum())
-        with_pens = f" with {pens} {'penalty' if pens == 1 else 'penalties'}" if pens else ""
-        pitch.set_title(
-            f"{tname}  ·  npxG {zb['npxG']:.2f}  ·  Box {zb['box_shots']} ({zb['box_xg']:.2f} xG{with_pens})",
-            color=tcol,
-            fontsize=9.8,
-            fontweight="bold",
-            pad=8,
+        _figure_rows(
+            fig,
+            left + 0.004,
+            0.372,
+            0.292,
+            [
+                (f"Inside the box{with_pens}", said("box")),
+                ("   of them, in the six-yard box", said("small_box")),
+                ("Outside the box", said("out_of_box")),
+                ("Headers", said("headed")),
+                ("First-time shots", said("first_touch")),
+            ],
+            0.058,
         )
-
-        # Zone summary strip directly beneath each pitch
-        card = fig.add_axes([left, 0.125, 0.43, 0.068], facecolor=PANEL)
-        card.set_xticks([])
-        card.set_yticks([])
-        for sp in card.spines.values():
-            sp.set_color(GRID)
-        cols_info = [
-            ("6-YD BOX", f"{zb['small_box_shots']} ({zb['small_box_xg']:.2f})", sb_col),
-            ("ALL BOX", f"{zb['box_shots']} ({zb['box_xg']:.2f})", box_col),
-            ("OUTSIDE", f"{zb['out_of_box_shots']} ({zb['out_of_box_xg']:.2f})", out_col),
-            ("HEADED", f"{zb['headed_shots']} ({zb['headed_xg']:.2f})", TEXT),
-            ("1ST-TOUCH", f"{zb['first_touch_shots']} ({zb['first_touch_xg']:.2f})", TEXT),
-        ]
-        for ci, (clab, cval, ccol) in enumerate(cols_info):
-            cx = (ci + 0.5) / len(cols_info)
-            card.text(
-                cx,
-                0.68,
-                clab,
-                color=MUTED,
-                fontsize=7.0,
-                fontweight="bold",
-                ha="center",
-                va="center",
-            )
-            card.text(
-                cx,
-                0.28,
-                cval,
-                color=ccol,
-                fontsize=8.4,
-                fontweight="bold",
-                ha="center",
-                va="center",
-            )
-        card.set_xlim(0, 1)
-        card.set_ylim(0, 1)
-
-    # Bottom shared legend
-    leg = fig.add_axes([0.045, 0.06, 0.91, 0.045], facecolor=BG)
-    leg.set_xticks([])
-    leg.set_yticks([])
-    for sp in leg.spines.values():
-        sp.set_visible(False)
-    items = [
-        ("o", sb_col, BG, "6-yard box"),
-        ("o", box_col, BG, "18-yard box"),
-        ("o", out_col, BG, "Outside box"),
-        ("^", MUTED, BG, "Headed shot"),
-        ("D", MUTED, BG, "First-touch shot"),
-        ("o", PANEL, SHOT_GOAL, "Goal (gold ring)"),
-    ]
-    xs = np.linspace(0.05, 0.84, len(items))
-    for x0, (mk, fc, ec, lab) in zip(xs, items):
-        leg.scatter([x0], [0.5], s=60, marker=mk, facecolors=fc, edgecolors=ec, linewidths=1.5)
-        leg.text(
-            x0 + 0.014,
-            0.5,
-            lab,
-            color=TEXT,
-            fontsize=8.3,
-            fontweight="bold",
-            va="center",
-            ha="left",
-        )
-    leg.set_xlim(0, 1)
-    leg.set_ylim(0, 1)
-
-    fig.text(
-        0.945,
-        0.025,
-        "FULL VISUAL REDESIGN · REAL MATCH DATA",
-        ha="right",
-        fontsize=8,
-        color=NEUTRAL,
-    )
     return save(fig, "73_shot_zones_map.png")
 
 
 def high_turnovers_errors_map(events, match_info=None):
-    """Dual pitch maps of high turnovers forced (x >= 66.7) and opposition defensive errors."""
-    from football_analysis.metrics.match_extras import expected_points
+    """Balls won in the final third, the mistakes that gave one away, and what followed."""
     from football_analysis.metrics.match_metrics import (
         FINAL_THIRD_X,
-        _bool_series,
-        build_possessions,
         high_turnovers_forced,
         live_event_mask,
         team_errors_summary,
     )
 
-    fig = plt.figure(figsize=(14.8, 9.6), facecolor=BG)
-    base.amoled_header(
-        fig,
-        f"High Turnovers Forced, Errors & Expected Points · {HOME_NAME} vs {AWAY_NAME}",
-        "Turnovers won in attacking third (x >= 66.7) -> shot links · Opponent errors forced · xPts & age",
-    )
-
-    ev_tagged, possessions = build_possessions(events)
-    xp = expected_points(events, HOME_ID, AWAY_ID)
+    rb = report_board
+    tagged, possessions = build_possessions(events)
     ages = (match_info or {}).get("average_age") or {}
-    y_low = 48.0 * PITCH_LENGTH / 100.0
-    third_y = FINAL_THIRD_X * PITCH_LENGTH / 100.0
-    live_ev = events[live_event_mask(events)].copy()
-    err_col = EVENT_FAILURE
-    goal_col = SHOT_GOAL
-
-    side_specs = [
-        (
-            HOME_ID,
-            AWAY_ID,
-            HOME,
-            HOME_NAME,
-            float(xp.get("home_xpts") or 0.0),
-            ages.get("home"),
-            0.045,
-        ),
-        (
-            AWAY_ID,
-            HOME_ID,
-            AWAY,
-            AWAY_NAME,
-            float(xp.get("away_xpts") or 0.0),
-            ages.get("away"),
-            0.525,
-        ),
-    ]
-
-    for tid, oid, tcol, tname, side_xp, side_age, left in side_specs:
-        pitch = fig.add_axes([left, 0.21, 0.43, 0.57])
-        pitch.set_facecolor(BG)
-        draw_long_pitch(pitch)
-        pitch.set_xlim(-PITCH_WIDTH / 2 - 2.5, PITCH_WIDTH / 2 + 2.5)
-        pitch.set_ylim(y_low, PITCH_LENGTH + 6.5)
-
-        # Shade attacking-third high-turnover pressing zone
-        pitch.add_patch(
-            Rectangle(
-                (-PITCH_WIDTH / 2, third_y),
-                PITCH_WIDTH,
-                PITCH_LENGTH - third_y,
-                facecolor=tcol,
-                alpha=0.07 if not IS_LIGHT_THEME else 0.09,
-                edgecolor="none",
-                zorder=0,
-            )
-        )
-        pitch.plot(
-            [-PITCH_WIDTH / 2, PITCH_WIDTH / 2],
-            [third_y, third_y],
-            color=EVENT_HIGHLIGHT,
-            lw=1.3,
-            ls="--",
-            zorder=1,
-        )
-        pitch.text(
-            -PITCH_WIDTH / 2 + 1.0,
-            third_y + 1.0,
-            "HIGH TURNOVER LINE (x = 66.7)",
-            color=EVENT_HIGHLIGHT,
-            fontsize=6.8,
-            fontweight="bold",
-            ha="left",
-            va="bottom",
-            bbox=dict(boxstyle="round,pad=0.22", facecolor=BG, edgecolor="none", alpha=0.88),
-            zorder=8,
-        )
-
-        # High turnovers forced by tid
-        if not possessions.empty:
-            hi = possessions[
-                possessions["team_id"].eq(tid)
-                & possessions["start_reason"].astype(str).isin({"opponent_turnover", "recovery"})
-                & pd.to_numeric(possessions["start_x"], errors="coerce").ge(FINAL_THIRD_X)
-            ].dropna(subset=["start_x", "start_y"])
-            for _, prow in hi.iterrows():
-                px, py = attack_xy([prow["start_x"]], [prow["start_y"]])
-                has_shot = float(prow.get("shots") or 0) > 0
-                has_goal = float(prow.get("goals") or 0) > 0
-                pitch.scatter(
-                    px,
-                    py,
-                    s=115 if has_shot else 65,
-                    color=tcol if has_shot else NEUTRAL,
-                    edgecolors=goal_col if has_goal else BG,
-                    linewidths=1.8 if has_goal else 0.9,
-                    alpha=0.95 if has_shot else 0.72,
-                    zorder=5 if has_shot else 3,
-                )
-                if has_shot and "possession_id" in ev_tagged.columns:
-                    pid = prow.get("possession_id")
-                    sh_rows = ev_tagged[
-                        (ev_tagged["possession_id"] == pid)
-                        & _bool_series(ev_tagged, "is_shot")
-                        & ~_bool_series(ev_tagged, "is_own_goal")
-                    ].dropna(subset=["x", "y"])
-                    for _, srow in sh_rows.iterrows():
-                        sx, sy = attack_xy([srow["x"]], [srow["y"]])
-                        pitch.plot(
-                            [px[0], sx[0]],
-                            [py[0], sy[0]],
-                            color=tcol,
-                            lw=1.3,
-                            ls=":",
-                            alpha=0.85,
-                            zorder=4,
-                        )
-                        pitch.scatter(
-                            sx,
-                            sy,
-                            s=150 if srow.get("is_goal") else 60,
-                            marker="*" if srow.get("is_goal") else "^",
-                            color=goal_col if srow.get("is_goal") else EVENT_HIGHLIGHT,
-                            edgecolors=BG,
-                            linewidths=0.8,
-                            zorder=6,
-                        )
-
-        # Opposition individual errors (flipped into our attacking view: 100 - x, 100 - y)
-        opp_err = live_ev[
-            live_ev["type"].astype(str).eq("Error") & live_ev["team_id"].eq(oid)
-        ].dropna(subset=["x", "y"])
-        if not opp_err.empty:
-            ex, ey = attack_xy(
-                100.0 - pd.to_numeric(opp_err["x"], errors="coerce"),
-                100.0 - pd.to_numeric(opp_err["y"], errors="coerce"),
-            )
-            pitch.scatter(
-                ex, ey, s=110, marker="X", color=err_col, edgecolors=BG, linewidths=0.8, zorder=7
-            )
-
-        ht = high_turnovers_forced(events, tid)
-        own_err = team_errors_summary(events, tid)
-        pitch.set_title(
-            f"{tname}  ·  High TO: {ht['high_turnovers']} ({ht['high_turnovers_to_shot']} shots, {ht['high_turnover_xG']:.2f} xG)",
-            color=tcol,
-            fontsize=9.4,
-            fontweight="bold",
-            pad=8,
-        )
-
-        # Bottom summary strip for high turnovers, own errors, xPts & age
-        card = fig.add_axes([left, 0.125, 0.43, 0.068], facecolor=PANEL)
-        card.set_xticks([])
-        card.set_yticks([])
-        for sp in card.spines.values():
-            sp.set_color(GRID)
-        cols_info = [
-            ("HIGH TO", f"{ht['high_turnovers']} -> {ht['high_turnovers_to_shot']} sh", tcol),
-            (
-                "TO GOALS/xG",
-                f"{ht['high_turnover_goals']}G / {ht['high_turnover_xG']:.2f}",
-                EVENT_HIGHLIGHT,
-            ),
-            (
-                "OWN ERRORS",
-                f"{own_err['errors']} ({own_err['errors_to_shot']} sh/{own_err['errors_to_goal']}G)",
-                err_col,
-            ),
-            ("xPTS", f"{side_xp:.2f}", TEXT),
-            ("AVG AGE", f"{float(side_age):.1f}" if side_age is not None else "N/A", TEXT),
-        ]
-        for ci, (clab, cval, ccol) in enumerate(cols_info):
-            cx = (ci + 0.5) / len(cols_info)
-            card.text(
-                cx,
-                0.68,
-                clab,
-                color=MUTED,
-                fontsize=7.0,
-                fontweight="bold",
-                ha="center",
-                va="center",
-            )
-            card.text(
-                cx,
-                0.28,
-                cval,
-                color=ccol,
-                fontsize=8.0,
-                fontweight="bold",
-                ha="center",
-                va="center",
-            )
-        card.set_xlim(0, 1)
-        card.set_ylim(0, 1)
-
-    leg = fig.add_axes([0.045, 0.06, 0.91, 0.045], facecolor=BG)
-    leg.set_xticks([])
-    leg.set_yticks([])
-    for sp in leg.spines.values():
-        sp.set_visible(False)
-    items = [
-        ("o", HOME, BG, "Turnover -> shot (team colour)"),
-        ("o", NEUTRAL, BG, "Turnover without shot"),
-        ("^", EVENT_HIGHLIGHT, BG, "Resulting shot"),
-        ("*", goal_col, BG, "Resulting goal"),
-        ("X", err_col, BG, "Opponent error forced"),
-    ]
-    xs = np.linspace(0.05, 0.82, len(items))
-    for x0, (mk, fc, ec, lab) in zip(xs, items):
-        leg.scatter([x0], [0.5], s=65, marker=mk, facecolors=fc, edgecolors=ec, linewidths=0.9)
-        leg.text(
-            x0 + 0.015,
-            0.5,
-            lab,
-            color=TEXT,
-            fontsize=8.3,
-            fontweight="bold",
-            va="center",
-            ha="left",
-        )
-    leg.set_xlim(0, 1)
-    leg.set_ylim(0, 1)
-
-    fig.text(
-        0.945,
-        0.025,
-        "FULL VISUAL REDESIGN · REAL MATCH DATA",
-        ha="right",
-        fontsize=8,
-        color=NEUTRAL,
+    won = {team: high_turnovers_forced(events, team) for team in (HOME_ID, AWAY_ID)}
+    count = {team: won[team]["high_turnovers"] for team in won}
+    more, less = sorted(count, key=lambda team: -count[team])
+    title = (
+        f"{count[more]} each won in the final third"
+        if count[more] == count[less]
+        else f"{TEAM_NAME[more]} won it {count[more]} times in the final third, {TEAM_NAME[less]} {count[less]}"
     )
+    fig, y = rb.open_page(
+        "Won in the final third",
+        title,
+        "Balls won beyond the dashed line, and mistakes by the other side that the data marks as errors.",
+        "Led to a shot: a shot in the attack that began with the ball won. The errors in the list are "
+        "the side's own; the ones on its pitch are the other side's, made in that half.",
+    )
+    colours = {team: _team_mark_color(team) for team in won}
+    key = rb.inches(fig, [rb.LEFT, y - 0.140, 0.27, 0.132])
+
+    def mark(ax, x, y_, radius, kind, colour, z=5.0):
+        if kind == "error":
+            rb.disc(ax, x, y_, radius, rb.PAGE, rb.INK, 2.0, cross=True, zorder=z + 1, clip=False)
+        elif kind == "shot":
+            rb.disc(ax, x, y_, radius, colour, rb.INK, 2.4, zorder=z + 0.5, clip=False)
+        else:
+            rb.disc(ax, x, y_, radius, rb.PAGE, rb.OUTLINE, 1.8, zorder=z, clip=False)
+
+    for i, (kind, label) in enumerate(
+        (
+            ("shot", "Won, and a shot followed"),
+            ("none", "Won, no shot"),
+            ("error", "Error by the other side"),
+        )
+    ):
+        at = 0.396 * (i + 0.5)
+        mark(key, 0.13, at, 0.105, kind, colours[HOME_ID])
+        if kind == "shot":
+            mark(key, 0.45, at, 0.105, kind, colours[AWAY_ID])
+        key.text(0.72, at, label, color=rb.SOFT, fontsize=12, va="center")
+
+    live = events[live_event_mask(events)]
+    for team, ax, inch, left in _two_halves(fig):
+        other = AWAY_ID if team == HOME_ID else HOME_ID
+        colour, half = colours[team], PITCH_WIDTH / 2
+        line_y = FINAL_THIRD_X * PITCH_LENGTH / 100
+        _pitch_patch(ax, FINAL_THIRD_X, 100, 0, 100, colour, 0.10)
+        ax.plot([-half, half], [line_y, line_y], color=rb.SOFT, lw=1.3, ls=(0, (5, 4)), zorder=1)
+        radius, discs, named = 0.105 / inch, [], []
+        rows = possessions.reindex(
+            columns=["team_id", "start_reason", "start_x", "start_y", "shots", "possession_id"]
+        )
+        rows = rows[
+            rows["team_id"].eq(team)
+            & rows["start_reason"].astype(str).isin({"opponent_turnover", "recovery"})
+            & pd.to_numeric(rows["start_x"], errors="coerce").ge(FINAL_THIRD_X)
+        ].dropna(subset=["start_x", "start_y"])
+        for row in rows.itertuples():
+            (x,), (y_,) = attack_xy([row.start_x], [row.start_y])
+            shot = float(row.shots or 0) > 0
+            mark(ax, x, y_, radius, "shot" if shot else "none", colour)
+            discs.append((x, y_, radius))
+            if shot:
+                first = tagged[
+                    tagged["possession_id"].eq(row.possession_id) & tagged["team_id"].eq(team)
+                ]
+                who = first["player"].dropna()
+                if len(who):
+                    text = _name_at(who.iloc[0], first.loc[who.index[0], "minute"])
+                    named.append(((x, y_, radius), text))
+        slips = live[live["type"].astype(str).eq("Error") & live["team_id"].eq(other)].dropna(
+            subset=["x", "y"]
+        )
+        for row in slips.itertuples():
+            (x,), (y_,) = attack_xy([100 - float(row.x)], [100 - float(row.y)])
+            if y_ < 50.5:
+                continue
+            mark(ax, x, y_, radius, "error", colour)
+            discs.append((x, y_, radius))
+            if pd.notna(row.player):
+                named.append(((x, y_, radius), _name_at(row.player, row.minute)))
+        _name_marks(
+            fig,
+            ax,
+            inch,
+            named,
+            discs,
+            (-half + 0.4, 50.6, half - 0.4, PITCH_LENGTH - 0.3),
+            [(-half, line_y - 0.2, half, line_y + 0.2)],
+            size=11.5,
+        )
+        found, own = won[team], team_errors_summary(events, team)
+        slip = f"{own['errors']}"
+        if own["errors"]:
+            slip += f"  ·  {own['errors_to_shot']} led to a shot, {own['errors_to_goal']} to a goal"
+        age = ages.get("home" if team == HOME_ID else "away")
+        table = [
+            ("Won in the final third", str(found["high_turnovers"])),
+            (
+                "Led to a shot",
+                f"{found['high_turnovers_to_shot']}  ·  {found['high_turnover_xG']:.2f} xG",
+            ),
+            ("Led to a goal", str(found["high_turnover_goals"])),
+            ("Own errors", slip),
+        ]
+        if age is not None:
+            table.append(("Average age of the side", f"{float(age):.1f}"))
+        _figure_rows(fig, left + 0.004, 0.372, 0.292, table, 0.058)
     return save(fig, "74_high_turnovers_errors.png")
 
 
@@ -8006,227 +7933,151 @@ def _goal_sequence(annotated, goal_row, possessions=None):
 
 
 def goal_origins(events):
-    """The sequence behind every goal, drawn on the pitch it travelled over."""
+    """The attack behind every goal, drawn on the pitch it travelled over."""
+    rb = report_board
     chains = goal_origin_chains(events, HOME_ID, AWAY_ID)
-    fig = plt.figure(figsize=(14, 9), facecolor=BG)
-    base.amoled_header(
-        fig,
-        "Goal Origins",
-        "Every goal drawn from where its possession began · numbered touches, arrows for the passes that built it",
+    count = len(chains)
+    gifts = as_bool(events.get("is_own_goal", pd.Series(False, index=events.index))).any()
+    longest = chains.loc[chains["passes"].astype(int).idxmax()] if count else None
+    if not count:
+        title = "Only own goals were scored" if gifts else "No goals were scored"
+    elif int(longest["passes"]) >= 8:
+        title = f"{_surname(str(longest['scorer']))} finished a {int(longest['passes'])}-pass move"
+    else:
+        title = "How the goal was made" if count == 1 else f"How the {count} goals were made"
+    fig, y = rb.open_page(
+        "Goals",
+        title,
+        "Each goal from where the attack began. The numbers follow the ball, and the filled circle is the shot.",
+        "Own goals are not drawn." if count or gifts else "",
     )
-    if chains.empty:
-        fig.text(0.5, 0.5, "No goals from open sequences", color=MUTED, ha="center")
+    if not count:
         return save(fig, "46_goal_origins.png")
-
+    _sides_key(
+        fig,
+        y - 0.006,
+        [(_team_mark_color(HOME_ID), HOME_NAME), (_team_mark_color(AWAY_ID), AWAY_NAME)],
+    )
     annotated, possessions = build_possessions(events)
     goals = annotated[as_bool(annotated["is_goal"]) & ~as_bool(annotated["is_own_goal"])]
     goals = play_order(goals.dropna(subset=["possession_id"]))
 
-    count = len(chains)
-    # Rows as even as the count allows: six goals in fours left two empty
-    # slots and a half-blank page.
-    columns = count if count <= 4 else min(int(np.ceil(count / 2)), 4)
-    rows_n = int(np.ceil(count / columns))
-    area_top, area_bottom = 0.84, 0.07
-    cell_h = (area_top - area_bottom) / rows_n
-    caption_h = 0.17
-    pitch_h = cell_h - caption_h - 0.03
-    fig_w, fig_h = fig.get_size_inches()
-    # Pitch width follows its height so the grass keeps its proportions.
-    pitch_w = pitch_h * fig_h / fig_w * (PITCH_WIDTH + 10) / (PITCH_LENGTH + 6)
-    pitch_w = min(pitch_w, 0.9 / columns - 0.02)
-    cell_w = 0.93 / columns
-
+    rows_n = 1 if count <= 3 else 2
+    columns = int(np.ceil(count / rows_n))
+    left, wide, bottom, tall = 0.345, 0.630, 0.040, 0.925
+    cell_w, cell_h = wide / columns, tall / rows_n
+    small = columns > 3
+    caption, gap = 0.142 if small else 0.112, 0.018
+    pitch_h = cell_h - caption - gap
+    shape = 9 / 16 * (PITCH_WIDTH + 3) / (PITCH_LENGTH + 3)
+    pitch_w = min(pitch_h * shape, cell_w - gap)
+    pitch_h = pitch_w / shape
     for index, (row, goal) in enumerate(zip(chains.itertuples(), goals.itertuples())):
         r, c = divmod(index, columns)
-        centre = 0.035 + cell_w * (c + 0.5)
-        top = area_top - r * cell_h
-        color = HOME if int(row.team_id) == HOME_ID else AWAY
-        mark = _team_mark_color(int(row.team_id))
-        ax = fig.add_axes([centre - pitch_w / 2, top - pitch_h, pitch_w, pitch_h])
-        ax.set_facecolor(BG)
-        draw_long_pitch(ax)
-        ax.axis("off")
-        # A margin round the grass on these small pitches: a goal on the goal
-        # line put its star through the ATTACK label (Ruiz, 85'), and a chain
-        # that began at the corner flag had its first disc cut by the axes
-        # edge (Hernández, 71'). The spans grow in proportion, so the grass
-        # keeps its shape.
-        for text in ax.texts:
-            if text.get_text() == "ATTACK":
-                text.set_position((0, PITCH_LENGTH + 7))
-        ax.set_xlim(-PITCH_WIDTH / 2 - 8, PITCH_WIDTH / 2 + 8)
-        ax.set_ylim(-3, PITCH_LENGTH + 12)
-
+        x0, top = left + cell_w * c, bottom + tall - r * cell_h
+        colour = _team_mark_color(int(row.team_id))
+        ax, inch = _report_pitch(
+            fig,
+            [x0, top - pitch_h, pitch_w, pitch_h],
+            -1.5,
+            PITCH_LENGTH + 1.5,
+            PITCH_WIDTH / 2 + 1.5,
+        )
+        ax.set_anchor("NW")
         moves, shot = _goal_sequence(annotated, goal._asdict(), possessions)
-        for step, (_, move) in enumerate(moves.iterrows(), start=1):
-            sx, sy = attack_xy([move["x"]], [move["y"]])
-            ex, ey = attack_xy([move["end_x"]], [move["end_y"]])
-            arrow = ax.annotate(
-                "",
-                xy=(ex[0], ey[0]),
-                xytext=(sx[0], sy[0]),
-                arrowprops=dict(
-                    arrowstyle="-|>",
-                    color=mark,
-                    alpha=0.9,
-                    lw=1.6,
-                    mutation_scale=9,
-                    shrinkA=3,
-                    shrinkB=3,
-                ),
-                zorder=4,
-            )
-            if arrow.arrow_patch is not None:
-                arrow.arrow_patch.set_path_effects(
-                    [path_effects.Stroke(linewidth=3.2, foreground=BG), path_effects.Normal()]
+        radius = (0.088 if small else 0.105) / inch
+        starts = np.column_stack(attack_xy(moves["x"], moves["y"])) if len(moves) else []
+        ends = np.column_stack(attack_xy(moves["end_x"], moves["end_y"])) if len(moves) else []
+        for start, end in zip(starts, ends):
+            _move(ax, tuple(start), tuple(end), colour, 1.5, 0.9, 4, 8)
+        if len(shot):
+            gx, gy = (float(v[0]) for v in attack_xy(shot["x"].to_numpy(), shot["y"].to_numpy()))
+            if len(ends):
+                ax.plot(
+                    [ends[-1][0], gx], [ends[-1][1], gy], color=rb.INK, lw=1.3, ls=":", zorder=5
                 )
-        # Numbered touches: one per move, at the place it was played from.
-        for step, (_, move) in enumerate(moves.iterrows(), start=1):
-            sx, sy = attack_xy([move["x"]], [move["y"]])
-            ax.scatter(
-                sx,
-                sy,
-                s=190,
-                facecolor=BG,
-                edgecolor=mark,
-                linewidth=1.4,
-                zorder=6,
-            )
+            rb.disc(ax, gx, gy, radius * 1.15, colour, rb.INK, 2.2, zorder=8)
+        # The first and last touch are always numbered; one that would sit on a number
+        # already there is a plain dot, so a long move stays readable.
+        numbered = []
+        for step in sorted(range(1, len(starts) + 1), key=lambda n: (n not in (1, len(starts)), n)):
+            start = starts[step - 1]
+            crowded = [np.hypot(*(start - other)) < 2.1 * radius for other in numbered]
+            if len(shot):
+                crowded.append(np.hypot(start[0] - gx, start[1] - gy) < 2.2 * radius)
+            if any(crowded):
+                rb.disc(ax, *start, radius * 0.35, colour, colour, 1.0, zorder=5.5, clip=False)
+                continue
+            numbered.append(start)
+            rb.disc(ax, *start, radius, rb.PAGE, colour, 1.3, zorder=6 + step * 0.01, clip=False)
             ax.text(
-                sx[0],
-                sy[0],
+                *start,
                 str(step),
-                color=TEXT,
-                fontsize=7.5,
+                color=rb.INK,
+                fontsize=7.5 if small else 9,
                 fontweight="bold",
                 ha="center",
-                va="center",
-                zorder=7,
-            )
-        if not shot.empty:
-            gx, gy = attack_xy(shot["x"].to_numpy(), shot["y"].to_numpy())
-            if len(moves):
-                lx, ly = attack_xy([moves.iloc[-1]["end_x"]], [moves.iloc[-1]["end_y"]])
-                ax.plot(
-                    [lx[0], gx[0]],
-                    [ly[0], gy[0]],
-                    color=EVENT_HIGHLIGHT,
-                    lw=1.6,
-                    ls=(0, (3, 2)),
-                    zorder=5,
-                )
-            ax.scatter(
-                gx,
-                gy,
-                s=340,
-                marker="*",
-                facecolor=EVENT_HIGHLIGHT,
-                edgecolor=BG,
-                linewidth=1.0,
-                zorder=8,
+                va="center_baseline",
+                zorder=6.005 + step * 0.01,
             )
 
-        text_x = centre - pitch_w / 2
-        caption_top = top - pitch_h - 0.012
-        fig.text(
-            text_x,
-            caption_top,
-            f"{int(row.minute)}′",
-            color=color,
-            va="top",
-            **display(26),
-        )
-        fig.text(
-            text_x + 0.062,
-            caption_top - 0.004,
-            _surname(row.scorer)[:18],
-            color=TEXT,
-            va="top",
-            **display(18),
-        )
-        # A goal from the spot or straight from a free kick has no build-up to
-        # draw, and "SET PIECE · 0 passes · 0 s" read as a missing chain
-        # (Berenguer's penalty at Levante, 66').
+        # A goal from the spot or straight from a free kick has no build-up to draw, and
+        # "0 passes, 0 s" read as a missing chain.
         tokens = str(getattr(goal, "qualifier_names", "")).lower()
         direct = (
-            "penalty"
+            "Penalty"
             if "'penalty'" in tokens
-            else "direct free kick"
+            else "Direct free kick"
             if "directfreekick" in tokens
             else ""
         )
-        # "OTHER" told the reader nothing about Alajbegović's goal at Juventus;
-        # the residual class is named for what it is, a short move.
+        first = str(moves["qualifier_names"].iloc[0]).lower() if len(moves) else ""
+        restart = next(
+            (
+                f"Began with a {name}"
+                for tag, name in (
+                    ("freekicktaken", "free kick"),
+                    ("cornertaken", "corner"),
+                    ("throwin", "throw-in"),
+                    ("goalkick", "goal kick"),
+                )
+                if tag in first
+            ),
+            "Short attack",
+        )
         route = {
-            "build_up": "build-up from the back",
-            "sustained": "sustained attack",
-            "direct": "direct attack",
-            "counter": "counter-attack",
-            "set_piece": "set piece",
-            "other": "quick attack after a regain"
+            "build_up": "Built from the back",
+            "sustained": "Sustained attack",
+            "direct": "Direct attack",
+            "counter": "Counter-attack",
+            "set_piece": restart if restart != "Short attack" else "Set piece",
+            "other": "Quick attack"
             if "recover" in str(row.started_from)
-            else "short attack",
-        }.get(str(row.sequence_type), str(row.sequence_type).replace("_", " "))
-        fig.text(
-            text_x + 0.062,
-            caption_top - 0.034,
-            (direct or route).upper(),
-            color=MUTED,
-            fontsize=7.5,
-            fontweight="bold",
-            va="top",
-        )
-        passes, players_n = int(row.passes), int(row.players)
-        facts = (
-            ("From the spot" if direct == "penalty" else "Straight from the free kick")
-            if direct
-            else f"{passes} pass{'' if passes == 1 else 'es'}  ·  {float(row.duration):.0f} s  ·  "
-            f"{players_n} player{'' if players_n == 1 else 's'}"
-        )
-        fig.text(text_x, caption_top - 0.066, facts, color=TEXT, fontsize=8.5, va="top")
-        fig.text(
-            text_x,
-            caption_top - 0.088,
-            "" if direct else "Started: " + str(row.started_from).replace("_", " "),
-            color=MUTED,
-            fontsize=8,
-            va="top",
-        )
-        # Who made it, with what, and how good the chance was: the three facts
-        # every write-up of a goal needs and the board left to the event log.
+            else restart
+            if "restart" in str(row.started_from)
+            else "Short attack",
+        }.get(str(row.sequence_type), str(row.sequence_type).replace("_", " ").capitalize())
+        passes = int(row.passes)
         assist = str(getattr(goal, "assist_player", "") or "")
-        body = str(getattr(goal, "body_part", "") or "")
+        worth = pd.to_numeric(getattr(goal, "xG", None), errors="coerce")
         body = {"RightFoot": "right foot", "LeftFoot": "left foot", "Head": "header"}.get(
-            body, body.lower() if body and body.lower() != "nan" else ""
+            str(getattr(goal, "body_part", "") or ""), ""
         )
-        xg_value = pd.to_numeric(getattr(goal, "xG", None), errors="coerce")
-        detail = "  ·  ".join(
-            part
-            for part in (
-                f"Assist: {_surname(assist)}" if assist and assist.lower() != "nan" else "",
-                body,
-                f"{float(xg_value):.2f} xG" if pd.notna(xg_value) else "",
-            )
-            if part
-        )
-        fig.text(text_x, caption_top - 0.110, detail, color=TEXT, fontsize=8, va="top")
-
-    fig.text(
-        0.06,
-        0.04,
-        "Route is read from the possession the goal ended, so a first-time finish from a regain shows as a counter with few passes. Star = the goal.",
-        color=NEUTRAL,
-        fontsize=7,
-    )
-    fig.text(
-        0.945,
-        0.035,
-        "FULL VISUAL REDESIGN · REAL MATCH DATA",
-        ha="right",
-        fontsize=8,
-        color=NEUTRAL,
-    )
+        made = f"{passes} pass{'' if passes == 1 else 'es'}, {float(row.duration):.0f} seconds"
+        made = "" if direct else made
+        helped = f"Assist: {_surname(assist)}" if assist and assist.lower() != "nan" else ""
+        value = f"{float(worth):.2f} xG" if pd.notna(worth) else ""
+        # Four narrow columns stack what three wide ones say on one line.
+        rows_ = [[direct or route], [made], [helped], [body, value]]
+        rows_ = rows_ if small else [[direct or route, made], [helped, body, value]]
+        lines = [(_name_at(row.scorer, row.minute) or "Goal", rb.INK, 15, "bold")] + [
+            ("  ·  ".join(part for part in parts if part), rb.SOFT, 12, "normal") for parts in rows_
+        ]
+        at = top - pitch_h - 0.018
+        for text, ink, size, weight in (line for line in lines if line[0]):
+            size = rb.fit(fig, text, size, cell_w - 0.012, fontweight=weight)
+            fig.text(x0 + 0.004, at, text, color=ink, fontsize=size, fontweight=weight, va="center")
+            at -= 0.027 if weight == "bold" else 0.0235
     return save(fig, "46_goal_origins.png")
 
 
@@ -8335,105 +8186,90 @@ def unlocking_the_block(events, team_id, opponent_id, number):
 
 
 def press_and_rest(events):
-    """What the press fed on, and what each side left behind the ball."""
-    fig = plt.figure(figsize=(14, 9), facecolor=BG)
-    base.amoled_header(
-        fig,
-        "Press Triggers & Rest Defence",
-        "Recorded actions preceding high regains and opponent shots within 12 seconds after losses",
+    """What each side won the ball high from, and what losing it cost."""
+    rb = report_board
+    lost = {team: turnover_events(events, team) for team in (HOME_ID, AWAY_ID)}
+    hurt = {team: int(frame["punished"].sum()) if len(frame) else 0 for team, frame in lost.items()}
+    told = max(hurt, key=hurt.get)
+    title = (
+        f"{hurt[told]} of {TEAM_NAME[told]}'s {len(lost[told])} losses of the ball led to a shot"
+        if hurt[told]
+        else "No loss of the ball led to a quick shot"
     )
-    for column, (team_id, team_name, color) in enumerate(
-        [(HOME_ID, HOME_NAME, HOME), (AWAY_ID, AWAY_NAME, AWAY)]
-    ):
-        left = 0.075 + column * 0.475
-        fig.text(left, 0.80, team_name.upper(), color=color, fontsize=13, fontweight="bold")
-
-        all_triggers = pressing_triggers(events, team_id)
-        triggers = all_triggers.head(6)
-        # Not every high regain has a trigger: some follow the side's own
-        # action, or a rebound off its own shot. Say how many the bars cover,
-        # so 20 bars' worth under 23 high regains elsewhere is not a gap.
-        covered = int(all_triggers["regains"].sum()) if not all_triggers.empty else 0
-        fig.text(
-            left,
-            0.79,
-            f"{covered} of {len(high_regain_events(events, team_id))} high regains followed an opponent action"
-            + (
-                f"\n{len(triggers)} most frequent of {len(all_triggers)} triggers shown"
-                if len(all_triggers) > len(triggers)
-                else ""
-            ),
-            va="top",
-            color=MUTED,
-            fontsize=8,
-        )
-        ax = fig.add_axes([left, 0.40, 0.39, 0.33])
-        base.clean_ax(ax)
-        if triggers.empty:
-            ax.text(0.5, 0.5, "No high regains", color=MUTED, ha="center", va="center")
+    fig, _ = rb.open_page(
+        "Winning and losing the ball",
+        title,
+        "What the other side did just before each ball won back high, and what happened after losing it.",
+        "Won back high: in open play, in the 40% of the pitch nearest the other goal. "
+        "Second ball: the loose ball after a long pass or a restart.",
+    )
+    listed = {team: pressing_triggers(events, team) for team in (HOME_ID, AWAY_ID)}
+    step = min(0.440 / max([min(len(t), 6) for t in listed.values()] + [1]), 0.110)
+    words = {
+        "opponent pass": "a pass",
+        "loose touch": "a loose touch",
+        "error": "an error",
+        "clearance": "a clearance",
+        "interception": "an interception",
+        "tackle": "a tackle",
+        "challenge": "a missed tackle",
+        "blockedpass": "a blocked pass",
+        "dispossessed": "a lost dribble",
+        "dribble attempt": "a dribble",
+        "backward pass": "a backward pass",
+        "throw-in": "a throw-in",
+        "goal kick": "a goal kick",
+        "aerial": "a header duel",
+        "ballrecovery": "a loose ball",
+    }
+    most = max([int(t["regains"].max()) for t in listed.values() if len(t)] or [1])
+    for k, team in enumerate((HOME_ID, AWAY_ID)):
+        left, wide = 0.345 + k * 0.325, 0.290
+        colour = _team_mark_color(team)
+        _team_heading(fig, left, 0.936, team, wide)
+        triggers = listed[team]
+        covered = int(triggers["regains"].sum()) if len(triggers) else 0
+        rb.heading(fig, left, 0.862, "Won it back high after")
+        shown = triggers.head(6)
+        if shown.empty:
+            fig.text(
+                left, 0.810, "No ball won back high", color=rb.SOFT, fontsize=13.5, va="center"
+            )
         else:
-            positions = np.arange(len(triggers))
-            counts = [int(v) for v in triggers["regains"]]
-            ax.barh(positions, counts, height=0.6, color=color, alpha=0.9)
-            ax.set_yticks(positions)
-            ax.set_yticklabels(triggers["trigger"], fontsize=8.5, color=TEXT)
-            ax.invert_yaxis()
-            ax.grid(axis="x", color=GRID, lw=0.7, alpha=0.7)
-            ax.set_xlabel("High regains", fontsize=8.5, color=MUTED)
-            ax.tick_params(labelsize=8)
-
-            # Room for the value that sits at the end of the bar. Without it a
-            # longest bar reaches the axis edge and its label is drawn past it,
-            # over the other side's category names — which is exactly what
-            # happened whenever a press produced only two or three regains.
-            top = max(counts + [1])
-            ax.set_xlim(0, top * 1.42)
-            # These are counts of regains: a tick at 0.25 of one does not exist.
-            ax.set_xticks(range(0, top + 1, max(1, top // 5)))
-            ax.xaxis.set_major_formatter(mticker.FuncFormatter(lambda v, _: f"{int(v)}"))
-
-            for index, (count, share) in enumerate(zip(counts, triggers["share"])):
-                ax.text(
-                    count + top * 0.045,
-                    index,
-                    f"{count}  ({share:.0f}%)",
-                    color=TEXT,
-                    fontsize=7.8,
-                    va="center",
-                    fontweight="bold",
-                )
-
-        losses = turnover_events(events, team_id)
-        second = second_ball_recovery(events, team_id)
-        rows = [
-            ("Open-play losses", f"{len(losses)}"),
-            ("Opponent shot within 12 seconds", f"{int(losses['punished'].sum())}/{len(losses)}"),
-            (
-                "Second balls won",
-                f"{second['won']}/{second['contests']} ({second['win_rate']:.0f}%)",
-            ),
-        ]
-        fig.text(
-            left, 0.30, "REST DEFENCE & SECOND BALLS", color=MUTED, fontsize=7.8, fontweight="bold"
+            rows = [
+                (words.get(str(t), str(t)).capitalize(), int(n))
+                for t, n in zip(shown["trigger"], shown["regains"])
+            ]
+            tall = step * len(rows)
+            rb.bar_list(fig, [left, 0.836 - tall, wide, tall], rows, colour, " times", most=most)
+            note = f"{covered} of {len(high_regain_events(events, team))} followed something the other side did"
+            size = rb.fit(fig, note, 12, wide)
+            fig.text(left, 0.818 - tall, note, color=rb.SOFT, fontsize=size, va="center")
+            if len(triggers) > len(shown):
+                note = f"The {len(shown)} most frequent of {len(triggers)} are shown"
+                fig.text(left, 0.792 - tall, note, color=rb.SOFT, fontsize=size, va="center")
+        second = second_ball_recovery(events, team)
+        rb.heading(fig, left, 0.300, "After losing it")
+        _figure_rows(
+            fig,
+            left,
+            0.250,
+            wide,
+            [
+                ("Times they lost it in open play", f"{len(lost[team])}"),
+                ("Led to a shot within 12 seconds", f"{hurt[team]}"),
+                (
+                    "Second balls won",
+                    f"{second['won']} of {second['contests']} ({second['win_rate']:.0f}%)",
+                ),
+            ],
+            0.056,
         )
-        for index, (label, value) in enumerate(rows):
-            y = 0.255 - index * 0.045
-            fig.text(left, y, label, color=TEXT, fontsize=8.4)
-            fig.text(left + 0.39, y, value, color=TEXT, fontsize=8.6, fontweight="bold", ha="right")
-
-    fig.text(
-        0.945,
-        0.035,
-        "FULL VISUAL REDESIGN \u00b7 REAL MATCH DATA",
-        ha="right",
-        fontsize=8,
-        color=NEUTRAL,
-    )
     return save(fig, "49_press_triggers.png")
 
 
 def non_pitch_pages(events, xg, team_metrics):
-    """Render the chart-only pages that live in visual_redesign_preview.
+    """Render the xG page and the chart-only page that lives in visual_redesign_preview.
 
     The shot-profile, ball-touches and advanced-metrics pages used to be built
     here too. All three repeated rows of the post-match dashboard in a
@@ -8442,7 +8278,7 @@ def non_pitch_pages(events, xg, team_metrics):
     """
     base.OUT_DIR = OUT
     sources = {
-        "01_xg_flow.png": base.xg_flow(events),
+        "01_xg_flow.png": xg_flow(events),
         "15_xt_per_minute.png": base.xt_per_minute(events),
     }
     result = {}

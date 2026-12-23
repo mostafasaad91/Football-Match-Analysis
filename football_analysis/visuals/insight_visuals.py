@@ -373,64 +373,20 @@ def _duration_board(charts, p):
 
 
 def _funnel_board(charts, p):
-    """Possession to shot on target as one butterfly, with the rate at each step.
+    """Possession to shot on target, with the rate at each step."""
+    from football_analysis.visuals.visual_redesign_full import possession_funnel
 
-    The two line charts plotted stages as a continuous curve in two panels;
-    the conversion at each step -- where attacks died -- had to be worked out.
-    """
-    stages = ["Possessions", "Reached final third", "Then box", "Then shot", "On target"]
     counts = {tid: stage_counts(p, tid) for tid in charts.names}
-    fig, ax = _butterfly_frame(
-        charts,
-        "From possession to a shot on target",
-        "Each bar is what survived the stage above it · the % between bars is the conversion at that step",
-    )
-    top = max(max(c) for c in counts.values()) or 1
-    for i, label in enumerate(stages):
-        y = len(stages) - i
-        ax.text(0, y, label, ha="center", va="center", color=FG, size=11, weight="bold")
-        for (tid, _), sign in zip(charts.names.items(), (-1, 1)):
-            n = counts[tid][i]
-            w = 0.40 * n / top
-            ax.barh(
-                y, sign * w, left=sign * 0.11, height=0.56, color=charts.colors[tid], alpha=0.92
-            )
-            ax.text(
-                sign * (0.11 + w + 0.012),
-                y,
-                str(n),
-                va="center",
-                ha="left" if sign > 0 else "right",
-                color=FG,
-                size=12,
-                weight="bold",
-            )
-            if i:
-                prev = counts[tid][i - 1]
-                rate = 100 * n / prev if prev else 0
-                ax.text(
-                    sign * 0.31,
-                    y + 0.5,
-                    f"↓ {rate:.0f}%",
-                    ha="center",
-                    va="center",
-                    color=charts.colors[tid],
-                    size=10,
-                )
-    ax.set_xlim(-0.64, 0.64)
-    ax.set_ylim(0.4, len(stages) + 0.9)
-    _team_heads(ax, charts, len(stages) + 0.65)
     readings = [
         f"{name}: possessions at successive stages: " + ", ".join(map(str, counts[tid])) + "."
         for tid, name in charts.names.items()
     ]
-    charts.save(
-        fig,
-        "55_possession_funnel.png",
+    charts.keep(
+        possession_funnel(counts),
         "Which possessions reached the box and a shot",
         "This identifies where attacks stop: the largest drop between two stages is the access "
         "problem to review, rather than possession volume alone. " + " ".join(readings),
-        "Same possession at every stage; the arrows give the share that survived each step.",
+        "Same possession at every stage; the percentages give the share that survived each step.",
         len(p),
     )
 
@@ -709,6 +665,10 @@ class Charts:
         path.parent.mkdir(parents=True, exist_ok=True)
         fig.savefig(path, dpi=150, facecolor=BG)
         plt.close(fig)
+        return self.keep(path, title, reading, method, n)
+
+    def keep(self, path, title, reading, method, n):
+        """Enter a drawn page in the package's record of its charts."""
         self.paths.append(path)
         self.contracts[path.name] = {
             "title": title,
@@ -943,51 +903,38 @@ def _history_rows(directory, match, events=None):
     return rows
 
 
-def _mark_today(ax, charts, hist, today, x, y):
-    """The two sides' other matches small, this one large and named, the other teams hollow."""
-    others = hist[~hist.team.isin(charts.names.values())]
-    if len(others):
-        # Hollow and named: filled grey dots read as the matches of a side whose colour is grey.
-        ax.scatter(
-            others[x],
-            others[y],
-            facecolors="none",
-            edgecolors=MUTED,
-            alpha=0.6,
-            s=28,
-            label="Other teams",
-        )
-    for tid, name in charts.names.items():
-        g = hist[hist.team.eq(name)]
-        if len(g):
-            ax.scatter(
-                g[x],
-                g[y],
-                color=charts.colors[tid],
-                s=40,
-                alpha=0.75,
-                label=f"{name} · other matches",
-            )
-        t = today[today.team.eq(name)] if len(today) else today
-        if len(t):
-            ax.scatter(
-                t[x],
-                t[y],
-                color=charts.colors[tid],
-                s=150,
-                edgecolor=FG,
-                linewidth=1.4,
-                zorder=5,
-                label=f"{name} · this match",
-            )
-            ax.annotate(
-                "this match",
-                (float(t[x].iloc[0]), float(t[y].iloc[0])),
-                xytext=(8, 8),
-                textcoords="offset points",
-                color=FG,
-                size=8,
-            )
+SEASON_TERRITORY = dict(
+    kind="This match in the season",
+    title="Territory and chances this season",
+    told="xG",
+    above="made better chances",
+    below="made poorer chances",
+    note="Every side in the saved matches of this competition. Further right = more of the play near the other goal. Higher = better chances.",
+    foot="Share of the play (field tilt): a side's part of all the passes both completed that ended in the final third. Chances: "
+    "the xG of a side's shots added up.",
+    x_name="Share of the play near the other goal",
+    y_name="Chances (xG)",
+    x_fmt="{:.0f}%",
+    y_fmt="{:.1f}",
+    turn_x=False,
+    turn_y=False,
+)
+SEASON_PRESSING = dict(
+    kind="This match in the season",
+    title="Pressing and losing the ball this season",
+    told="ppda",
+    above="pressed less",
+    below="pressed harder",
+    note="Every side in the saved matches of this competition. Further right = a harder press. Higher = fewer of the attacks lost after reaching the final third came back as danger.",
+    foot="Press (PPDA): opponent passes for each tackle, interception, challenge, recovery or foul up the "
+    "pitch; fewer is a harder press, so the scale runs backwards.",
+    x_name="Opponent passes for each defensive action",
+    y_name="Lost attacks that came back as danger",
+    x_fmt="{:.0f}",
+    y_fmt="{:.0f}%",
+    turn_x=True,
+    turn_y=True,
+)
 
 
 from football_analysis.visuals.advanced_profiles import compact_profiles
@@ -999,21 +946,28 @@ def build_insight_visuals(events, players, info, out):
     for old_number in range(54, 66):
         for legacy in Path(out).glob(f"{old_number}_*.png"):
             legacy.unlink(missing_ok=True)
+    from football_analysis.visuals import visual_redesign_full as full
+
     data = build_insights(events, players, info)
     charts = Charts(out, info)
     p = data["possessions"]
     people = data["players"]
-    charts.scatter(
-        people,
-        "progressions",
-        "xA",
-        "50_player_progression_creation.png",
-        "Progression and chance creation",
-        "Progressive passes + explicit carries",
-        "Inferred xA",
-        player=True,
-        size="touches",
-    )
+    page = full.progression_and_creation(people)
+    if page is None:
+        charts.skipped.append(
+            {"chart": "50_player_progression_creation.png", "reason": "No eligible player"}
+        )
+    else:
+        charts.keep(
+            page,
+            "Progression and chance creation",
+            "Players with at least 30 minutes, goalkeepers left out; match totals.",
+            "Progressive passes plus explicit carries against inferred xA.",
+            (
+                people.minutes.ge(30)
+                & ~people.role.astype(str).str.upper().isin(["GK", "GOALKEEPER"])
+            ).sum(),
+        )
     charts.scatter(
         people,
         "touches",
@@ -1039,82 +993,14 @@ def build_insight_visuals(events, players, info, out):
     _regain_speed_board(charts, regains)
     _funnel_board(charts, p)
     routes = data["routes"]
-    fig, axes = charts.figure(
-        "Entry Routes & Box-Entry Outcomes",
-        "A shot must follow the entry in the same possession; multiple entries can precede one shot",
-        columns=2,
-    )
     readings = []
-    for ax, (tid, name) in zip(axes, charts.names.items()):
+    for tid, name in charts.names.items():
         g = routes[routes.team_id.eq(tid)]
-        counts = (
-            g.groupby("lane")
-            .shot_followed.agg(["size", "sum"])
-            .reindex(["Left", "Centre", "Right"], fill_value=0)
-        )
-        positions = np.arange(len(counts))
-        for i, (lane, row) in enumerate(counts.iterrows()):
-            total = float(row["size"])
-            shot = float(row["sum"])
-            rate = 100 * shot / total if total else 0
-            ax.plot([0, total], [i, i], color=MUTED, lw=3, alpha=0.45)
-            ax.scatter(total, i, s=90, color=MUTED, zorder=3)
-            ax.scatter(shot, i, s=90, marker="s", color=charts.colors[tid], zorder=4)
-            ax.text(
-                total + 0.35,
-                i + 0.13,
-                counted(total, "entry", "entries"),
-                color=FG,
-                size=9,
-                va="bottom",
-            )
-            ax.text(
-                shot + 0.35,
-                i - 0.15,
-                f"{counted(shot, 'shot')} · {rate:.0f}%",
-                color=FG,
-                size=9,
-                va="top",
-            )
-        ax.set_yticks(positions, counts.index, color=FG)
-        ax.set_ylim(2.55, -0.55)
-        ax.set_xlim(0, max(float(counts["size"].max()) * 1.38, 1))
-        ax.set_title(name, color=FG)
-        ax.set_xlabel("Entries and entries followed by a shot")
-        ax.legend(
-            handles=[
-                Line2D(
-                    [0],
-                    [0],
-                    marker="o",
-                    color="none",
-                    markerfacecolor=MUTED,
-                    markersize=8,
-                    label="All entries",
-                ),
-                Line2D(
-                    [0],
-                    [0],
-                    marker="s",
-                    color="none",
-                    markerfacecolor=charts.colors[tid],
-                    markersize=8,
-                    label="Shot followed",
-                ),
-            ],
-            facecolor=BG,
-            labelcolor=FG,
-            edgecolor="none",
-            fontsize=9,
-            loc="upper right",
-        )
         readings.append(
             f"{name}: {counted(len(g), 'entry', 'entries')}, {int(g.shot_followed.sum())} followed by a shot in that possession."
         )
-    share_limits(axes, "x")
-    charts.save(
-        fig,
-        "56_entry_routes.png",
+    charts.keep(
+        full.entry_routes_board(routes),
         "Entry route and subsequent shot",
         "This compares the quality of access, not only the number of entries. More entries without more following shots means access did not become sustained threat. "
         + " ".join(readings),
@@ -1292,18 +1178,15 @@ def build_insight_visuals(events, players, info, out):
     data["history_comparisons"] = hist
     # Ten matches means at least twenty team observations, not ten points.
     if len(hist) >= 20:
-        fig, axes = charts.figure(
-            "Season Context: Territory vs. Chances",
-            "Comparable metric version; one point per team-match, not the two teams of one fixture",
-        )
-        ax = axes[0]
-        _mark_today(ax, charts, hist, today, "field_tilt", "xG")
-        ax.set_xlabel("Field tilt (%)")
-        ax.set_ylabel("xG")
-        ax.legend(facecolor=BG, labelcolor=FG)
-        charts.save(
-            fig,
-            "66_history_territory_chances.png",
+        charts.keep(
+            full.season_board(
+                hist,
+                today,
+                "field_tilt",
+                "xG",
+                SEASON_TERRITORY,
+                "66_history_territory_chances.png",
+            ),
             "Territory and chance output across saved matches",
             f"{len(hist)} unique team-date observations use the same competition and metric version. Differences in opponents, score states and xG source still require checking before causal or forecasting conclusions.",
             "History is descriptive; input-model provenance is listed in each manifest.",
@@ -1311,25 +1194,15 @@ def build_insight_visuals(events, players, info, out):
         )
         valid = hist.dropna(subset=["ppda", "risk"])
         if len(valid) >= 20:
-            fig, axes = charts.figure(
-                "Season Context: Pressing & Risk",
-                "Same competition and metric version | one point per team-match",
-            )
-            ax = axes[0]
-            _mark_today(
-                ax,
-                charts,
-                valid,
-                today.dropna(subset=["ppda", "risk"]) if len(today) else today,
-                "ppda",
-                "risk",
-            )
-            ax.set_xlabel("PPDA (lower = fewer opponent passes per action)")
-            ax.set_ylabel("Dangerous counters / advanced losses (%)")
-            ax.legend(facecolor=BG, labelcolor=FG)
-            charts.save(
-                fig,
-                "67_history_pressing_risk.png",
+            charts.keep(
+                full.season_board(
+                    valid,
+                    today.dropna(subset=["ppda", "risk"]) if len(today) else today,
+                    "ppda",
+                    "risk",
+                    SEASON_PRESSING,
+                    "67_history_pressing_risk.png",
+                ),
                 "Pressing frequency and turnover risk",
                 f"{len(valid)} comparable team-match observations. A relationship here cannot isolate the effect of pressing height or off-ball cover.",
                 "Each axis keeps its own denominator; not a causal model.",

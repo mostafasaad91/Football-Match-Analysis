@@ -184,15 +184,18 @@ def inches(fig, rect):
     return ax
 
 
-def bar_list(fig, rect, rows, colour, unit: str = "", fmt: str = "{:.0f}") -> None:
+def bar_list(
+    fig, rect, rows, colour, unit: str = "", fmt: str = "{:.0f}", most: float | None = None
+) -> None:
     """Named bars from the left, the figure at the end of each; the first name stands out.
 
-    ``colour`` is one colour for every bar, or a list with one for each.
+    ``colour`` is one colour for every bar, or a list with one for each. ``most`` is the figure
+    a full bar stands for, when two lists are read against each other.
     """
     colours = [colour] * len(rows) if isinstance(colour, str) else colour
     ax = inches(fig, rect)
     wide, step = rect[2] * SIZE[0], rect[3] * SIZE[1] / max(len(rows), 1)
-    most = max((value for _, value in rows), default=1) or 1
+    most = most or max((value for _, value in rows), default=1) or 1
     tail = f"{fmt.format(rows[0][1])}{unit}" if rows else ""
     reach = wide - text_width(fig, tail, fontsize=13, fontweight="bold") * SIZE[0] - 0.12
     for i, (name, value) in enumerate(rows):
@@ -233,8 +236,13 @@ def lists(fig, blocks, x: float = 0.745, wide: float = 0.225, step: float = 0.07
         top -= 0.024 + tall + 0.040
 
 
-def disc(ax, x, y, radius, face, edge, width, cross=False, zorder=5.0) -> None:
-    ax.add_patch(Circle((x, y), radius, facecolor=face, edgecolor=edge, lw=width, zorder=zorder))
+def disc(ax, x, y, radius, face, edge, width, cross=False, zorder=5.0, clip=True) -> None:
+    """A ringed circle; ``clip=False`` lets one on a touchline stay whole."""
+    ax.add_patch(
+        Circle(
+            (x, y), radius, facecolor=face, edgecolor=edge, lw=width, zorder=zorder, clip_on=clip
+        )
+    )
     if cross:
         arm = radius * 0.5
         for sign in (1, -1):

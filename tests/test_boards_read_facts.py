@@ -171,9 +171,9 @@ def _expected(sides, team, side):
             f"{f['box_entries_to_shot']} led to a shot",
         ],
         "high_regains": [
-            f"{team} won the ball back high {regains} {_plural(regains, 'time', 'times')} "
-            f"· {f['high_regains_to_shot']} led to a shot",
-            f"{f['high_regains_to_shot']} · {f['high_regain_xg']:.2f} xG",
+            f"won it back high {regains} {_plural(regains, 'time', 'times')}".upper(),
+            f"{f['high_regains_to_shot']} led to a shot",
+            f"{f['high_regain_xg']:.2f} xG from those shots",
         ],
         "defensive_activity": [
             f"{f['ball_winning_actions']} ball-winning actions",
@@ -232,7 +232,7 @@ def test_tampered_facts_show_on_every_board_cover_and_poster(packages, rendered)
     assert sides["home"]["box_entries"] == 777
     got = rendered["tampered"]
     assert "GOT INTO THE BOX 777 TIMES" in got["box_entries_home"]
-    assert "won the ball back high 55 times" in got["high_regains_away"]
+    assert "WON IT BACK HIGH 55 TIMES" in got["high_regains_away"]
     assert "55" in got["high_regains_away"]
     assert "9.99 Expected goals" in got["shot_map_home"]
     assert "88 SHOTS" in got["shot_map_away"]

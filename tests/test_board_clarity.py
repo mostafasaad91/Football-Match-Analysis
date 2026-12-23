@@ -220,11 +220,27 @@ def test_zone_flow_ignores_an_empty_frame(v):
 def test_set_pieces_share_one_shot_scale_and_drop_rows_nobody_used(board):
     v, _info, events, _xg, figures = board
     v.set_pieces(events)
-    panels = [ax for ax in figures[0].axes if ax.patches]
-    assert len(panels) == 2
-    assert panels[0].get_xlim() == panels[1].get_xlim(), "unequal scales invert the comparison"
-    rows = [len(ax.get_yticklabels()) for ax in panels]
-    assert rows[0] == rows[1]
+    (panel,) = [ax for ax in figures[0].axes if ax.patches]
+    counts = {}
+    for bar in panel.patches:
+        # A bar's count is the bold figure level with it, on the bar's own side.
+        middle, left = bar.get_y() + bar.get_height() / 2, bar.get_x()
+        ends = (left, left + bar.get_width())
+        near = [
+            t
+            for t in panel.texts
+            if t.get_text().isdigit()
+            and abs(t.get_position()[1] - middle) < 0.01
+            and min(abs(t.get_position()[0] - e) for e in ends) < 0.2
+        ]
+        counts[bar.get_width()] = int(near[0].get_text())
+    per_shot = [width / count for width, count in counts.items()]
+    assert np.allclose(per_shot, per_shot[0]), "unequal scales invert the comparison"
+    said = [t.get_text() for t in panel.texts]
+    names = {"Open play", "Corners", "Free kicks", "Throw-ins", "Penalties"}
+    drawn = [name for name in said if name in names]
+    assert len(drawn) * 2 == len(panel.patches) + said.count("none")
+    assert said.count("none") <= len(drawn), "a row neither side used"
 
 
 def test_goal_origins_draws_one_pitch_per_goal(board):

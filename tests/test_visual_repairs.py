@@ -5,6 +5,7 @@ from __future__ import annotations
 import matplotlib
 
 matplotlib.use("Agg")
+from matplotlib.text import Text
 import matplotlib.pyplot as plt
 from matplotlib import colors as mcolors
 import pandas as pd
@@ -115,14 +116,19 @@ def test_f15a_momentum_separates_first_half_stoppage_from_second_half(monkeypatc
     fig = captured["fig"]
     try:
         ht = next(t for ax in fig.axes for t in ax.texts if t.get_text() == "HT")
-        assert ht.get_position()[0] > 47.5
+        # The chart is laid out in inches: its full width is the last minute played.
+        shape = ht.axes
+        minute = last / shape.get_xlim()[1]
+        half_time = next(line for line in shape.lines if line.get_linestyle() == "--")
+        assert half_time.get_xdata()[0] * minute > 47.5
 
-        goal_ann = next(t for ax in fig.axes for t in ax.texts if t.get_text() == "Striker 47'")
-        assert goal_ann.xy[0] > 49.0
+        assert any(t.get_text() == "Striker 47′" for t in shape.texts)
+        goal = next(p for p in shape.patches if hasattr(p, "center"))
+        assert goal.center[0] * minute > 49.0
 
-        band = next(ax for ax in fig.axes if "60" in [t.get_text() for t in ax.get_xticklabels()])
-        tick_map = {t.get_text(): pos for pos, t in zip(band.get_xticks(), band.get_xticklabels())}
-        assert tick_map["60"] > 62.0
+        clock = next(ax for ax in fig.axes if "60′" in [t.get_text() for t in ax.get_xticklabels()])
+        ticks = {t.get_text(): at for at, t in zip(clock.get_xticks(), clock.get_xticklabels())}
+        assert ticks["60′"] > 62.0
     finally:
         plt.close(fig)
 
@@ -203,30 +209,19 @@ def test_f15b_goal_origins_and_xg_flow_use_play_order(monkeypatch, tmp_path):
             "xG": 0.5,
         },
     )
-    captured = {}
-
-    def fake_save_full(fig, name):
-        captured["full"] = fig
-        return tmp_path / name
-
-    def fake_save_preview(fig, name):
-        captured["preview"] = fig
-        return tmp_path / name
-
-    monkeypatch.setattr(vr_full, "save", fake_save_full)
-    monkeypatch.setattr(vr_preview, "save", fake_save_preview)
-
+    drawn = []
+    monkeypatch.setattr(vr_full, "save", lambda fig, name: drawn.append(fig))
     vr_full.goal_origins(events)
-    vr_preview.xg_flow(events)
+    vr_full.xg_flow(events)
     try:
-        minutes = [t.get_text() for t in captured["full"].texts if t.get_text() in ("47′", "46′")]
-        assert minutes == ["47′", "46′"]
-
-        preview_texts = [t.get_text() for ax in captured["preview"].axes for t in ax.texts]
-        assert "0–1" not in preview_texts
+        origins, flow = drawn
+        names = [t.get_text() for t in origins.texts if t.get_text()[-3:] in ("47′", "46′")]
+        assert names == ["First 47′", "Second 46′"]
+        score = [t.get_text() for t in flow.findobj(Text)]
+        assert "1–0" in score and "0–1" not in score
     finally:
-        plt.close(captured["full"])
-        plt.close(captured["preview"])
+        for fig in drawn:
+            plt.close(fig)
 
 
 def test_f15c_action_clock_keeps_first_half_stoppage_vaep_in_30_45():
@@ -314,23 +309,18 @@ def test_f17_carries_progression_uses_canonical_progressive_pass_mask(monkeypatc
         },
     )
     captured = {}
-
-    def fake_save(fig, out_dir, filename, pal):
-        captured["fig"] = fig
-        return tmp_path / filename
-
-    monkeypatch.setattr(te, "_save", fake_save)
+    monkeypatch.setattr(vr_full, "save", lambda fig, name: captured.setdefault("fig", fig))
     te.plot_carries_progression(events, info, tmp_path)
     fig = captured["fig"]
     try:
-        ax_cmp = next(ax for ax in fig.axes if "Progressive Metres" in ax.get_title())
-        pass_bars = [p for p in ax_cmp.patches if p.get_hatch() == "//"]
-        assert pass_bars[0].get_width() == pytest.approx(12.6)
+        texts = [t.get_text() for t in fig.findobj(Text)]
+        # The free kick and the passes short of the canonical mask are not in the total.
+        assert texts[texts.index("Forward by pass") + 1] == "13 m"
     finally:
         plt.close(fig)
 
 
-def test_f18_gk_distribution_line_sits_at_mean_action_x(monkeypatch, tmp_path):
+def test_f18_gk_distribution_gives_the_mean_distance_from_goal(monkeypatch, tmp_path):
     info = _configure(tmp_path)
     events = _rows(
         {
@@ -345,27 +335,12 @@ def test_f18_gk_distribution_line_sits_at_mean_action_x(monkeypatch, tmp_path):
         [{"team_id": 1, "player": "Keeper", "role": "Goalkeeper", "minutes": 90}]
     )
     captured = {}
-
-    def fake_save(fig, out_dir, filename, pal):
-        captured["fig"] = fig
-        return tmp_path / filename
-
-    monkeypatch.setattr(te, "_save", fake_save)
+    monkeypatch.setattr(vr_full, "save", lambda fig, name: captured.setdefault("fig", fig))
     te.plot_gk_distribution(events, players, info, tmp_path)
     fig = captured["fig"]
     try:
-        dotted = [
-            line
-            for ax in fig.axes
-            for line in ax.lines
-            if line.get_linestyle() == ":"
-            and mcolors.to_hex(line.get_color()).lower() == "#fb7185"
-            and line.get_xdata()[0] == line.get_xdata()[1]
-        ]
-        assert len(dotted) == 1
-        assert dotted[0].get_xdata()[0] == pytest.approx(10.0)
-        texts = [t.get_text() for ax in fig.axes for t in ax.texts]
-        assert "avg 29.2m" in texts
+        texts = [t.get_text() for t in fig.findobj(Text)]
+        assert texts[texts.index("Those actions, on average") + 1] == "29 m from goal"
     finally:
         plt.close(fig)
 
@@ -492,11 +467,11 @@ def test_the_trigger_board_says_when_it_leaves_triggers_out(monkeypatch, tmp_pat
     boxes = [(t.get_text(), t.get_window_extent()) for t in fig.texts]
     texts = [text for text, _ in boxes]
     plt.close("all")
-    # The second line must not push the first into the team's name above it.
-    names = [box for text, box in boxes if text in ("HOME", "AWAY")]
-    notes = [box for text, box in boxes if "triggers shown" in text]
-    assert not any(note.overlaps(name) for note in notes for name in names)
-    assert sum("6 most frequent of 8 triggers shown" in t for t in texts) == 2
+    # The note has its own line, clear of everything round it.
+    others = [box for text, box in boxes if text and "most frequent" not in text]
+    notes = [box for text, box in boxes if "most frequent" in text]
+    assert not any(note.overlaps(other) for note in notes for other in others)
+    assert sum("6 most frequent of 8 are shown" in t for t in texts) == 2
 
 
 def test_the_shot_zone_board_says_when_a_penalty_is_in_its_box_total(monkeypatch, tmp_path):
@@ -508,15 +483,15 @@ def test_the_shot_zone_board_says_when_a_penalty_is_in_its_box_total(monkeypatch
         {**shot, "xG": 0.2, "is_penalty": False},
         {**shot, "xG": 0.3, "is_penalty": False, "team_id": 2},
     )
-    titles = []
+    said = []
     monkeypatch.setattr(
-        vr_full, "save", lambda fig, name: titles.extend(ax.get_title() for ax in fig.axes)
+        vr_full, "save", lambda fig, name: said.extend(t.get_text() for t in fig.texts)
     )
     vr_full.shot_zones_map(events)
     plt.close("all")
-    home, away = [t for t in titles if "npxG" in t]
-    assert "Box 2 (0.99 xG with 1 penalty)" in home
-    assert away.endswith("Box 1 (0.30 xG)")
+    home, away = [i for i, text in enumerate(said) if text.startswith("Inside the box")]
+    assert said[home : home + 2] == ["Inside the box, 1 penalty", "2  ·  0.99 xG"]
+    assert said[away : away + 2] == ["Inside the box", "1  ·  0.30 xG"]
 
 
 def test_story_slide2_draws_shot_entries_in_the_theme_highlight(monkeypatch, tmp_path):
@@ -694,23 +669,26 @@ def test_story_slide5_keeps_each_label_inside_its_part_of_the_bar(monkeypatch, t
         )
 
 
-def test_the_season_boards_tell_other_teams_from_a_side_in_grey():
+def test_the_season_boards_tell_other_teams_from_a_side_in_grey(monkeypatch, tmp_path):
     """Every other team was a filled grey dot, and so were the matches of a side whose colour is grey."""
-    from types import SimpleNamespace
-
     from football_analysis.visuals import insight_visuals as iv
 
-    fig, ax = plt.subplots()
-    charts = SimpleNamespace(
-        names={1: "Celtic", 2: "Ferencvaros"}, colors={1: "#0B8A4B", 2: "#9CA3AF"}
-    )
+    info = {"home_id": 1, "away_id": 2, "home_name": "Celtic", "away_name": "Ferencvaros"}
+    info |= {"home_color": "#0B8A4B", "away_color": "#9CA3AF", "score": "1-1"}
+    vr_full.configure_match(info, tmp_path)
+    drawn = []
+    monkeypatch.setattr(vr_full, "save", lambda fig, name: drawn.append(fig))
     teams = ["Celtic", "Ferencvaros", "Lyon", "Roma", "Porto"]
     hist = pd.DataFrame({"team": teams, "field_tilt": range(5), "xG": range(5)})
-    iv._mark_today(ax, charts, hist, pd.DataFrame(), "field_tilt", "xG")
-    dots = {c.get_label(): (len(c.get_offsets()), len(c.get_facecolor())) for c in ax.collections}
-    plt.close(fig)
+    vr_full.season_board(hist, pd.DataFrame(), "field_tilt", "xG", iv.SEASON_TERRITORY, "x.png")
+    dots = {
+        c.get_label(): (len(c.get_offsets()), len(c.get_facecolor()))
+        for ax in drawn[0].axes
+        for c in ax.collections
+    }
+    plt.close(drawn[0])
     assert dots["Other teams"] == (3, 0), "hollow, and only the teams that did not play this match"
-    assert dots["Ferencvaros · other matches"] == (1, 1)
+    assert dots["Ferencvaros"] == (1, 1)
 
 
 def test_the_game_state_caption_gives_the_rule_the_board_uses():

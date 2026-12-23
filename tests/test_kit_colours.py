@@ -208,15 +208,13 @@ def test_the_two_sides_are_two_colours_on_the_board_not_only_as_kits(home, away)
     assert _resolve_fixture_colors({"home_color": pair[0], "away_color": pair[1]}) == pair
 
 
-def test_the_extension_boards_draw_the_same_two_colours_as_the_rest():
+def test_the_extension_boards_draw_the_same_two_colours_as_the_rest(tmp_path):
     """They read the raw kit, so PSG's navy stayed at 2:1 on these eight pages."""
     if not USE_REAL_TEAM_KIT_COLORS:
         pytest.skip("kit colours are off in this mode")
-    from football_analysis.visuals.tactical_extensions import _palette
-    from football_analysis.visuals.visual_redesign_full import lift_to_floor
+    from football_analysis.visuals import visual_redesign_full as full
+    from football_analysis.visuals.tactical_extensions import _sides
 
-    palette = _palette({"home_color": "#004170", "away_color": "#F58220"})
-    assert (palette["home"], palette["away"]) == (
-        lift_to_floor("#004170"),
-        lift_to_floor("#F58220"),
-    )
+    info = {"home_id": 1, "away_id": 2, "home_name": "PSG", "away_name": "Away", "score": "1-1"}
+    full.configure_match(info | {"home_color": "#004170", "away_color": "#F58220"}, tmp_path)
+    assert _sides() == {1: full.lift_to_floor("#004170"), 2: full.lift_to_floor("#F58220")}
