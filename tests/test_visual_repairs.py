@@ -71,19 +71,6 @@ def _configure(tmp_path) -> dict:
     return info
 
 
-def _dossier_palette() -> dict[str, str]:
-    return {
-        "bg": "#030616",
-        "panel": "#090F22",
-        "grid": "#1C2033",
-        "fg": "#FFFFFF",
-        "muted": "#B4BACB",
-        "gold": "#FFC23C",
-        "good": "#22C55E",
-        "bad": "#EF4444",
-    }
-
-
 def test_f15a_momentum_separates_first_half_stoppage_from_second_half(monkeypatch, tmp_path):
     _configure(tmp_path)
     events = _rows(
@@ -224,47 +211,30 @@ def test_f15b_goal_origins_and_xg_flow_use_play_order(monkeypatch, tmp_path):
             plt.close(fig)
 
 
-def test_f15c_action_clock_keeps_first_half_stoppage_vaep_in_30_45():
-    p_ev = _rows(
+def test_f15c_first_half_added_time_counts_in_the_spell_it_was_added_to():
+    touches = _rows(
         {"period_code": "1h", "minute": 47},
-        {"period_code": "2h", "minute": 47},
+        {"period_code": "2h", "minute": 45},
+        {"period_code": "2h", "minute": 97},
     )
-    p_vaep = pd.DataFrame(
-        [
-            {"period_code": "1h", "minute": 47, "vaep": 0.50},
-            {"period_code": "2h", "minute": 47, "vaep": -0.50},
-        ]
-    )
-    pal = _dossier_palette()
-    fig, ax = plt.subplots()
-    try:
-        pdoss._action_clock(ax, p_ev, p_vaep, pal, "#38BDF8")
-        rims = [p for p in ax.patches if hasattr(p, "r") and abs(p.r - 1.08) < 1e-6]
-        assert len(rims) == 6
-        assert mcolors.to_hex(rims[2].get_facecolor()).lower() == pal["good"].lower()
-        assert mcolors.to_hex(rims[3].get_facecolor()).lower() == pal["bad"].lower()
-    finally:
-        plt.close(fig)
+    assert pdoss._touches_by_spell(touches) == [
+        ("0–15", 0),
+        ("15–30", 0),
+        ("30–45+", 1),
+        ("45–60", 1),
+        ("60–75", 0),
+        ("75–90+", 1),
+    ]
 
 
-def test_f16_mini_phase_flow_marks_non_goal_shots_lost_and_labels_other():
-    p_ev = _rows(
-        {"type": "SavedShot", "outcome": "Successful", "x": 85.0},
-        {"type": "MissedShots", "outcome": "Successful", "x": 85.0},
-        {"type": "BlockedShot", "outcome": "Successful", "x": 85.0},
-        {"type": "ShotOnPost", "outcome": "Successful", "x": 85.0},
-        {"type": "BallTouch", "outcome": "Unsuccessful", "x": 50.0},
-    )
-    fig, ax = plt.subplots()
-    try:
-        pdoss._mini_phase_flow(ax, p_ev, _dossier_palette(), "#38BDF8")
-        labels = [t.get_text() for t in ax.texts]
-        assert "Lost\n5" in labels
-        assert not any(lbl.startswith("Retained") for lbl in labels)
-        assert "Other\n1" in labels
-        assert not any(lbl.startswith("Duel") for lbl in labels)
-    finally:
-        plt.close(fig)
+def test_a_substitute_is_compared_with_the_role_he_usually_fills(monkeypatch):
+    """The feed's position for every substitute is "Sub"; the page read that as a midfielder."""
+    stored = pd.DataFrame({"player": ["A", "A"], "team": ["Home", "Home"]})
+    pools = {"Midfielder": stored.head(1), "Forward": stored}
+    sub = pd.Series({"player": "A", "role_group": "Unknown"})
+    assert pdoss._usual_role(sub, "Home", pools) == "Forward"
+    monkeypatch.setattr(pdoss.ae, "season_role_pool", lambda role: pd.DataFrame())
+    assert pdoss._usual_role(sub, "Away", pools) == ""
 
 
 def test_f17_carries_progression_uses_canonical_progressive_pass_mask(monkeypatch, tmp_path):

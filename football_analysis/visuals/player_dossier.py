@@ -1,113 +1,92 @@
-"""The Player Dossier — next-generation editorial player card (dark AMOLED).
+"""The player page: one per participant, on the report page the match boards use.
 
-Replaces the cramped legacy pizza + 15-row table with a cohesive 16×10 layout
-where no metric is duplicated:
-- Header: crest/accent bar, name, specific inferred role (e.g. Left Half-Space #8),
-  up to 3 style tags, Hero Delta Strip (VAEP +att/+def, xPass Δ, xG+xA or
-  Goals Prevented, Minutes).
-- Left column:
-  ① Action Clock (6 × 15-min radial wedges: touches + VAEP tint ring)
-  ② Risk vs. Reward Pass Scatter (1−xPass vs +xT, peers faint, player highlighted)
-- Center column:
-  ③ Dual-Layer Tactical Canvas (105×68 pitch: touch KDE + progressive/line-break
-     passes + inferred carries + xG-sized shots + defensive diamonds)
-  ④ Season Beeswarm Strip (6 role-specific rows over the REAL Season Role Pool
-     from ``output/match_history.db``, 30+ min appearances)
-- Right column:
-  ⑤ Mini Phase Flow (compact Sankey: Origin → Role Action → Outcome)
-  ⑥ Top 3 Decisive Moments (VAEP-ranked)
-  ⑦ Compact Stat Footer (raw match totals with denominators, zero repetition)
+- Left panel: the player's name, club and role, and the four figures of his match.
+- Middle: the whole pitch. Touches are shaded in the club's colour; progressive passes,
+  carries, shots and defensive actions are drawn over them.
+- Right: six measures of his role against every stored match of 30 minutes or more by a
+  player of that role (``ae.season_role_pool``), the match totals that are printed nowhere
+  else on the page, and his touches in every fifteen minutes.
 """
 
 from __future__ import annotations
 
 import re
-from pathlib import Path
 from typing import Any
 
-import matplotlib
-
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
-from matplotlib.colors import LinearSegmentedColormap
-from matplotlib.lines import Line2D
-from matplotlib.patches import FancyArrowPatch, FancyBboxPatch, PathPatch, Wedge
-from matplotlib.path import Path as MplPath
+from matplotlib.patches import Rectangle
 import numpy as np
 import pandas as pd
-from scipy.stats import gaussian_kde
+from scipy.ndimage import gaussian_filter
 
 from football_analysis.metrics import advanced_events as ae
 from football_analysis.metrics import xpass as xp
-from football_analysis.metrics.frame_values import short_name
 from football_analysis.metrics.match_insights import flags, numeric
 from football_analysis.metrics.match_metrics import progressive_pass_mask, touch_mask
 from football_analysis.metrics.player_advanced import _DEFENSIVE_TYPES
-from football_analysis.visuals import visualization_components as vc
-from football_analysis.visuals.typography import display
+from football_analysis.visuals import report_board as rb
 
-# 6 role-specific Season Beeswarm metrics (distinct from Hero Strip)
-BEESWARM_METRICS: dict[str, list[tuple[str, str, str]]] = {
+# Six measures of each role, set against the season's matches
+SEASON_METRICS: dict[str, list[tuple[str, str, str]]] = {
     "Defender": [
-        ("padj_defensive_actions", "pAdj Def. Actions", "{:.1f}"),
-        ("progression_metres", "Prog. Metres", "{:.0f}m"),
-        ("line_breaking_passes", "Line-Break Passes", "{:.0f}"),
-        ("aerials_won", "Aerials Won", "{:.0f}"),
-        ("defensive_height", "Defensive Height", "{:.0f}m"),
-        ("xGChain", "xGChain", "{:.2f}"),
+        ("padj_defensive_actions", "Defensive actions (adjusted)", "{:.1f}"),
+        ("progression_metres", "Ground gained on the ball", "{:.0f} m"),
+        ("line_breaking_passes", "Line-breaking passes", "{:.0f}"),
+        ("aerials_won", "Aerial duels won", "{:.0f}"),
+        ("defensive_height", "Height of defending", "{:.0f} m"),
+        ("xGChain", "xG of attacks he was part of", "{:.2f}"),
     ],
     "Midfielder": [
-        ("progression_metres", "Prog. Metres", "{:.0f}m"),
-        ("line_breaking_passes", "Line-Break Passes", "{:.0f}"),
-        ("padj_defensive_actions", "pAdj Def. Actions", "{:.1f}"),
-        ("xA_per_100_passes", "xA / 100 Passes", "{:.2f}"),
-        ("progressive_pass_pct", "Prog. Pass %", "{:.0f}%"),
-        ("xGChain", "xGChain", "{:.2f}"),
+        ("progression_metres", "Ground gained on the ball", "{:.0f} m"),
+        ("line_breaking_passes", "Line-breaking passes", "{:.0f}"),
+        ("padj_defensive_actions", "Defensive actions (adjusted)", "{:.1f}"),
+        ("xA_per_100_passes", "xA per 100 passes", "{:.2f}"),
+        ("progressive_pass_pct", "Passes that were progressive", "{:.0f}%"),
+        ("xGChain", "xG of attacks he was part of", "{:.2f}"),
     ],
     "Forward": [
-        ("box_entries", "Box Entries", "{:.0f}"),
-        ("final_third_receptions", "Final-3rd Recep.", "{:.0f}"),
-        ("xGChain", "xGChain", "{:.2f}"),
-        ("xT_per_100_touches", "xT / 100 Touches", "{:.1f}"),
-        ("progression_metres", "Prog. Metres", "{:.0f}m"),
-        ("padj_defensive_actions", "pAdj Def. Actions", "{:.1f}"),
+        ("box_entries", "Entries into the box", "{:.0f}"),
+        ("final_third_receptions", "Receptions in the final third", "{:.0f}"),
+        ("xGChain", "xG of attacks he was part of", "{:.2f}"),
+        ("xT_per_100_touches", "xT per 100 touches", "{:.1f}"),
+        ("progression_metres", "Ground gained on the ball", "{:.0f} m"),
+        ("padj_defensive_actions", "Defensive actions (adjusted)", "{:.1f}"),
     ],
     "Goalkeeper": [
         ("saves", "Saves", "{:.0f}"),
         ("claims", "Claims", "{:.0f}"),
         ("sweeps", "Sweeps", "{:.0f}"),
-        ("completed_passes", "Completed Passes", "{:.0f}"),
-        ("pass_pct", "Pass %", "{:.0f}%"),
-        ("progression_metres", "Prog. Metres", "{:.0f}m"),
+        ("completed_passes", "Passes completed", "{:.0f}"),
+        ("pass_pct", "Pass accuracy", "{:.0f}%"),
+        ("progression_metres", "Ground gained on the ball", "{:.0f} m"),
     ],
 }
-BEESWARM_METRICS["Unknown"] = BEESWARM_METRICS["Midfielder"]
+SEASON_METRICS["Unknown"] = SEASON_METRICS["Midfielder"]
 
-# Compact Stat Footer (raw match totals with denominators, zero overlap with Hero or Beeswarm)
-FOOTER_STATS: dict[str, list[tuple[str, str]]] = {
+# Match totals, none of them printed elsewhere on the page
+MATCH_TOTALS: dict[str, list[tuple[str, str]]] = {
     "Defender": [
         ("Touches", "touches"),
         ("Passes", "_passes_pct"),
-        ("Tackles Won", "tackles_won"),
+        ("Tackles won", "tackles_won"),
         ("Interceptions", "interceptions"),
         ("Recoveries", "recoveries"),
         ("Aerials", "_aerials"),
         ("Clearances", "clearances"),
         ("Dispossessed", "dispossessed"),
         ("Shots", "shots"),
-        ("Inferred Carries", "_carry_cnt"),
+        ("Carries", "_carry_cnt"),
     ],
     "Midfielder": [
         ("Touches", "touches"),
         ("Passes", "_passes_pct"),
         ("Take-ons", "_takeons"),
-        ("Tackles Won", "tackles_won"),
+        ("Tackles won", "tackles_won"),
         ("Interceptions", "interceptions"),
         ("Recoveries", "recoveries"),
-        ("Box Entries", "box_entries"),
-        ("Final-3rd Recep.", "final_third_receptions"),
+        ("Box entries", "box_entries"),
+        ("Final-third receptions", "final_third_receptions"),
         ("Shots", "shots"),
-        ("Carry Metres", "_carry_m"),
+        ("Carried (net)", "_carry_m"),
     ],
     "Forward": [
         ("Goals", "goals"),
@@ -119,22 +98,20 @@ FOOTER_STATS: dict[str, list[tuple[str, str]]] = {
         ("Recoveries", "recoveries"),
         ("Dispossessed", "dispossessed"),
         ("xGBuildup", "xGBuildup"),
-        ("Carry Metres", "_carry_m"),
+        ("Carried (net)", "_carry_m"),
     ],
     "Goalkeeper": [
         ("Touches", "touches"),
         ("Passes", "_passes_pct"),
-        ("Goals Prevented", "goals_prevented"),
         ("Clearances", "clearances"),
         ("Recoveries", "recoveries"),
-        ("Long Passes", "_gk_long"),
-        ("Line-Breaks", "line_breaking_passes"),
-        ("Positive xT", "positive_xT"),
+        ("Long passes", "_gk_long"),
+        ("Line-breaking passes", "line_breaking_passes"),
+        ("Threat added (xT)", "positive_xT"),
         ("xGBuildup", "xGBuildup"),
-        ("Errors", "errors"),
     ],
 }
-FOOTER_STATS["Unknown"] = FOOTER_STATS["Midfielder"]
+MATCH_TOTALS["Unknown"] = MATCH_TOTALS["Midfielder"]
 
 
 def _fmt_num(val: Any, fmt: str = "{:.0f}") -> str:
@@ -151,7 +128,7 @@ def _paired_val(row: Any, key: str, carry_cnt: int, carry_m: float, gk_long_str:
     if key == "_carry_cnt":
         return str(carry_cnt)
     if key == "_carry_m":
-        return f"{carry_m:.0f}m"
+        return f"{carry_m:.0f} m".replace("-", "−")
     if key == "_gk_long":
         return gk_long_str
     if key == "_passes_pct":
@@ -184,734 +161,337 @@ def _paired_val(row: Any, key: str, carry_cnt: int, carry_m: float, gk_long_str:
     return _fmt_num(row.get(key, np.nan), "{:.0f}")
 
 
-def _action_clock(
-    ax, p_ev: pd.DataFrame, p_vaep: pd.DataFrame, pal: dict[str, Any], team_col: str
-) -> None:
-    ax.set_aspect("equal")
-    ax.set_xlim(-1.42, 1.42)
-    ax.set_ylim(-1.42, 1.42)
-    ax.axis("off")
+def _signed(value: float, fmt: str = "{:+.2f}") -> str:
+    return fmt.format(value).replace("-", "−")
 
-    mins = pd.to_numeric(p_ev.get("minute", 0), errors="coerce").fillna(0.0).to_numpy()
-    bins = [
-        (0, 15, "0–15'"),
-        (15, 30, "15–30'"),
-        (30, 45, "30–45'"),
-        (45, 60, "45–60'"),
-        (60, 75, "60–75'"),
-        (75, 130, "75–90+'"),
+
+def _own_goals(frame: pd.DataFrame) -> pd.Series:
+    return flags(frame, "is_own_goal")
+
+
+def _usual_role(p: Any, team: str, pools: dict[str, pd.DataFrame]) -> str:
+    """The player's role; for a substitute, the one he has filled most often this season.
+
+    The feed gives every substitute the position "Sub". An empty string means that no stored
+    match says what he plays as.
+    """
+    if p.role_group in pools:
+        return str(p.role_group)
+    for wider in (False, True):  # this competition first, then every stored one
+        seen = {}
+        for role, pool in pools.items():
+            pool = ae.season_role_pool(role) if wider else pool
+            if not pool.empty:
+                same = pool["player"].eq(str(p.player)) & pool["team"].eq(team)
+                seen[role] = int(same.sum())
+        if any(seen.values()):
+            return max(seen, key=seen.get)
+    return ""
+
+
+def _touches_by_spell(touches: pd.DataFrame) -> list[tuple[str, int]]:
+    """Touches in every fifteen minutes; added time counts in the spell it was added to."""
+    minute = numeric(touches, "minute", 0.0).fillna(0.0)
+    period = (
+        touches["period_code"].astype(str).str.lower()
+        if "period_code" in touches.columns
+        else minute.lt(45).map({True: "1h", False: "2h"})
+    )
+    rows = []
+    for code, start, end in (("1h", 0, 45), ("2h", 45, 90), ("et1", 90, 105), ("et2", 105, 120)):
+        inside = minute[period.eq(code)]
+        if start >= 90 and inside.empty:
+            continue
+        for low in range(start, end, 15):
+            last = low + 15 >= end
+            within = inside.ge(low) if low > start else inside.ge(-1)
+            count = int((within & (True if last else inside.lt(low + 15))).sum())
+            rows.append((f"{low}–{low + 15}{'+' if last else ''}", count))
+    return rows
+
+
+def _pitch(fig, played: pd.DataFrame, carries: pd.DataFrame, colour: str) -> None:
+    """Where the player was on the ball and what was done with it, attacking up the page."""
+    from football_analysis.visuals import visual_redesign_full as vrf
+
+    left, wide = 0.335, 0.300
+    placed = played[numeric(played, "x", np.nan).notna() & numeric(played, "y", np.nan).notna()]
+    touches = placed[touch_mask(placed)]
+    passes = placed[progressive_pass_mask(placed)].dropna(subset=["end_x", "end_y"])
+    boxed = passes["end_x"].ge(83.0) & passes["end_y"].between(21.0, 79.0)
+    if not carries.empty and "is_progressive" in carries.columns:
+        carries = carries[carries["is_progressive"]]
+    defended = placed[placed["type"].isin(_DEFENSIVE_TYPES)]
+    own = _own_goals(placed)
+    shots = placed[flags(placed, "is_shot") & ~own].copy()
+    shots["xG"] = numeric(shots, "xG", 0.0).fillna(0.0).clip(lower=0)
+    scored = flags(shots, "is_goal")
+    gifts = placed[own]
+
+    rb.heading(fig, left, 0.942, f"On the ball  ·  {len(touches)} touches")
+    key = rb.inches(fig, [left, 0.838, wide, 0.083])
+    entries = [
+        ("pass", len(passes), "progressive pass", "progressive passes"),
+        ("box", int(boxed.sum()), "of them into the box", "of them into the box"),
+        ("carry", len(carries), "carry forward", "carries forward"),
+        ("defence", len(defended), "defensive action", "defensive actions"),
+        ("shot", len(shots), "shot (size = xG)", "shots (size = xG)"),
+        ("goal", int(scored.sum()), "goal", "goals"),
     ]
-    t_counts = []
-    v_sums = []
-    v_mins = (
-        pd.to_numeric(p_vaep["minute"], errors="coerce").fillna(0.0).to_numpy()
-        if not p_vaep.empty
-        else np.array([])
-    )
-    v_vals = p_vaep["vaep"].to_numpy() if not p_vaep.empty else np.array([])
-    v_pc = (
-        p_vaep["period_code"].astype(str).str.lower().to_numpy()
-        if (not p_vaep.empty and "period_code" in p_vaep.columns)
-        else None
-    )
-
-    for lo, hi, _lbl in bins:
-        if lo == 30:
-            # include 45' first-half stoppage time in 30-45'
-            mask = (mins >= lo) & (mins < 45.01)
-            vm = (v_mins >= lo) & (v_mins < 45.01) if len(v_mins) else None
-            if "period_code" in p_ev.columns:
-                pc = p_ev["period_code"].astype(str).str.lower().to_numpy()
-                mask = ((mins >= lo) & (mins < 45.0)) | ((mins >= 45.0) & (pc == "1h"))
-            if v_pc is not None:
-                vm = ((v_mins >= lo) & (v_mins < 45.0)) | ((v_mins >= 45.0) & (v_pc == "1h"))
-        elif lo == 45:
-            if "period_code" in p_ev.columns:
-                pc = p_ev["period_code"].astype(str).str.lower().to_numpy()
-                mask = (mins >= 45.0) & (mins < 60.0) & (pc != "1h")
-            else:
-                mask = (mins >= 45.0) & (mins < 60.0)
-            if v_pc is not None:
-                vm = (v_mins >= 45.0) & (v_mins < 60.0) & (v_pc != "1h")
-            elif len(v_mins):
-                vm = (v_mins >= 45.0) & (v_mins < 60.0)
-            else:
-                vm = None
+    if len(gifts):
+        entries.insert(0, ("own", len(gifts), "own goal", "own goals"))
+    entries = [entry for entry in entries if entry[1]][:6]
+    for i, (kind, n, one, many) in enumerate(entries):
+        x, y = 2.45 * (i % 2), 0.12 + 0.26 * (i // 2)
+        if kind == "carry":
+            key.plot([x, x + 0.33], [y, y], color=rb.INK, lw=1.7, ls=(0, (1.2, 1.6)))
+            key.plot([x + 0.33], [y], marker="o", ms=3.4, color=rb.INK)
+        elif kind in ("pass", "box"):
+            tone, width = (rb.ACCENT, 2.2) if kind == "box" else (rb.INK, 1.1)
+            vrf._move(key, (x, y), (x + 0.36, y), tone, width)
         else:
-            mask = (mins >= lo) & (mins < hi)
-            vm = (v_mins >= lo) & (v_mins < hi) if len(v_mins) else None
-        t_counts.append(int(mask.sum()))
-        if vm is not None:
-            v_sums.append(float(v_vals[vm].sum()))
-        else:
-            v_sums.append(0.0)
+            face, edge = {
+                "defence": (rb.PAGE, rb.INK),
+                "shot": (rb.PAGE, rb.OUTLINE),
+                "goal": (colour, rb.INK),
+                "own": (rb.PAGE, rb.INK),
+            }[kind]
+            marker = {"defence": "D", "own": "X"}.get(kind, "o")
+            size = 42 if kind == "defence" else 80
+            key.scatter([x + 0.17], [y], s=size, marker=marker, color=face, edgecolor=edge, lw=1.5)
+        key.text(
+            x + 0.45, y, f"{n} {one if n == 1 else many}", color=rb.SOFT, fontsize=11.5, va="center"
+        )
 
-    peak = max(t_counts + [1])
-    inner, outer = 0.28, 1.0
-    for i, ((_lo, _hi, lbl), cnt, vs) in enumerate(zip(bins, t_counts, v_sums)):
-        # clockwise starting at 12 o'clock
-        t2 = 90 - i * 60
-        t1 = t2 - 56
-        # Track
-        ax.add_patch(
-            Wedge(
-                (0, 0),
-                outer,
-                t1,
-                t2,
-                width=outer - inner,
-                facecolor=pal["panel"],
-                edgecolor=pal["grid"],
-                lw=0.8,
-                zorder=1,
-            )
+    ax, inch = vrf._report_pitch(fig, [left, 0.03, wide, 0.795], -1.0, vrf.PITCH_LENGTH + 1)
+    tx, ty = (np.asarray(v, dtype=float) for v in vrf.attack_xy(touches["x"], touches["y"]))
+    if len(tx) >= 6:
+        grid = gaussian_filter(vrf.cell_counts(tx, ty, columns=15, rows=23), 1.4)
+        rgba = np.zeros(grid.shape + (4,))
+        rgba[..., :3] = vrf.mcolors.to_rgb(colour)
+        rgba[..., 3] = 0.80 * grid / (grid.max() or 1)
+        ax.imshow(
+            rgba,
+            extent=[-vrf.PITCH_WIDTH / 2, vrf.PITCH_WIDTH / 2, 0, vrf.PITCH_LENGTH],
+            origin="lower",
+            aspect="equal",
+            interpolation="bilinear",
+            zorder=0,
         )
-        if cnt > 0:
-            r = inner + (outer - inner) * (0.20 + 0.80 * cnt / peak)
-            ax.add_patch(
-                Wedge(
-                    (0, 0),
-                    r,
-                    t1,
-                    t2,
-                    width=r - inner,
-                    facecolor=team_col,
-                    alpha=0.84,
-                    edgecolor=pal["bg"],
-                    lw=1.0,
-                    zorder=2,
-                )
-            )
-        # VAEP outer rim ring
-        rim_c = pal["good"] if vs > 0.04 else (pal["bad"] if vs < -0.04 else pal["grid"])
-        ax.add_patch(
-            Wedge(
-                (0, 0),
-                1.08,
-                t1,
-                t2,
-                width=0.055,
-                facecolor=rim_c,
-                edgecolor="none",
-                alpha=0.9,
-                zorder=3,
-            )
+        ax.set_xlim(-vrf.PITCH_WIDTH / 2 - 1, vrf.PITCH_WIDTH / 2 + 1)
+        ax.set_ylim(-1.0, vrf.PITCH_LENGTH + 1)
+    ax.scatter(tx, ty, s=9, color=rb.INK, alpha=0.45, lw=0, zorder=2)
+
+    ink = []
+
+    def arrow(x0, y0, x1, y1, *look, **more):
+        (sx, ex), (sy, ey) = vrf.attack_xy([x0, x1], [y0, y1])
+        vrf._move(ax, (sx, sy), (ex, ey), *look, **more)
+        ink.append(rb.points_along(sx, sy, ex, ey))
+
+    if not carries.empty:
+        for r in carries.itertuples():
+            (sx, ex), (sy, ey) = vrf.attack_xy([r.start_x, r.end_x], [r.start_y, r.end_y])
+            ax.plot([sx, ex], [sy, ey], color=rb.INK, lw=1.7, ls=(0, (1.2, 1.6)), zorder=3)
+            ax.plot([ex], [ey], marker="o", ms=3.4, color=rb.INK, zorder=3)
+            ink.append(rb.points_along(sx, sy, ex, ey))
+    for r, box in zip(passes.itertuples(), boxed):
+        look = (rb.ACCENT, 2.2, 1.0, 4.2, 13.0) if box else (rb.INK, 1.1, 0.72, 4.0, 9.0)
+        arrow(r.x, r.y, r.end_x, r.end_y, *look)
+    if len(defended):
+        dx, dy = vrf.attack_xy(defended["x"], defended["y"])
+        ax.scatter(dx, dy, s=42, marker="D", color=rb.PAGE, edgecolor=rb.INK, lw=1.5, zorder=5)
+    if len(gifts):
+        gx, gy = vrf.attack_xy(gifts["x"], gifts["y"])
+        ax.scatter(gx, gy, s=130, marker="X", color=rb.PAGE, edgecolor=rb.INK, lw=1.5, zorder=7)
+
+    shots["px"], shots["py"] = vrf.attack_xy(shots["x"], shots["y"])
+    shots["r"] = 0.8 + 2.1 * np.sqrt(shots["xG"])
+    shots["scored"] = scored
+    # The biggest first, so a small shot is never hidden behind a big one.
+    shots = shots.sort_values("xG", ascending=False, kind="stable")
+    for order, r in enumerate(shots.itertuples()):
+        face, edge = (colour, rb.INK) if r.scored else (rb.PAGE, rb.OUTLINE)
+        rb.disc(ax, r.px, r.py, r.r, face, edge, 2.0, zorder=6 + order * 0.05, clip=False)
+    points = np.vstack(ink) if ink else np.empty((0, 2))
+    metre = rb.SIZE[0] / inch
+    half = vrf.PITCH_WIDTH / 2
+    bounds = (-half + 0.4, 0.4, half - 0.4, vrf.PITCH_LENGTH - 0.4)
+    discs, taken = shots[["px", "py", "r"]].to_numpy(), []
+    font = dict(fontsize=13, fontweight="bold")
+    for r in shots[shots["scored"]].itertuples():
+        text = f"{int(r.minute)}′  {r.xG:.2f} xG"
+        size = (metre * rb.text_width(fig, text, **font) + 0.4, 13 * 1.25 / 72 / inch)
+        anchor = (r.px, r.py, r.r + 0.35)
+        spot = rb.place_label(
+            anchor, size, discs, taken, bounds, points, np.full(len(points), 1.0), reach=22.0
         )
-        mid = np.deg2rad((t1 + t2) / 2.0)
-        lx, ly = 1.26 * np.cos(mid), 1.26 * np.sin(mid)
+        spot = spot or rb.place_label(anchor, size, [(r.px, r.py, r.r)], taken, bounds, reach=40.0)
+        if spot is None:
+            continue
+        box, align, gap = spot
+        taken.append(box)
+        if gap > 1.5:
+            rb.leader(ax, anchor, box, rb.INK)
         ax.text(
-            lx,
-            ly,
-            f"{lbl}\n{cnt}",
-            color=pal["fg"] if cnt > 0 else pal["muted"],
-            fontsize=6.5,
-            ha="center",
+            {"left": box[0], "right": box[2], "center": (box[0] + box[2]) / 2}[align],
+            (box[1] + box[3]) / 2,
+            text,
+            color=rb.INK,
+            ha=align,
             va="center",
-            weight="bold",
-            linespacing=1.15,
+            zorder=9,
+            path_effects=rb.halo(),
+            **font,
         )
 
-    ax.text(
-        0,
-        0.04,
-        f"{sum(t_counts)}",
-        color=pal["fg"],
-        fontsize=13,
-        ha="center",
-        va="center",
-        weight="bold",
-    )
-    ax.text(0, -0.13, "ACTIONS", color=pal["muted"], fontsize=5.8, ha="center", va="center")
-    ax.set_title(
-        "① Action Clock  (rim = VAEP +/−)", color=pal["fg"], fontsize=9.0, weight="bold", pad=2
-    )
 
-
-def _risk_reward_mini(
-    ax, xp_summary: pd.DataFrame, player_name: str, team_id: Any, pal: dict[str, Any], team_col: str
-) -> None:
-    ax.set_facecolor(pal["panel"])
-    if xp_summary.empty:
-        ax.text(
-            0.5,
-            0.5,
-            "Insufficient passes",
-            color=pal["muted"],
-            fontsize=8,
-            ha="center",
-            va="center",
+def _season(fig, row: Any, pool: pd.DataFrame, role: str, rivals: str, colour: str) -> None:
+    """Six measures on a line each: every stored match of the role, and this one."""
+    left, wide, top, step = 0.675, 0.295, 0.942, 0.068
+    rb.heading(fig, left, top, f"Against the season's {rivals}")
+    ranked = float(row.minutes) >= 30
+    if len(pool) >= 10:
+        leagues = pool["competition"].dropna().unique() if "competition" in pool else []
+        where = str(leagues[0]) if len(leagues) == 1 else "all competitions"
+        note = (
+            f"{len(pool):,} matches of 30 minutes or more, {where}. Upright line: the middle one."
         )
-        ax.set_xticks([])
-        ax.set_yticks([])
-        ax.set_title("② Risk vs. Reward", color=pal["fg"], fontsize=9.0, weight="bold", pad=6)
-        return
-    ax.axvline(
-        float(xp_summary["avg_difficulty"].median()), color=pal["grid"], lw=0.9, ls="--", zorder=1
-    )
-    ax.axhline(float(xp_summary["pos_xt"].median()), color=pal["grid"], lw=0.9, ls="--", zorder=1)
-    ax.scatter(
-        xp_summary["avg_difficulty"],
-        xp_summary["pos_xt"],
-        s=28,
-        color=pal["muted"],
-        alpha=0.35,
-        edgecolor="none",
-        zorder=2,
-    )
-    me = xp_summary[(xp_summary["player"] == player_name) & (xp_summary["team_id"] == team_id)]
-    if not me.empty:
-        r = me.iloc[0]
-        ax.scatter(
-            [r["avg_difficulty"]],
-            [r["pos_xt"]],
-            s=140,
-            color=team_col,
-            edgecolor=pal["gold"],
-            lw=1.8,
-            zorder=5,
-        )
-        ax.annotate(
-            f"Δ {r['xpass_delta_pct']:+.1f}%",
-            (r["avg_difficulty"], r["pos_xt"]),
-            xytext=(7, 7),
-            textcoords="offset points",
-            color=pal["fg"],
-            fontsize=7.6,
-            weight="bold",
-            path_effects=vc.label_outline(pal["bg"], 1.8),
-        )
-    ax.set_xlabel("Difficulty (1 − xPass)", color=pal["muted"], fontsize=7.6, labelpad=4)
-    ax.set_ylabel("Positive xT", color=pal["muted"], fontsize=7.6, labelpad=4)
-    ax.tick_params(colors=pal["muted"], labelsize=6.8)
-    for sp in ("top", "right"):
-        ax.spines[sp].set_visible(False)
-    for sp in ("bottom", "left"):
-        ax.spines[sp].set_color(pal["grid"])
-    ax.set_title("② Pass Risk vs. Reward", color=pal["fg"], fontsize=9.0, weight="bold", pad=6)
-
-
-def _dual_tactical_canvas(
-    ax, p_ev: pd.DataFrame, p_carries: pd.DataFrame, pal: dict[str, Any], team_col: str
-) -> None:
-    vc.themed_pitch(ax)
-    ax.set_facecolor(pal["panel"])
-    ax.set_xlim(-2, 102)
-    ax.set_ylim(-2, 102)
-    ax.set_aspect(68 / 105)
-    ax.set_xticks([])
-    ax.set_yticks([])
-
-    g = p_ev[numeric(p_ev, "x", np.nan).notna() & numeric(p_ev, "y", np.nan).notna()]
-    touches = g[touch_mask(g)]
-    if len(touches) >= 6:
-        try:
-            cmap = LinearSegmentedColormap.from_list(
-                "dos_heat", [(0, "#0A2540"), (0.5, "#0EA5E9"), (1, "#7DD3FC")]
-            )
-            tx, ty = touches["x"].to_numpy(dtype=float), touches["y"].to_numpy(dtype=float)
-            gx, gy = np.mgrid[0:100:44j, 0:100:34j]
-            z = gaussian_kde(np.vstack([tx, ty]), bw_method=0.22)(
-                np.vstack([gx.ravel(), gy.ravel()])
-            ).reshape(gx.shape)
-            peak = float(np.nanmax(z))
-            if peak > 0:
-                ax.contourf(
-                    gx,
-                    gy,
-                    z,
-                    levels=np.linspace(peak * 0.12, peak, 10),
-                    cmap=cmap,
-                    alpha=0.62,
-                    zorder=1,
-                )
-        except Exception:
-            pass
-    if len(touches):
-        ax.scatter(
-            touches["x"],
-            touches["y"],
-            s=16,
-            facecolor="none",
-            edgecolor=pal["fg"],
-            lw=0.5,
-            alpha=0.45,
-            zorder=2,
-        )
-
-    # Inferred carries (dashed teal)
-    if not p_carries.empty:
-        pc_prog = (
-            p_carries[p_carries["is_progressive"]]
-            if "is_progressive" in p_carries.columns
-            else p_carries
-        )
-        for r in pc_prog.head(14).itertuples():
-            ax.annotate(
-                "",
-                (r.end_x, r.end_y),
-                (r.start_x, r.start_y),
-                arrowprops=dict(
-                    arrowstyle="-|>",
-                    color=pal["teal"],
-                    lw=1.25,
-                    ls="--",
-                    alpha=0.82,
-                    mutation_scale=8,
-                ),
-                zorder=4,
-            )
-
-    # Progressive passes (gold if entering box)
-    prog_p = g[progressive_pass_mask(g)].dropna(subset=["end_x", "end_y"])
-    for r in prog_p.itertuples():
-        in_box = (r.end_x >= 83.0) and (21.0 <= r.end_y <= 79.0)
-        c = pal["gold"] if in_box else pal["sky"]
-        ax.annotate(
-            "",
-            (r.end_x, r.end_y),
-            (r.x, r.y),
-            arrowprops=dict(
-                arrowstyle="-|>",
-                color=c,
-                lw=1.7 if in_box else 1.0,
-                alpha=0.95 if in_box else 0.58,
-                mutation_scale=10 if in_box else 7,
-            ),
-            zorder=6 if in_box else 5,
-        )
-
-    # Defensive diamonds
-    def_ev = g[g["type"].isin(_DEFENSIVE_TYPES)] if "type" in g.columns else g.iloc[0:0]
-    if len(def_ev):
-        ax.scatter(
-            def_ev["x"],
-            def_ev["y"],
-            s=42,
-            marker="D",
-            color=pal["coral"],
-            edgecolor=pal["bg"],
-            lw=0.6,
-            zorder=7,
-        )
-        mean_dx = float(def_ev["x"].mean())
-        ax.axvline(mean_dx, color=pal["coral"], lw=1.1, ls=":", alpha=0.75, zorder=3)
-
-    # Shots scaled by xG
-    shots = g[flags(g, "is_shot")]
-    if len(shots):
-        s_xg = pd.to_numeric(shots.get("xG", 0.08), errors="coerce").fillna(0.08).to_numpy()
-        is_goal = flags(shots, "is_goal")
-        ax.scatter(
-            shots["x"],
-            shots["y"],
-            s=75 + s_xg * 420,
-            marker="*",
-            color=np.where(is_goal, pal["good"], pal["gold"]),
-            edgecolor=pal["bg"],
-            lw=0.7,
-            zorder=8,
-        )
-
-    ax.set_title(
-        "③ Dual-Layer Tactical Canvas  (KDE + Passes + Carries + Def.)",
-        color=pal["fg"],
-        fontsize=9.2,
-        weight="bold",
-        pad=6,
-    )
-    handles = [
-        Line2D([0], [0], color=pal["sky"], lw=1.5, label="Prog. pass"),
-        Line2D([0], [0], color=pal["gold"], lw=1.8, label="Box pass"),
-        Line2D([0], [0], color=pal["teal"], lw=1.4, ls="--", label="Prog. carry"),
-        Line2D(
-            [0],
-            [0],
-            marker="D",
-            color="none",
-            markerfacecolor=pal["coral"],
-            markersize=5,
-            label="Defending",
-        ),
-        Line2D(
-            [0],
-            [0],
-            marker="*",
-            color="none",
-            markerfacecolor=pal["gold"],
-            markersize=7.5,
-            label="Shot / Goal",
-        ),
-    ]
-    leg = ax.legend(
-        handles=handles,
-        loc="upper center",
-        bbox_to_anchor=(0.5, -0.015),
-        ncol=5,
-        frameon=False,
-        fontsize=7.0,
-        handletextpad=0.35,
-        columnspacing=0.9,
-    )
-    for t in leg.get_texts():
-        t.set_color(pal["muted"])
-
-
-def _season_beeswarm(
-    ax, row: Any, pool: pd.DataFrame, role_group: str, pal: dict[str, Any], team_col: str
-) -> None:
-    ax.set_facecolor(pal["panel"])
-    metrics = BEESWARM_METRICS.get(role_group, BEESWARM_METRICS["Midfielder"])
-    n_rows = len(metrics)
-    ax.set_xlim(-0.37, 1.32)
-    ax.set_ylim(-0.6, n_rows - 0.35)
-    ax.axis("off")
-
-    rng = np.random.default_rng(42)
-    pool_n = len(pool) if pool is not None else 0
-    for i, (key, lbl, fmt) in enumerate(reversed(metrics)):
-        y = float(i)
-        ax.plot([0.0, 1.0], [y, y], color=pal["grid"], lw=1.1, zorder=1)
-        p_val = pd.to_numeric(pd.Series([row.get(key, np.nan)]), errors="coerce").iloc[0]
-        vals = (
+        if not ranked:
+            note = "Under 30 minutes played, so not ranked against the full matches."
+    else:
+        note = "Too few stored matches to compare with."
+    small = rb.fit(fig, note, 10.5, wide)
+    fig.text(left, top - 0.027, note, color=rb.DIM, fontsize=small, va="center")
+    draw = np.random.default_rng(42)
+    across = wide * rb.SIZE[0]
+    for i, (key, label, fmt) in enumerate(SEASON_METRICS[role]):
+        y = top - 0.066 - i * step
+        value = pd.to_numeric(pd.Series([row.get(key, np.nan)]), errors="coerce").iloc[0]
+        stored = (
             pd.to_numeric(pool[key], errors="coerce").dropna().to_numpy(dtype=float)
-            if (pool is not None and not pool.empty and key in pool.columns)
+            if key in pool
             else np.array([])
         )
-        if len(vals) >= 10:
-            lo, hi = np.nanpercentile(vals, [1, 99])
-            span = max(hi - lo, 1e-6)
-            norm = np.clip((vals - lo) / span, 0.0, 1.0)
-            # Sample max 220 dots for crisp aesthetics & speed
-            if len(norm) > 220:
-                norm = rng.choice(norm, size=220, replace=False)
-            jitter = rng.uniform(-0.18, 0.18, size=len(norm))
+        text = _fmt_num(value, fmt)
+        ax = rb.inches(fig, [left, y - 0.045, wide, 0.030])
+        middle = 0.015 * rb.SIZE[1]
+        ax.plot([0, across], [middle, middle], color=rb.LINE, lw=0.8, zorder=1)
+        if len(stored) >= 10:
+            low, high = np.nanpercentile(stored, [1, 99])
+            scale = ([low, max(high, low + 1e-6)], [0.09, across - 0.09])
+            shown = stored if len(stored) <= 220 else draw.choice(stored, size=220, replace=False)
             ax.scatter(
-                norm, y + jitter, s=6.5, color=pal["muted"], alpha=0.22, edgecolor="none", zorder=2
+                np.interp(shown, *scale),
+                middle + draw.uniform(-0.09, 0.09, size=len(shown)),
+                s=9,
+                color=rb.SOFT,
+                alpha=0.32,
+                lw=0,
+                zorder=2,
             )
-            med_n = float(np.clip((np.nanmedian(vals) - lo) / span, 0.0, 1.0))
-            ax.plot(
-                [med_n, med_n], [y - 0.22, y + 0.22], color=pal["fg"], lw=1.1, alpha=0.55, zorder=3
+            typical = np.interp(np.nanmedian(stored), *scale)
+            ax.plot([typical] * 2, [middle - 0.12, middle + 0.12], color=rb.INK, lw=1.4, zorder=3)
+            if pd.notna(value):
+                rb.disc(
+                    ax, np.interp(value, *scale), middle, 0.085, colour, rb.INK, 1.7, clip=False
+                )
+                if ranked:
+                    under = (stored < value).sum() + 0.5 * (stored == value).sum()
+                    share = int(np.clip(np.floor(100.0 * under / len(stored)), 0, 99))
+                    text += f"  ·  above {share}%"
+        bold = dict(fontsize=12.5, fontweight="bold")
+        room = wide - rb.text_width(fig, text, **bold) - 0.012
+        size = rb.fit(fig, label, 12.5, room)
+        fig.text(left, y, label, color=rb.SOFT, fontsize=size, va="center")
+        fig.text(left + wide, y, text, color=rb.INK, ha="right", va="center", **bold)
+
+
+def _totals(fig, rows: list[tuple[str, str]]) -> None:
+    """The match totals in two columns."""
+    from football_analysis.visuals import visual_redesign_full as vrf
+
+    rb.heading(fig, 0.675, 0.462, "Match totals")
+    half = (len(rows) + 1) // 2
+    for left, part in ((0.675, rows[:half]), (0.830, rows[half:])):
+        vrf._figure_rows(fig, left, 0.424, 0.140, part, step=0.040)
+
+
+def _spells(fig, rows: list[tuple[str, int]], colour: str) -> None:
+    """A column of touches for every fifteen minutes."""
+    left, wide, low, tall = 0.675, 0.295, 0.030, 0.130
+    rb.heading(fig, left, 0.198, "Touches every fifteen minutes")
+    ax = rb.inches(fig, [left, low, wide, tall])
+    across, down = wide * rb.SIZE[0], tall * rb.SIZE[1]
+    step, most = across / len(rows), max([n for _, n in rows] + [1])
+    base = down - 0.24
+    for i, (label, n) in enumerate(rows):
+        height = (base - 0.24) * n / most
+        middle = (i + 0.5) * step
+        ax.add_patch(
+            Rectangle(
+                (middle - step * 0.36, base - height), step * 0.72, height, color=colour, lw=0
             )
-            if pd.notna(p_val):
-                pct = 100.0 * ((vals < p_val).sum() + 0.5 * (vals == p_val).sum()) / len(vals)
-                pn = float(np.clip((float(p_val) - lo) / span, 0.0, 1.0))
-                ax.scatter([pn], [y], s=115, color=team_col, edgecolor=pal["fg"], lw=1.4, zorder=5)
-                right_txt = f"{_fmt_num(p_val, fmt)}  ·  P{pct:.0f}"
-            else:
-                right_txt = "—"
-        else:
-            right_txt = _fmt_num(p_val, fmt)
-        ax.text(
-            -0.035, y, lbl, color=pal["fg"], fontsize=7.5, ha="right", va="center", weight="bold"
         )
         ax.text(
-            1.060,
-            y,
-            right_txt,
-            color=pal["fg"],
-            fontsize=7.5,
-            ha="left",
-            va="center",
-            weight="bold",
-        )
-
-    pool_lbl = f"n={pool_n} season apps (30+ min)" if pool_n else "match reference"
-    ax.set_title(
-        f"④ Season Role Beeswarm  ({role_group}s · {pool_lbl})",
-        color=pal["fg"],
-        fontsize=9.0,
-        weight="bold",
-        pad=6,
-    )
-
-
-def _mini_phase_flow(ax, p_ev: pd.DataFrame, pal: dict[str, Any], team_col: str) -> None:
-    ax.set_facecolor(pal["panel"])
-    ax.set_xlim(-0.04, 1.04)
-    ax.set_ylim(-0.04, 1.08)
-    ax.axis("off")
-    ax.set_title(
-        "⑤ Action Phase Flow  (Zone → Type → Result)",
-        color=pal["fg"],
-        fontsize=9.0,
-        weight="bold",
-        pad=6,
-    )
-
-    valid = p_ev.dropna(subset=["x"]).copy()
-    if valid.empty:
-        ax.text(0.5, 0.5, "No actions", color=pal["muted"], fontsize=8, ha="center", va="center")
-        return
-    valid["zone_col"] = np.where(
-        valid["x"] < 33.3, "Own 3rd", np.where(valid["x"] < 66.7, "Mid 3rd", "Final 3rd")
-    )
-    types = valid["type"].astype(str)
-    valid["act_col"] = np.where(
-        types == "Pass",
-        "Pass",
-        np.where(
-            types.isin({"Goal", "SavedShot", "MissedShots", "BlockedShot", "ShotOnPost"}),
-            "Shot",
-            np.where(types.isin(_DEFENSIVE_TYPES), "Def.", "Other"),
-        ),
-    )
-    out = valid.get("outcome", pd.Series("", index=valid.index)).astype(str).str.lower()
-    non_goal_shots = types.isin({"SavedShot", "MissedShots", "BlockedShot", "ShotOnPost"})
-    valid["res_col"] = np.where(
-        types == "Goal",
-        "Goal",
-        np.where((out == "successful") & ~non_goal_shots, "Retained", "Lost"),
-    )
-
-    total = max(len(valid), 1)
-    gap = 0.045
-    min_h = 0.125
-
-    def layout(col, order, x0):
-        c = valid[col].value_counts()
-        ks = [k for k in order if c.get(k, 0) > 0]
-        if not ks:
-            return {}
-        avail = max(0.92 - gap * max(len(ks) - 1, 0), 0.25)
-        raw = np.array([float(c[k]) / total for k in ks], dtype=float)
-        # Water-fill heights so every box is at least min_h tall and total stays exact.
-        heights = raw / max(raw.sum(), 1e-6) * avail
-        for _ in range(8):
-            short = heights < min_h
-            if not short.any():
-                break
-            deficit = float((min_h - heights[short]).sum())
-            heights[short] = min_h
-            big = ~short
-            if not big.any():
-                heights[:] = avail / len(ks)
-                break
-            spare = float((heights[big] - min_h).sum())
-            if spare <= 1e-6:
-                break
-            heights[big] -= deficit * ((heights[big] - min_h) / spare)
-        yc = 0.96
-        boxes = {}
-        for k, h in zip(ks, heights):
-            boxes[k] = (x0, yc - float(h), float(h), int(c[k]))
-            yc -= float(h) + gap
-        return boxes
-
-    b1 = layout("zone_col", ["Own 3rd", "Mid 3rd", "Final 3rd"], 0.02)
-    b2 = layout("act_col", ["Pass", "Other", "Def.", "Shot"], 0.42)
-    b3 = layout("res_col", ["Goal", "Retained", "Lost"], 0.815)
-
-    def ribbons(bl, br, cl, cr, cfn):
-        lo = {k: bl[k][1] for k in bl}
-        ro = {k: br[k][1] for k in br}
-        fl = valid.groupby([cl, cr]).size().reset_index(name="n")
-        for r in fl.itertuples(index=False):
-            lk, rk, n = getattr(r, cl), getattr(r, cr), r.n
-            if lk not in bl or rk not in br:
-                continue
-            xl, _yl, hl, vl = bl[lk]
-            xr, _yr, hr, vr = br[rk]
-            dhl = hl * (n / max(vl, 1))
-            dhr = hr * (n / max(vr, 1))
-            y0, y1 = lo[lk], lo[lk] + dhl
-            y2, y3 = ro[rk], ro[rk] + dhr
-            lo[lk] += dhl
-            ro[rk] += dhr
-            x0, x1 = xl + 0.16, xr
-            xm = (x0 + x1) / 2.0
-            verts = [
-                (x0, y0),
-                (xm, y0),
-                (xm, y2),
-                (x1, y2),
-                (x1, y3),
-                (xm, y3),
-                (xm, y1),
-                (x0, y1),
-                (x0, y0),
-            ]
-            codes = [
-                MplPath.MOVETO,
-                MplPath.CURVE4,
-                MplPath.CURVE4,
-                MplPath.CURVE4,
-                MplPath.LINETO,
-                MplPath.CURVE4,
-                MplPath.CURVE4,
-                MplPath.CURVE4,
-                MplPath.CLOSEPOLY,
-            ]
-            ax.add_patch(
-                PathPatch(
-                    MplPath(verts, codes), facecolor=cfn(rk), edgecolor="none", alpha=0.36, zorder=1
-                )
-            )
-
-    ribbons(b1, b2, "zone_col", "act_col", lambda _k: team_col)
-    ribbons(
-        b2,
-        b3,
-        "act_col",
-        "res_col",
-        lambda k: pal["gold"] if k == "Goal" else (pal["good"] if k == "Retained" else pal["bad"]),
-    )
-
-    for boxes, dx, ha in ((b1, 0.08, "center"), (b2, 0.08, "center"), (b3, 0.08, "center")):
-        for k, (x, y, h, v) in boxes.items():
-            fc = (
-                pal["gold"]
-                if k == "Goal"
-                else (pal["good"] if k == "Retained" else (pal["bad"] if k == "Lost" else team_col))
-            )
-            ax.add_patch(
-                FancyBboxPatch(
-                    (x, y),
-                    0.16,
-                    h,
-                    boxstyle="round,pad=0.002,rounding_size=0.01",
-                    facecolor=fc,
-                    edgecolor=pal["bg"],
-                    lw=0.6,
-                    alpha=0.88,
-                    zorder=3,
-                )
-            )
-            lbl_txt = f"{k}\n{v}"
-            ax.text(
-                x + dx,
-                y + h / 2.0,
-                lbl_txt,
-                color=vc.text_on_fill(fc),
-                fontsize=5.8,
-                ha=ha,
-                va="center",
-                weight="bold",
-                linespacing=1.08,
-                zorder=4,
-            )
-
-
-_MOMENT_LABELS = {
-    "SavedShot": "Saved Shot",
-    "MissedShots": "Missed Shot",
-    "BlockedShot": "Blocked Shot",
-    "ShotOnPost": "Shot on Post",
-    "BallRecovery": "Ball Recovery",
-    "BallTouch": "Ball Touch",
-    "TakeOn": "Take-On",
-    "BlockedPass": "Blocked Pass",
-    "KeeperPickup": "Keeper Pickup",
-    "KeeperSweeper": "Sweeper Action",
-    "Aerial": "Aerial Duel",
-}
-
-
-def _decisive_moments(ax, p_vaep: pd.DataFrame, pal: dict[str, Any]) -> None:
-    ax.set_facecolor(pal["panel"])
-    ax.set_xlim(0, 1)
-    ax.set_ylim(0, 1)
-    ax.axis("off")
-    ax.set_title(
-        "⑥ Top 3 Decisive Moments  (by VAEP)", color=pal["fg"], fontsize=9.0, weight="bold", pad=6
-    )
-
-    if p_vaep.empty:
-        ax.text(
-            0.5,
-            0.5,
-            "VAEP model unavailable",
-            color=pal["muted"],
-            fontsize=8,
+            middle,
+            base - height - 0.11,
+            str(n),
+            color=rb.INK,
+            fontsize=12.5,
+            fontweight="bold",
             ha="center",
             va="center",
         )
-        return
-    top = p_vaep.reindex(p_vaep["vaep"].abs().sort_values(ascending=False).index).head(3)
-    for i, r in enumerate(top.itertuples()):
-        y = 0.78 - i * 0.30
-        pos = r.vaep >= 0
-        badge_c = pal["good"] if pos else pal["bad"]
-        lbl = _MOMENT_LABELS.get(str(r.type), str(r.type).replace("Shots", " Shot"))
-        ax.add_patch(
-            FancyBboxPatch(
-                (0.02, y - 0.10),
-                0.96,
-                0.24,
-                boxstyle="round,pad=0.01,rounding_size=0.02",
-                facecolor="#0E152C",
-                edgecolor=badge_c,
-                lw=0.9,
-                alpha=0.95,
+        ax.text(middle, down - 0.09, label, color=rb.SOFT, fontsize=10.5, ha="center", va="center")
+    ax.plot([0, across], [base, base], color=rb.LINE, lw=0.8)
+
+
+def _headline_figures(p: Any, role: str, passing: dict | None, value: float) -> list:
+    """The four figures of the left panel, each with what it counts."""
+    rows = [(f"{p.minutes:.0f}′", "minutes played")]
+    if role == "Goalkeeper":
+        prevented = pd.to_numeric(pd.Series([p.get("goals_prevented")]), errors="coerce").iloc[0]
+        rows.append(("–" if pd.isna(prevented) else _signed(prevented), "goals prevented"))
+    else:
+        xg, xa = (float(numeric(pd.DataFrame([p]), k, 0.0).fillna(0).iloc[0]) for k in ("xG", "xA"))
+        rows.append((f"{float(p.get('xG_xA', 0) or 0):.2f}", f"xG {xg:.2f} + xA {xa:.2f}"))
+    if passing:
+        rows.append(
+            (
+                _signed(passing["xpass_delta_pct"], "{:+.1f}"),
+                f"points of pass accuracy against the {passing['expected_pct']:.0f}% expected",
             )
         )
-        ax.text(
-            0.06,
-            y + 0.02,
-            f"{int(round(r.minute))}'",
-            color=pal["gold"],
-            fontsize=9.2,
-            weight="bold",
-            va="center",
-        )
-        ax.text(0.18, y + 0.05, lbl, color=pal["fg"], fontsize=8.4, weight="bold", va="center")
-        ax.text(
-            0.18,
-            y - 0.04,
-            f"Zone x={r.x:.0f}, y={r.y:.0f}",
-            color=pal["muted"],
-            fontsize=6.9,
-            va="center",
-        )
-        ax.text(
-            0.95,
-            y + 0.02,
-            f"{r.vaep:+.3f}".replace("-", "−"),
-            color=badge_c,
-            fontsize=9.5,
-            weight="bold",
-            ha="right",
-            va="center",
-        )
+    if np.isfinite(value):
+        rows.append((_signed(value), "goals of value added (VAEP)"))
+    return rows
 
 
-def _compact_footer_panel(
-    ax,
-    row: Any,
-    role_group: str,
-    pal: dict[str, Any],
-    carry_cnt: int,
-    carry_m: float,
-    gk_long_str: str,
-) -> None:
-    ax.set_facecolor(pal["panel"])
-    ax.set_xlim(0, 1)
-    ax.set_ylim(0, 1)
-    ax.axis("off")
-    ax.set_title(
-        "⑦ Compact Match Totals  (no hero/beeswarm repeats)",
-        color=pal["fg"],
-        fontsize=8.6,
-        weight="bold",
-        pad=5,
-    )
+def _figures(fig, y: float, rows) -> None:
+    """The panel's figures; what a figure counts takes a second line when one is too short."""
+    from football_analysis.visuals.typography import display
 
-    items = FOOTER_STATS.get(role_group, FOOTER_STATS["Midfielder"])
-    half = (len(items) + 1) // 2
-    for idx, (lbl, key) in enumerate(items):
-        col = 0 if idx < half else 1
-        r = idx if idx < half else idx - half
-        x0 = 0.03 + col * 0.50
-        y = 0.84 - r * 0.175
-        val = _paired_val(row, key, carry_cnt, carry_m, gk_long_str)
-        ax.text(x0, y, lbl, color=pal["muted"], fontsize=7.6, va="center")
-        ax.text(
-            x0 + 0.45, y, val, color=pal["fg"], fontsize=8.0, weight="bold", ha="right", va="center"
-        )
-        ax.plot([x0, x0 + 0.45], [y - 0.075, y - 0.075], color=pal["grid"], lw=0.5, alpha=0.6)
+    gap = max([rb.text_width(fig, value, **display(34)) for value, _ in rows] + [0.05]) + 0.013
+    y -= 0.046
+    for value, label in rows:
+        fig.text(rb.LEFT, y, value, color=rb.INK, va="center", **display(34))
+        lines = rb.wrap(fig, label, rb.PANEL_RIGHT - rb.LEFT - gap, fontsize=12.5)
+        for i, line in enumerate(lines):
+            fig.text(
+                rb.LEFT + gap,
+                y - 0.002 + 0.024 * ((len(lines) - 1) / 2 - i),
+                line,
+                color=rb.SOFT,
+                fontsize=12.5,
+                va="center",
+            )
+        y -= 0.064
 
 
 def render_player_dossiers(charts, people: pd.DataFrame, events: pd.DataFrame) -> None:
-    """Render one ``The Player Dossier`` PNG per participant into ``player_profiles/``."""
+    """Draw one page per participant into ``player_profiles/<club>/``."""
+    from football_analysis.visuals import visual_redesign_full as vrf
     from football_analysis.visuals.advanced_profiles import (
         _player_tactical_snapshot,
         _profile_reading,
@@ -919,273 +499,82 @@ def render_player_dossiers(charts, people: pd.DataFrame, events: pd.DataFrame) -
         wedge_label,
     )
 
-    info = getattr(charts, "info", {}) or {}
-    comp = info.get("competition") or None
-    pal = {
-        "bg": getattr(vc, "BG_DARK", "#030616"),
-        "panel": "#090F22",
-        "grid": getattr(vc, "GRID_COL", "#1C2033"),
-        "fg": getattr(vc, "TEXT_MAIN", "#FFFFFF"),
-        "muted": getattr(vc, "TEXT_DIM", "#B4BACB"),
-        "gold": getattr(vc, "C_GOLD", "#FFC23C"),
-        "good": "#22C55E",
-        "bad": "#EF4444",
-        "teal": "#2DD4BF",
-        "sky": "#38BDF8",
-        "coral": "#FB7185",
-    }
-
-    # Precompute match-wide expensive frames ONCE
+    competition = (getattr(charts, "info", {}) or {}).get("competition") or None
     scored_passes = xp.score_passes(events)
-    if not scored_passes.empty:
-        s_xt = ae._xt_at(scored_passes["x"].to_numpy(), scored_passes["y"].to_numpy())
-        e_xt = ae._xt_at(scored_passes["end_x"].to_numpy(), scored_passes["end_y"].to_numpy())
-        scored_passes = scored_passes.copy()
-        scored_passes["pos_xt"] = np.where(
-            scored_passes["actual"] == 1, np.maximum(e_xt - s_xt, 0.0), 0.0
-        )
-        xp_summary = xp.player_xpass_summary(scored_passes, min_passes=6)
-        if not xp_summary.empty:
-            xt_map = scored_passes.groupby(["team_id", "player"])["pos_xt"].sum()
-            xp_summary["pos_xt"] = [
-                float(xt_map.get((r.team_id, r.player), 0.0)) for r in xp_summary.itertuples()
-            ]
-    else:
-        xp_summary = pd.DataFrame()
-
+    passing_table = (
+        pd.DataFrame()
+        if scored_passes.empty
+        else xp.player_xpass_summary(scored_passes, min_passes=6)
+    )
     all_carries = ae.inferred_carries(events)
     try:
-        from football_analysis.metrics import vaep as vaep_mod
+        from football_analysis.metrics.vaep import action_values
 
-        vaep_actions = vaep_mod.action_values(events)
-        if (
-            not vaep_actions.empty
-            and "period_code" not in vaep_actions.columns
-            and "period_code" in events.columns
-            and "event_index" in vaep_actions.columns
-            and events.index.is_unique
-        ):
-            vaep_actions = vaep_actions.copy()
-            vaep_actions["period_code"] = (
-                events["period_code"].reindex(vaep_actions["event_index"]).to_numpy()
-            )
+        values = action_values(events)
     except Exception:
-        vaep_actions = pd.DataFrame()
+        values = pd.DataFrame()
+    pools = {
+        role: ae.season_role_pool(role, competition=competition, min_minutes=30.0)
+        for role in ("Defender", "Midfielder", "Forward", "Goalkeeper")
+    }
 
-    pools: dict[str, pd.DataFrame] = {}
-    for rg in ("Defender", "Midfielder", "Forward", "Goalkeeper"):
-        pools[rg] = ae.season_role_pool(rg, competition=comp, min_minutes=30.0)
+    shootout = flags(events, "is_penalty_shootout")
+    if "period_code" in events.columns:
+        shootout |= events["period_code"].astype(str).str.lower().eq("pso")
+    live = events[~shootout]  # a shoot-out's kicks are not the match's shots or touches
+    outfield = pd.concat([pools[role] for role in ("Defender", "Midfielder", "Forward")])
+
+    def of(frame, p):
+        """The rows of ``frame`` that belong to player ``p``."""
+        if frame.empty:
+            return frame
+        return frame[frame["player"].astype(str).eq(str(p.player)) & frame["team_id"].eq(p.team_id)]
 
     for _, p in people[people.minutes > 0].sort_values(["team_id", "player"]).iterrows():
-        team_name = charts.names[p.team_id]
-        team_col = charts.colors[p.team_id]
-        opp_names = [v for k, v in charts.names.items() if k != p.team_id]
-        opp_name = opp_names[0] if opp_names else ""
-        rg = str(p.role_group) if p.role_group in pools else "Midfielder"
-        pool = pools.get(rg, pd.DataFrame())
+        team, colour = charts.names[p.team_id], charts.colors[p.team_id]
+        usual = _usual_role(p, team, pools)
+        # Without a known role: the outfield measures, against every outfield player.
+        role = usual or "Midfielder"
+        pool = pools[usual] if usual else outfield
+        p["role_group"] = usual or p.role_group
+        played, carries, worth = of(live, p), of(all_carries, p), of(values, p)
+        carried = float(carries["progress_m"].sum()) if not carries.empty else 0.0
+        found = of(passing_table, p)
+        passing = found.iloc[0].to_dict() if not found.empty else None
+        long = of(scored_passes, p)
+        long = long[long["dist_m"].ge(45.0)] if not long.empty else long
+        long_passes = f"{int(long['actual'].sum())}/{len(long)}" if len(long) else "0/0"
+        touches = played[touch_mask(played)] if not played.empty else played
+        average = [float(numeric(touches, axis, np.nan).mean()) for axis in ("x", "y")]
+        spec_role = ae.infer_specific_role(usual, *average) if usual else "Substitute"
+        tags = ae.player_style_tags(p.to_dict(), passing, carried)
 
-        p_ev = events[
-            (events["player"].astype(str) == str(p.player)) & (events["team_id"] == p.team_id)
-        ].copy()
-        p_carries = (
-            all_carries[
-                (all_carries["player"] == str(p.player)) & (all_carries["team_id"] == p.team_id)
-            ]
-            if not all_carries.empty
-            else pd.DataFrame()
+        method = (
+            "Carries are inferred from consecutive touches. Adjusted defending: actions per 100 "
+            "opponent touches. Expected pass accuracy (xPass) and "
+            "value added (VAEP) come from models fitted on the stored matches."
         )
-        carry_cnt = int(len(p_carries))
-        carry_m = float(p_carries["progress_m"].sum()) if not p_carries.empty else 0.0
-
-        p_vaep = (
-            vaep_actions[
-                (vaep_actions["player"].astype(str) == str(p.player))
-                & (vaep_actions["team_id"] == p.team_id)
-            ]
-            if not vaep_actions.empty
-            else pd.DataFrame()
+        note = "Stronger colour = more touches. Attacking up the page."
+        if tags:
+            note = f"{', '.join(tags).capitalize()}. {note}"
+        fig, y = rb.open_page(f"{team}  ·  {spec_role}", str(p.player), note, method, rule=colour)
+        value = float(worth["vaep"].sum()) if not worth.empty else float("nan")
+        _figures(fig, y, _headline_figures(p, role, passing, value))
+        _pitch(fig, played, carries, colour)
+        _season(fig, p, pool, role, f"{usual.lower() or 'outfield player'}s", colour)
+        _totals(
+            fig,
+            [
+                (label, _paired_val(p, key, len(carries), carried, long_passes))
+                for label, key in MATCH_TOTALS[role]
+            ],
         )
-        v_tot = float(p_vaep["vaep"].sum()) if not p_vaep.empty else float("nan")
-        v_off = float(p_vaep["offensive"].sum()) if not p_vaep.empty else float("nan")
-        v_def = float(p_vaep["defensive"].sum()) if not p_vaep.empty else float("nan")
+        _spells(fig, _touches_by_spell(touches), colour)
 
-        xp_row = None
-        if not xp_summary.empty:
-            xm = xp_summary[
-                (xp_summary["player"] == str(p.player)) & (xp_summary["team_id"] == p.team_id)
-            ]
-            if not xm.empty:
-                xp_row = xm.iloc[0].to_dict()
-
-        # GK long passes helper
-        gk_long_str = "—"
-        if rg == "Goalkeeper" and not scored_passes.empty:
-            kp = scored_passes[
-                (scored_passes["player"] == str(p.player))
-                & (scored_passes["team_id"] == p.team_id)
-                & (scored_passes["dist_m"] >= 45.0)
-            ]
-            gk_long_str = f"{int(kp['actual'].sum())}/{len(kp)}" if len(kp) else "0/0"
-
-        touches = p_ev[touch_mask(p_ev)] if not p_ev.empty else p_ev
-        avg_x = (
-            float(pd.to_numeric(touches.get("x"), errors="coerce").mean())
-            if not touches.empty
-            else float("nan")
-        )
-        avg_y = (
-            float(pd.to_numeric(touches.get("y"), errors="coerce").mean())
-            if not touches.empty
-            else float("nan")
-        )
-        spec_role = ae.infer_specific_role(rg, avg_x, avg_y)
-        tags = ae.player_style_tags(p.to_dict(), xp_row, carry_m)
-
-        # Build Figure (16 × 10 AMOLED)
-        fig = plt.figure(figsize=(16, 10), facecolor=pal["bg"], dpi=140)
-        # Top team accent bar (explicit pad=0 so FancyBboxPatch doesn't use default pad=0.3!)
-        fig.patches.append(
-            FancyBboxPatch(
-                (0.03, 0.962),
-                0.94,
-                0.006,
-                boxstyle="square,pad=0",
-                transform=fig.transFigure,
-                facecolor=team_col,
-                edgecolor="none",
-            )
-        )
-
-        # Header left: Name, Role, Tags
-        fig.text(0.03, 0.916, p.player, color=pal["fg"], ha="left", va="baseline", **display(25))
-        sub_line = f"{team_name}  vs  {opp_name}  ·  {spec_role}"
-        fig.text(0.03, 0.884, sub_line, color=pal["muted"], fontsize=10.2, ha="left", va="baseline")
-        tx = 0.03
-        for tag in tags:
-            w = 0.015 + len(tag) * 0.0062
-            fig.patches.append(
-                FancyBboxPatch(
-                    (tx, 0.842),
-                    w,
-                    0.028,
-                    boxstyle="round,pad=0.002,rounding_size=0.008",
-                    transform=fig.transFigure,
-                    facecolor="#111A36",
-                    edgecolor=team_col,
-                    lw=0.8,
-                )
-            )
-            fig.text(
-                tx + w / 2.0,
-                0.856,
-                tag.upper(),
-                color=pal["fg"],
-                fontsize=6.6,
-                weight="bold",
-                ha="center",
-                va="center",
-            )
-            tx += w + 0.010
-
-        # Header right: Hero Delta Strip (4 crisp KPI cards)
-        if rg == "Goalkeeper":
-            gp = pd.to_numeric(pd.Series([p.get("goals_prevented", np.nan)]), errors="coerce").iloc[
-                0
-            ]
-            third_kpi = (
-                f"{gp:+.2f}".replace("-", "−") if pd.notna(gp) else "—",
-                "GOALS PREVENTED",
-                pal["good"] if (pd.notna(gp) and gp >= 0) else pal["bad"],
-            )
-        else:
-            xg_xa = float(p.get("xG_xA", 0) or 0)
-            third_kpi = (
-                f"{xg_xa:.2f}",
-                f"xG {float(p.get('xG', 0) or 0):.2f} + xA {float(p.get('xA', 0) or 0):.2f}",
-                pal["gold"],
-            )
-
-        xp_txt = f"{xp_row['xpass_delta_pct']:+.1f}%".replace("-", "−") if xp_row else "—"
-        xp_sub = f"vs {xp_row['expected_pct']:.0f}% exp." if xp_row else "low pass vol."
-        v_txt = f"{v_tot:+.2f}".replace("-", "−") if np.isfinite(v_tot) else "—"
-        v_sub = (
-            f"att {v_off:+.2f} / def {v_def:+.2f}".replace("-", "−")
-            if np.isfinite(v_tot)
-            else "VAEP"
-        )
-
-        kpis = [
-            (
-                v_txt,
-                f"VAEP  ({v_sub})",
-                pal["good"] if (np.isfinite(v_tot) and v_tot >= 0) else pal["bad"],
-            ),
-            (
-                xp_txt,
-                f"xPass Δ  ({xp_sub})",
-                pal["teal"] if (xp_row and xp_row["xpass_delta_pct"] >= 0) else pal["coral"],
-            ),
-            third_kpi,
-            (f"{p.minutes:.0f}'", "MINUTES PLAYED", pal["fg"]),
-        ]
-        for k_i, (val, lbl, col) in enumerate(kpis):
-            bx = 0.49 + k_i * 0.122
-            fig.patches.append(
-                FancyBboxPatch(
-                    (bx, 0.840),
-                    0.112,
-                    0.100,
-                    boxstyle="round,pad=0.002,rounding_size=0.010",
-                    transform=fig.transFigure,
-                    facecolor=pal["panel"],
-                    edgecolor=pal["grid"],
-                    lw=0.8,
-                )
-            )
-            fig.text(bx + 0.056, 0.896, val, color=col, ha="center", va="center", **display(19))
-            fig.text(
-                bx + 0.056,
-                0.858,
-                lbl,
-                color=pal["muted"],
-                fontsize=6.4,
-                ha="center",
-                va="center",
-                weight="bold",
-            )
-
-        # Left column: ① Action Clock + ② Risk vs Reward
-        ax_clk = fig.add_axes([0.03, 0.47, 0.21, 0.33])
-        _action_clock(ax_clk, p_ev, p_vaep, pal, team_col)
-        ax_rr = fig.add_axes([0.058, 0.145, 0.172, 0.26])
-        _risk_reward_mini(ax_rr, xp_summary, str(p.player), p.team_id, pal, team_col)
-
-        # Center column: ③ Dual-Layer Tactical Canvas + ④ Season Beeswarm Strip
-        ax_map = fig.add_axes([0.265, 0.46, 0.435, 0.345])
-        _dual_tactical_canvas(ax_map, p_ev, p_carries, pal, team_col)
-        ax_bee = fig.add_axes([0.265, 0.135, 0.435, 0.27])
-        _season_beeswarm(ax_bee, p, pool, rg, pal, team_col)
-
-        # Right column: ⑤ Mini Phase Flow + ⑥ Top 3 Decisive Moments + ⑦ Compact Footer
-        ax_flw = fig.add_axes([0.725, 0.585, 0.245, 0.22])
-        _mini_phase_flow(ax_flw, p_ev, pal, team_col)
-        ax_mom = fig.add_axes([0.725, 0.335, 0.245, 0.21])
-        _decisive_moments(ax_mom, p_vaep, pal)
-        ax_ftr = fig.add_axes([0.725, 0.130, 0.245, 0.17])
-        _compact_footer_panel(ax_ftr, p, rg, pal, carry_cnt, carry_m, gk_long_str)
-
-        # Footnote text passed to charts.save() (no duplicate direct fig.text!)
-        method = "The Player Dossier · Season Beeswarm uses stored 30+ min appearances from match_history.db; carries inferred from consecutive live events; xPass & VAEP learned on stored matches."
-
-        # Keep exact filename & manifest contract
-        filename = (
-            "player_profiles/"
-            + re.sub(r"[^\w.-]+", "_", team_name)
-            + "/"
-            + re.sub(r"[^\w.-]+", "_", str(p.player))
-            + ".png"
-        )
-        keys, scores, rpool, basis, compare = profile_percentiles(people, p)
+        folder, name = (re.sub(r"[^\w.-]+", "_", str(text)) for text in (team, p.player))
+        (vrf.OUT / "player_profiles" / folder).mkdir(parents=True, exist_ok=True)
+        path = vrf.save(fig, f"player_profiles/{folder}/{name}.png")
+        keys, scores, rivals, basis, compare = profile_percentiles(people, p)
         ranked = sorted(
             (
                 (v, wedge_label(k).replace("\n", " "))
@@ -1196,13 +585,12 @@ def render_player_dossiers(charts, people: pd.DataFrame, events: pd.DataFrame) -
         )
         _, _, def_cnt, ft_cnt, thirds = _player_tactical_snapshot(events, p.player, p.team_id)
         reading = _profile_reading(
-            p, team_name, ranked[:3], keys, scores, rpool, compare, basis, def_cnt, ft_cnt, thirds
+            p, team, ranked[:3], keys, scores, rivals, compare, basis, def_cnt, ft_cnt, thirds
         )
-        charts.save(
-            fig,
-            filename,
-            f"{p.player} — The Player Dossier ({spec_role})",
-            reading + " " + method,
+        charts.keep(
+            path,
+            f"{p.player} — {spec_role}",
+            f"{reading} {method}",
             method,
-            len(pool) if not pool.empty else len(rpool),
+            len(pool) if not pool.empty else len(rivals),
         )

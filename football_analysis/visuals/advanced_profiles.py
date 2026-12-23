@@ -627,7 +627,7 @@ def _profile_reading(
         )
         if weakest and weakest[0][0] <= 30 and weakest[0][0] < strip[-1][0] - 25:
             parts.append(
-                f"The ring's short wedge is {' '.join(weakest[0][1].lower().split())} "
+                f"The lowest was {' '.join(weakest[0][1].lower().split())} "
                 f"at {weakest[0][0]:.0f}, "
                 f"which is where this performance differed most from the rest of his line."
             )
@@ -693,8 +693,7 @@ def compact_profiles(charts, players, events):
                     people.loc[people.team_id.eq(tid), "player"].map(counts).fillna(0)
                 )
 
-    # Render next-generation "The Player Dossier" cards (with Season Role Pool,
-    # xPass Δ, VAEP, Action Clock, Dual-Layer Pitch & Mini Phase Flow).
+    # The player page on the report look (player_dossier).
     import os
 
     if os.environ.get("PLAYER_CARD_STYLE", "dossier").lower() != "legacy":
