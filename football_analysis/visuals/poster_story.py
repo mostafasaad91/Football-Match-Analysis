@@ -27,6 +27,7 @@ import pandas as pd
 from football_analysis.metrics import printed
 from football_analysis.metrics.frame_values import surname
 from football_analysis.visuals import crests
+from football_analysis.visuals.report_board import halo, leader, place_label, text_width
 from football_analysis.visuals.typography import display
 from football_analysis.visuals.visualization_components import (
     BG_DARK,
@@ -38,6 +39,7 @@ from football_analysis.visuals.visualization_components import (
     PITCH_LINE_ALPHA,
     TEXT_DIM,
     TEXT_MAIN,
+    text_on_fill,
     themed_pitch,
 )
 
@@ -172,6 +174,62 @@ class Story:
         return s
 
     # ── slides ─────────────────────────────────────────────────────────
+    def _name_goals(self, fig, ax, goals, lines) -> None:
+        """Write each scorer beside their dot, clear of the other dots, names and the lines.
+
+        Goals a few minutes apart used to print one name across another's dot.
+        """
+        spot = ax.get_position()
+        # A clear layer over the chart, measured in tenths of an inch.
+        wide, tall = spot.width * W * 10, spot.height * H * 10
+        low, high = ax.get_ylim()
+        (first, last) = ax.get_xlim()
+        ax.set_ylim(low, high)
+        layer = fig.add_axes(spot, facecolor="none", zorder=ax.get_zorder() + 1)
+        layer.set(xlim=(0, wide), ylim=(0, tall))
+        layer.axis("off")
+
+        def place(x, y):
+            return (np.asarray(x) - first) / (last - first) * wide, (np.asarray(y) - low) / (
+                high - low
+            ) * tall
+
+        ink = []
+        for minutes, xg in lines:
+            fine = np.linspace(first, last, 400)
+            at = np.clip(np.searchsorted(minutes, fine, side="right") - 1, 0, len(xg) - 1)
+            ink.append(np.column_stack(place(fine, xg[at])))
+            for minute, before, after in zip(minutes[1:], xg[:-1], xg[1:]):
+                climb = np.linspace(before, after, 12)
+                ink.append(np.column_stack(place(np.full(12, minute), climb)))
+        ink = np.vstack(ink)
+        weights = np.full(len(ink), 0.8)
+        font = dict(fontsize=13, fontweight="bold")
+        discs = [(*(float(v) for v in place(x, y)), 1.3) for x, y, _ in goals]
+        taken: list = []
+        for disc, (_, _, name) in zip(discs, goals):
+            size = (text_width(fig, name, **font) * W * 10 + 0.3, 13 * 1.15 / 7.2)
+            found = place_label(
+                disc, size, discs, taken, (0.3, 0.3, wide + 0.4, tall), ink, weights, apart=0.2
+            )
+            if found is None:
+                continue
+            box, _, gap = found
+            taken.append(box)
+            if gap > 1.5:
+                leader(layer, disc, box, TEXT_DIM)
+            layer.text(
+                (box[0] + box[2]) / 2,
+                (box[1] + box[3]) / 2,
+                name,
+                color=TEXT_MAIN,
+                ha="center",
+                va="center",
+                path_effects=halo(3),
+                zorder=9,
+                **font,
+            )
+
     def cover(self, headline: str, extras: dict) -> Path:
         fig = self.page(1, "Match study", headline)
         for x, tid, name, colour, ha in (
@@ -218,6 +276,7 @@ class Story:
         ax.tick_params(colors=TEXT_DIM, labelsize=13)
         shots = self.shots()
         end = max(90, int(pd.to_numeric(self.e["minute"], errors="coerce").max()))
+        goals_drawn, lines = [], []
         for tid, colour in ((self.hid, self.hc), (self.aid, self.ac)):
             own = shots[shots["team_id"] == tid].sort_values("minute")
             minutes = np.concatenate([[0], pd.to_numeric(own["minute"]).to_numpy(), [end]])
@@ -226,27 +285,17 @@ class Story:
             )
             cum = np.append(cum, cum[-1])
             ax.step(minutes, cum, where="post", color=colour, lw=4)
+            lines.append((minutes.astype(float), cum.astype(float)))
             goals = own[_truthy(own.get("is_goal", pd.Series(False, index=own.index)))]
             for _, g in goals.iterrows():
                 y = float(pd.to_numeric(own.loc[: g.name, "xG"], errors="coerce").fillna(0).sum())
                 ax.scatter(
                     [g["minute"]], [y], s=260, color=colour, edgecolor="white", lw=2, zorder=5
                 )
-                early = float(g["minute"]) < 12  # centred, it sat on the y-axis labels
-                ax.annotate(
-                    f"{surname(str(g['player']))} {int(g['minute'])}'",
-                    (g["minute"], y),
-                    xytext=(12 if early else 0, 14),
-                    textcoords="offset points",
-                    ha="left" if early else "center",
-                    color=TEXT_MAIN,
-                    fontsize=13,
-                    fontweight="bold",
-                )
-        from football_analysis.visuals.visualization_components import resolve_label_overlaps
-
-        resolve_label_overlaps(ax)
+                name = f"{surname(str(g['player']))} {int(g['minute'])}'"
+                goals_drawn.append((float(g["minute"]), y, name))
         ax.set_xlim(0, end)
+        self._name_goals(fig, ax, goals_drawn, lines)
         ax.set_xlabel("Minute", color=TEXT_DIM, fontsize=13)
         ax.set_ylabel("Cumulative xG", color=TEXT_DIM, fontsize=13)
         ax.grid(axis="y", color=GRID_COL, lw=0.8)
@@ -296,7 +345,7 @@ class Story:
             half = w / 2 - 0.12
             fig.text(
                 x0 + w / 2,
-                y + step * 0.24,
+                y + step * 0.36,  # clear of the figures when both bars are short
                 label.upper(),
                 ha="center",
                 va="center",
@@ -485,7 +534,8 @@ class Story:
                     ha="center",
                     va="center",
                     fontsize=9.5,
-                    color="#111111" if _light(colour) else "white",
+                    # The ink for the shade drawn: "Penalty" was black on a dark tint.
+                    color=text_on_fill(_over_page(colour, alpha)),
                     fontweight="bold",
                 )
                 try:
@@ -1048,6 +1098,14 @@ def _readable_on_dark(colour) -> str:
     from football_analysis.visuals.cover_art import _readable
 
     return _readable(colour)
+
+
+def _over_page(colour, alpha: float) -> str:
+    """The colour that shows when ``colour`` is drawn see-through on the page."""
+    from matplotlib.colors import to_hex, to_rgb
+
+    page = to_rgb(BG_DARK)
+    return to_hex([alpha * c + (1 - alpha) * p for c, p in zip(to_rgb(colour), page)])
 
 
 def _light(colour) -> bool:
