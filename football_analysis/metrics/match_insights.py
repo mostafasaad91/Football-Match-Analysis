@@ -190,7 +190,8 @@ def possession_observations(events):
         box_at = clock[box & (clock >= reach_at)].min() if box.any() and reach.any() else np.nan
         # An own goal is not this possession reaching a shot; without the
         # exclusion a side that forced one was credited with the attempt.
-        shot = flags(g, "is_shot") & ~flags(g, "is_own_goal") & (clock >= box_at)
+        shots = flags(g, "is_shot") & ~flags(g, "is_own_goal")
+        shot = shots & (clock >= box_at)
         first_shot = clock[shot].min() if shot.any() else np.nan
         from football_analysis.metrics.match_metrics import blocked_shot_mask
 
@@ -216,7 +217,7 @@ def possession_observations(events):
                     regain and pd.notna(box_at) and box_at - p["start_time"] <= 12
                 ),
                 "shot_within_12": bool(
-                    regain and ((flags(g, "is_shot")) & ((clock - p["start_time"]) <= 12)).any()
+                    regain and (shots & ((clock - p["start_time"]) <= 12)).any()
                 ),
             }
         )
@@ -238,6 +239,7 @@ def entry_routes(actions, team_id):
             & actions["team_id"].eq(team_id)
             & (actions["_clock_seconds"] >= e["_clock_seconds"])
         ]
+        shots = tail[flags(tail, "is_shot") & ~flags(tail, "is_own_goal")]
         y = float(e["y"])
         end_y = float(e["end_y"])
         # Opta y=0 is the right touchline in the normalized attacking frame.
@@ -269,8 +271,8 @@ def entry_routes(actions, team_id):
                 y=y,
                 end_x=e["end_x"],
                 end_y=end_y,
-                shot_followed=bool(flags(tail, "is_shot").any()),
-                xG_followed=numeric(tail[flags(tail, "is_shot")], "xG").sum(),
+                shot_followed=not shots.empty,
+                xG_followed=numeric(shots, "xG").sum(),
             )
         )
     return pd.DataFrame(
