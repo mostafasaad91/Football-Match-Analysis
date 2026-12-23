@@ -166,7 +166,9 @@ def _paired_val(row: Any, key: str, carry_cnt: int, carry_m: float, gk_long_str:
 
 
 def _signed(value: float, fmt: str = "{:+.2f}") -> str:
-    return fmt.format(value).replace("-", "−")
+    text = fmt.format(value)
+    # A loss too small to print is a plain zero, not "−0.00".
+    return text.replace("-", "−") if float(text) else text.lstrip("+-")
 
 
 def _own_goals(frame: pd.DataFrame) -> pd.Series:

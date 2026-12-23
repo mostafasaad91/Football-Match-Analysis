@@ -423,7 +423,8 @@ def build_insights(events, players, info):
         box = (
             (numeric(tail, "x") >= BOX_X) & numeric(tail, "y").between(BOX_Y_MIN, BOX_Y_MAX)
         ) | box_entry_mask(tail)
-        shot = flags(tail, "is_shot")
+        # An own goal by the side that won the ball is no shot of theirs.
+        shot = flags(tail, "is_shot") & ~flags(tail, "is_own_goal")
         losses.append(
             dict(
                 team_id=current.team_id,

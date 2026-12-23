@@ -33,3 +33,41 @@ def test_a_shot_after_twelve_seconds_is_not_counted(tmp_path, monkeypatch):
     full.press_and_rest(events)
     row = said.index("Led to a shot within 12 seconds")
     assert said[row + 1] == "1", said[row : row + 3]
+
+
+def test_an_own_goal_is_not_a_shot_after_the_loss(monkeypatch):
+    """Home lose the ball and Away, who won it, put it in their own net: no shot followed."""
+    from football_analysis.metrics import match_insights as mi
+
+    actions = pd.DataFrame(
+        {
+            "possession_id": [1, 2],
+            "team_id": [1, 2],
+            "_clock_seconds": [10.0, 14.0],
+            "type": ["Pass", "Goal"],
+            "outcome": ["Unsuccessful", "Successful"],
+            "x": [60.0, 5.0],
+            "y": [50.0, 50.0],
+            "is_shot": [False, True],
+            "is_own_goal": [False, True],
+            "xG": [0.0, 0.0],
+        }
+    )
+    possessions = pd.DataFrame(
+        {
+            "possession_id": [1, 2],
+            "team_id": [1, 2],
+            "period_order": [1, 1],
+            "start_time": [5.0, 11.0],
+            "end_time": [10.0, 14.0],
+            "end_x": [60.0, 5.0],
+            "end_y": [50.0, 50.0],
+            "start_reason": ["recovery", "recovery"],
+        }
+    )
+    monkeypatch.setattr(mi, "possession_observations", lambda _events: (actions, possessions))
+    for name in ("player_observations", "verified_receptions", "score_spells"):
+        monkeypatch.setattr(mi, name, lambda *_: None)
+    losses = mi.build_insights(actions, None, {"home_id": 1, "away_id": 2})["losses"]
+    assert len(losses) == 1
+    assert not losses.loc[0, "shot_within_12"]
