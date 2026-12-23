@@ -191,3 +191,19 @@ def test_every_output_names_the_xg_model_the_same_way():
     )
     shot_source = F.apply_best_open_source_xg(events, {})["xg_source"].iloc[0]
     assert F.xg_model_label() == f"internal model {shot_source}"
+
+
+def test_a_shot_read_back_from_the_csv_keeps_its_price(tmp_path):
+    """Re-pricing from events.csv read the qualifier list as one unusable token."""
+    import pandas as pd
+
+    from football_analysis.pipeline import football_match_analysis as F
+
+    names = ["RightFoot", "SetPiece", "Assisted", "Volley", "BoxCentre", "FirstTouch"]
+    shot = {"is_shot": True, "x": 88.0, "y": 50.0, "type": "SavedShot", "team_id": 1}
+    events = pd.DataFrame([{**shot, "qualifier_names": names}])
+    events.to_csv(tmp_path / "events.csv", index=False)
+    stored = pd.read_csv(tmp_path / "events.csv")
+    assert F._qnames(stored.iloc[0]) == set(names)
+    live, again = (F.apply_best_open_source_xg(e, {})["xG"].iloc[0] for e in (events, stored))
+    assert again == live

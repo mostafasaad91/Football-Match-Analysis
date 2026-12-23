@@ -2698,6 +2698,12 @@ def _qnames(row_or_event) -> set[str]:
         return names
 
     q = row_or_event.get("qualifier_names", []) if hasattr(row_or_event, "get") else []
+    if isinstance(q, str) and q.startswith("["):
+        # events.csv holds the list as text; unread, a shot priced from the file
+        # lost its set piece, rebound and volley and came out at another xG.
+        from football_analysis.xg.xg_alignment import qualifier_names
+
+        return qualifier_names({"qualifier_names": q})
     if isinstance(q, str):
         return {x for x in q.split("|") if x}
     if isinstance(q, (list, tuple, set)):
