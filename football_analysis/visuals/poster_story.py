@@ -200,8 +200,10 @@ class Story:
             at = np.clip(np.searchsorted(minutes, fine, side="right") - 1, 0, len(xg) - 1)
             ink.append(np.column_stack(place(fine, xg[at])))
             for minute, before, after in zip(minutes[1:], xg[:-1], xg[1:]):
-                climb = np.linspace(before, after, 12)
-                ink.append(np.column_stack(place(np.full(12, minute), climb)))
+                # A point every half unit, so no name fits between two of them.
+                steps = 2 + int(abs(after - before) / (high - low) * tall * 2)
+                climb = np.linspace(before, after, steps)
+                ink.append(np.column_stack(place(np.full(steps, minute), climb)))
         ink = np.vstack(ink)
         weights = np.full(len(ink), 0.8)
         font = dict(fontsize=13, fontweight="bold")
@@ -209,9 +211,10 @@ class Story:
         taken: list = []
         for disc, (_, _, name) in zip(discs, goals):
             size = (text_width(fig, name, **font) * W * 10 + 0.3, 13 * 1.15 / 7.2)
-            found = place_label(
-                disc, size, discs, taken, (0.3, 0.3, wide + 0.4, tall), ink, weights, apart=0.2
-            )
+            edge = (0.3, 0.3, wide + 0.4, tall)
+            found = place_label(disc, size, discs, taken, edge, ink, weights, apart=0.2)
+            # In a crowd, further off with a line back to its dot rather than unnamed.
+            found = found or place_label(disc, size, discs, taken, edge, reach=wide)
             if found is None:
                 continue
             box, _, gap = found
