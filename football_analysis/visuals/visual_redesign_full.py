@@ -8189,7 +8189,8 @@ def press_and_rest(events):
     """What each side won the ball high from, and what losing it cost."""
     rb = report_board
     lost = {team: turnover_events(events, team) for team in (HOME_ID, AWAY_ID)}
-    hurt = {team: int(frame["punished"].sum()) if len(frame) else 0 for team, frame in lost.items()}
+    # The frame marks a shot up to 15 seconds later; this board and the article say twelve.
+    hurt = {team: int(frame["seconds_to_shot"].le(12).sum()) for team, frame in lost.items()}
     told = max(hurt, key=hurt.get)
     title = (
         f"{hurt[told]} of {TEAM_NAME[told]}'s {len(lost[told])} losses of the ball led to a shot"
