@@ -92,6 +92,7 @@ AWAY = C_AWAY
 
 HOME_NAME = "France"
 AWAY_NAME = "England"
+MATCH_INFO: dict = {}
 HOME_ID = 341
 AWAY_ID = 345
 

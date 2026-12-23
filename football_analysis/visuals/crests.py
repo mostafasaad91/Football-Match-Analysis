@@ -86,7 +86,7 @@ def _draw(fig, image: np.ndarray, x: float, y: float, width: float, zorder: floa
 # light, because of the pale shield behind the lion, but its claret border and
 # blue field both clear the page comfortably and it needs no plate at all.
 _PIXEL_CONTRAST_FLOOR = 2.0
-_MIN_READABLE_FRACTION = 0.30
+_MIN_READABLE_FRACTION = 0.40
 
 # The plate itself. Slate rather than near-black on paper: a crest tile is
 # meant to read as a deliberate badge, not as a hole in the page.

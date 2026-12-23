@@ -62,11 +62,11 @@ GUIDES = [
     ),
     (
         "shot_map",
-        "Location shows where attempts were taken; symbol size encodes xG. Use this to separate shot volume from the quality and location of chances.",
+        "Location shows where attempts were taken; circle size encodes xG. A filled circle is a goal, a dimmed one a save, an open one a block, a crossed one off target, and an open one with a strong ring hit the woodwork. Use this to separate shot volume from the quality and location of chances.",
     ),
     (
         "pass_network",
-        "Circles are touch-based average player locations within the named half, numbered by shirt; the line-up card names them. Each line joins a pair, its weight the completed passes between them in both directions. A ring went off, a square came on. Weight shows volume, not off-ball positioning.",
+        "Circles are touch-based average player locations within the named half, numbered by shirt and named beside it. Each line joins a pair, its weight the completed passes between them in both directions. A faded, ringed player went off and a square came on; an interval change counts from the start of the second half. Weight shows volume, not off-ball positioning.",
     ),
     (
         "xt_map",

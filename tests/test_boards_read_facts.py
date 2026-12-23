@@ -163,8 +163,8 @@ def _expected(sides, team, side):
     entries, regains = f["box_entries"], f["high_regains"]
     return {
         "shot_map": [
-            f"{team}: {shots} {_plural(shots, 'shot', 'shots')} worth {f['xg']:.2f} xG, "
-            f"{goals} {_plural(goals, 'goal', 'goals')}",
+            f"{goals or 'No'} {_plural(goals, 'goal', 'goals')} from "
+            f"{shots} {_plural(shots, 'shot', 'shots')}".upper(),
         ],
         "box_entries": [
             f"{team} got into the box {entries} {_plural(entries, 'time', 'times')} "
@@ -200,8 +200,9 @@ def test_the_shot_map_kpis_are_the_facts_values(packages, rendered):
     sides = _sides(honest)
     for side in ("home", "away"):
         text = rendered["honest"][f"shot_map_{side}"]
-        assert f"SHOTS {sides[side]['shots']}" in text.upper() or str(sides[side]["shots"]) in text
-        assert str(sides[side]["on_target"]) in text
+        assert f"{sides[side]['xg']:.2f}" in text
+        for metric, label in (("on_target", "Shots on target"), ("big_chances", "Big chances")):
+            assert f"{sides[side][metric]} {label}" in text, metric
 
 
 def test_cover_and_square_poster_figures_are_the_facts_values(packages, rendered):
@@ -233,9 +234,8 @@ def test_tampered_facts_show_on_every_board_cover_and_poster(packages, rendered)
     assert "got into the box 777 times" in got["box_entries_home"]
     assert "won the ball back high 55 times" in got["high_regains_away"]
     assert "55" in got["high_regains_away"]
-    assert "9.99 xG" in got["shot_map_home"]
-    assert "88 shots worth" in got["shot_map_away"]
-    assert "88" in got["shot_map_away"].split("SHOT OUTPUT")[-1]
+    assert "9.99 Expected goals" in got["shot_map_home"]
+    assert "88 SHOTS" in got["shot_map_away"]
     assert "9.99" in got["cover"] and "88" in got["cover"]
     assert "9.99" in got["square"] and "88" in got["square"] and "777" in got["square"]
     # the untouched side is still the honest value

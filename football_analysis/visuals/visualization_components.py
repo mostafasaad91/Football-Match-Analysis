@@ -555,6 +555,8 @@ def _install_page_gradient() -> None:
     original = _mfig.Figure.savefig
 
     def savefig(self, *args, **kwargs):
+        if getattr(self, "_plain_page", False):
+            return original(self, *args, **kwargs)
         clear_page_fills(self)
         if not getattr(self, "_has_page_gradient", False):
             rect = (0, 0, 1, 1)
