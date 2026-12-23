@@ -21,7 +21,11 @@ from scipy.ndimage import gaussian_filter
 from football_analysis.metrics import advanced_events as ae
 from football_analysis.metrics import xpass as xp
 from football_analysis.metrics.match_insights import flags, numeric
-from football_analysis.metrics.match_metrics import progressive_pass_mask, touch_mask
+from football_analysis.metrics.match_metrics import (
+    event_period_order,
+    progressive_pass_mask,
+    touch_mask,
+)
 from football_analysis.metrics.player_advanced import _DEFENSIVE_TYPES
 from football_analysis.visuals import report_board as rb
 
@@ -192,13 +196,9 @@ def _usual_role(p: Any, team: str, pools: dict[str, pd.DataFrame]) -> str:
 def _touches_by_spell(touches: pd.DataFrame) -> list[tuple[str, int]]:
     """Touches in every fifteen minutes; added time counts in the spell it was added to."""
     minute = numeric(touches, "minute", 0.0).fillna(0.0)
-    period = (
-        touches["period_code"].astype(str).str.lower()
-        if "period_code" in touches.columns
-        else minute.lt(45).map({True: "1h", False: "2h"})
-    )
+    period = event_period_order(touches)
     rows = []
-    for code, start, end in (("1h", 0, 45), ("2h", 45, 90), ("et1", 90, 105), ("et2", 105, 120)):
+    for code, start, end in ((1, 0, 45), (2, 45, 90), (3, 90, 105), (4, 105, 120)):
         inside = minute[period.eq(code)]
         if start >= 90 and inside.empty:
             continue
@@ -218,7 +218,10 @@ def _pitch(fig, played: pd.DataFrame, carries: pd.DataFrame, colour: str) -> Non
     placed = played[numeric(played, "x", np.nan).notna() & numeric(played, "y", np.nan).notna()]
     touches = placed[touch_mask(placed)]
     passes = placed[progressive_pass_mask(placed)].dropna(subset=["end_x", "end_y"])
-    boxed = passes["end_x"].ge(83.0) & passes["end_y"].between(21.0, 79.0)
+    inside = [
+        passes[f"{end}x"].ge(83.0) & passes[f"{end}y"].between(21.0, 79.0) for end in ("", "end_")
+    ]
+    boxed = inside[1] & ~inside[0]
     if not carries.empty and "is_progressive" in carries.columns:
         carries = carries[carries["is_progressive"]]
     defended = placed[placed["type"].isin(_DEFENSIVE_TYPES)]
@@ -228,7 +231,7 @@ def _pitch(fig, played: pd.DataFrame, carries: pd.DataFrame, colour: str) -> Non
     scored = flags(shots, "is_goal")
     gifts = placed[own]
 
-    rb.heading(fig, left, 0.942, f"On the ball  ·  {len(touches)} touches")
+    rb.heading(fig, left, 0.942, f"On the ball  ·  {int(touch_mask(played).sum())} touches")
     key = rb.inches(fig, [left, 0.838, wide, 0.083])
     entries = [
         ("pass", len(passes), "progressive pass", "progressive passes"),
@@ -239,10 +242,11 @@ def _pitch(fig, played: pd.DataFrame, carries: pd.DataFrame, colour: str) -> Non
         ("goal", int(scored.sum()), "goal", "goals"),
     ]
     if len(gifts):
-        entries.insert(0, ("own", len(gifts), "own goal", "own goals"))
-    entries = [entry for entry in entries if entry[1]][:6]
+        entries.append(("own", len(gifts), "own goal", "own goals"))
+    entries = [entry for entry in entries if entry[1]]
+    row = 0.26 if len(entries) <= 6 else 0.19
     for i, (kind, n, one, many) in enumerate(entries):
-        x, y = 2.45 * (i % 2), 0.12 + 0.26 * (i // 2)
+        x, y = 2.45 * (i % 2), 0.12 + row * (i // 2)
         if kind == "carry":
             key.plot([x, x + 0.33], [y, y], color=rb.INK, lw=1.7, ls=(0, (1.2, 1.6)))
             key.plot([x + 0.33], [y], marker="o", ms=3.4, color=rb.INK)
@@ -258,7 +262,16 @@ def _pitch(fig, played: pd.DataFrame, carries: pd.DataFrame, colour: str) -> Non
             }[kind]
             marker = {"defence": "D", "own": "X"}.get(kind, "o")
             size = 42 if kind == "defence" else 80
-            key.scatter([x + 0.17], [y], s=size, marker=marker, color=face, edgecolor=edge, lw=1.5)
+            key.scatter(
+                [x + 0.17],
+                [y],
+                s=size,
+                marker=marker,
+                color=face,
+                edgecolor=edge,
+                lw=1.5,
+                clip_on=False,
+            )
         key.text(
             x + 0.45, y, f"{n} {one if n == 1 else many}", color=rb.SOFT, fontsize=11.5, va="center"
         )
@@ -397,8 +410,7 @@ def _season(fig, row: Any, pool: pd.DataFrame, role: str, rivals: str, colour: s
                     ax, np.interp(value, *scale), middle, 0.085, colour, rb.INK, 1.7, clip=False
                 )
                 if ranked:
-                    under = (stored < value).sum() + 0.5 * (stored == value).sum()
-                    share = int(np.clip(np.floor(100.0 * under / len(stored)), 0, 99))
+                    share = int(100 * (stored < value).sum() / len(stored))
                     text += f"  ·  above {share}%"
         bold = dict(fontsize=12.5, fontweight="bold")
         room = wide - rb.text_width(fig, text, **bold) - 0.012
@@ -454,8 +466,8 @@ def _headline_figures(p: Any, role: str, passing: dict | None, value: float) -> 
         prevented = pd.to_numeric(pd.Series([p.get("goals_prevented")]), errors="coerce").iloc[0]
         rows.append(("–" if pd.isna(prevented) else _signed(prevented), "goals prevented"))
     else:
-        xg, xa = (float(numeric(pd.DataFrame([p]), k, 0.0).fillna(0).iloc[0]) for k in ("xG", "xA"))
-        rows.append((f"{float(p.get('xG_xA', 0) or 0):.2f}", f"xG {xg:.2f} + xA {xa:.2f}"))
+        total, xg, xa = (_fmt_num(p.get(key), "{:.2f}") for key in ("xG_xA", "xG", "xA"))
+        rows.append((total, f"xG {xg} + xA {xa}"))
     if passing:
         rows.append(
             (
@@ -500,6 +512,9 @@ def render_player_dossiers(charts, people: pd.DataFrame, events: pd.DataFrame) -
     )
 
     competition = (getattr(charts, "info", {}) or {}).get("competition") or None
+    # A shoot-out's kicks are not the match's shots, passes or touches.
+    shootout = flags(events, "is_penalty_shootout") | event_period_order(events).isin([-1, 5, 6])
+    whole, events = events, events[~shootout]
     scored_passes = xp.score_passes(events)
     passing_table = (
         pd.DataFrame()
@@ -518,10 +533,6 @@ def render_player_dossiers(charts, people: pd.DataFrame, events: pd.DataFrame) -
         for role in ("Defender", "Midfielder", "Forward", "Goalkeeper")
     }
 
-    shootout = flags(events, "is_penalty_shootout")
-    if "period_code" in events.columns:
-        shootout |= events["period_code"].astype(str).str.lower().eq("pso")
-    live = events[~shootout]  # a shoot-out's kicks are not the match's shots or touches
     outfield = pd.concat([pools[role] for role in ("Defender", "Midfielder", "Forward")])
 
     def of(frame, p):
@@ -537,7 +548,7 @@ def render_player_dossiers(charts, people: pd.DataFrame, events: pd.DataFrame) -
         role = usual or "Midfielder"
         pool = pools[usual] if usual else outfield
         p["role_group"] = usual or p.role_group
-        played, carries, worth = of(live, p), of(all_carries, p), of(values, p)
+        played, carries, worth = of(events, p), of(all_carries, p), of(values, p)
         carried = float(carries["progress_m"].sum()) if not carries.empty else 0.0
         found = of(passing_table, p)
         passing = found.iloc[0].to_dict() if not found.empty else None
@@ -583,7 +594,7 @@ def render_player_dossiers(charts, people: pd.DataFrame, events: pd.DataFrame) -
             ),
             reverse=True,
         )
-        _, _, def_cnt, ft_cnt, thirds = _player_tactical_snapshot(events, p.player, p.team_id)
+        _, _, def_cnt, ft_cnt, thirds = _player_tactical_snapshot(whole, p.player, p.team_id)
         reading = _profile_reading(
             p, team, ranked[:3], keys, scores, rivals, compare, basis, def_cnt, ft_cnt, thirds
         )

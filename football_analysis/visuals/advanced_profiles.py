@@ -607,7 +607,7 @@ def _profile_reading(
 
     role = str(getattr(p, "role_group", "") or "player").lower()
     against = (
-        f"the {len(pool)} other {role}s who played 30+ minutes"
+        f"the {len(pool)} other {role}s who played 30+ minutes in this match"
         if compare
         else f"all {len(basis)} players over 30 minutes, too few {role}s to compare within"
     )

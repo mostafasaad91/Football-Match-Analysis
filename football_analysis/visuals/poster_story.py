@@ -214,7 +214,7 @@ class Story:
             edge = (0.3, 0.3, wide + 0.4, tall)
             found = place_label(disc, size, discs, taken, edge, ink, weights, apart=0.2)
             # In a crowd, further off with a line back to its dot rather than unnamed.
-            found = found or place_label(disc, size, discs, taken, edge, reach=wide)
+            found = found or place_label(disc, size, discs, taken, edge, ink, weights, reach=wide)
             if found is None:
                 continue
             box, _, gap = found
