@@ -74,7 +74,7 @@ GUIDES = [
     ),
     (
         "pass_map",
-        "Each pitch holds the passes played from one third: completed in the team colour, incomplete in grey, key passes in white. Read the build-up, the progression and the final third separately, and the line under each title for how often the ball went on to the next stage.",
+        "Each pitch holds the passes played from one third: completed in the team colour, incomplete in grey, key passes drawn thicker. Read the build-up, the progression and the final third separately, and the line under each title for how often the ball went on to the next stage.",
     ),
     (
         "goalkeeper",
@@ -110,7 +110,7 @@ GUIDES = [
     ),
     (
         "box_entries",
-        "Successful movements from outside into the penalty area; highlighted entries were followed by a shot in the same possession. Repeated entries in one possession count separately.",
+        "Successful movements from outside into the penalty area; the stronger ones were followed by a shot in the same possession. Repeated entries in one possession count separately.",
     ),
     (
         "high_regain",

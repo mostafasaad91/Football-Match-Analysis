@@ -422,21 +422,9 @@ def test_f24_gk_saves_excludes_penalty_shootout(monkeypatch, tmp_path):
     vr_full.gk_saves(events, pd.DataFrame(), players)
     fig = captured["fig"]
     try:
-        vals = {
-            round(t.get_position()[0], 4): t.get_text()
-            for t in fig.texts
-            if t.get_position()[0] < 0.5 and abs(t.get_position()[1] - 0.357) < 1e-3
-        }
-        lbls = {
-            round(t.get_position()[0], 4): t.get_text()
-            for t in fig.texts
-            if t.get_position()[0] < 0.5 and abs(t.get_position()[1] - 0.312) < 1e-3
-        }
-        cards = {lbls[x]: vals[x] for x in lbls}
-        assert cards["FACED"] == "1"
-        assert cards["SAVES"] == "1"
-        assert cards["CONCEDED"] == "0"
-        assert cards["SAVE RATE"] == "100%"
+        printed = " ".join(t.get_text() for t in fig.texts)
+        # One save from the one shot on target he faced: neither kick of the shootout counts.
+        assert "1 of 1 on target saved 0 goals let in" in printed
     finally:
         plt.close(fig)
 

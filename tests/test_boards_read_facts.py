@@ -167,8 +167,8 @@ def _expected(sides, team, side):
             f"{shots} {_plural(shots, 'shot', 'shots')}".upper(),
         ],
         "box_entries": [
-            f"{team} got into the box {entries} {_plural(entries, 'time', 'times')} "
-            f"· {f['box_entries_to_shot']} led to a shot"
+            f"got into the box {entries} {_plural(entries, 'time', 'times')}".upper(),
+            f"{f['box_entries_to_shot']} led to a shot",
         ],
         "high_regains": [
             f"{team} won the ball back high {regains} {_plural(regains, 'time', 'times')} "
@@ -176,8 +176,8 @@ def _expected(sides, team, side):
             f"{f['high_regains_to_shot']} · {f['high_regain_xg']:.2f} xG",
         ],
         "defensive_activity": [
-            f"{team} made {f['ball_winning_actions']} ",
-            f"on average {f['ball_winning_height_m']:.0f} m from their goal",
+            f"{f['ball_winning_actions']} ball-winning actions",
+            f"{f['ball_winning_height_m']:.0f} m from their goal",
         ],
     }
 
@@ -231,7 +231,7 @@ def test_tampered_facts_show_on_every_board_cover_and_poster(packages, rendered)
     sides = _sides(tampered)
     assert sides["home"]["box_entries"] == 777
     got = rendered["tampered"]
-    assert "got into the box 777 times" in got["box_entries_home"]
+    assert "GOT INTO THE BOX 777 TIMES" in got["box_entries_home"]
     assert "won the ball back high 55 times" in got["high_regains_away"]
     assert "55" in got["high_regains_away"]
     assert "9.99 Expected goals" in got["shot_map_home"]

@@ -153,6 +153,21 @@ def test_the_xt_scale_is_shared_by_both_teams(board):
     assert first.get_clim()[1] > 0
 
 
+def test_a_zone_of_control_is_one_place_on_the_grass(board):
+    """Each side's touches come in its own attacking direction; the zones compare one spot."""
+    v, info, events, _xg, figures = board
+    home, away = info["home_id"], info["away_id"]
+    here = events[v.touch_mask(events)].head(4).copy()
+    # Three home touches in the home box, on the right; one away touch on the same grass.
+    here["team_id"] = [home, home, home, away]
+    here["x"], here["y"] = [5.0, 5.0, 5.0, 95.0], [10.0, 10.0, 10.0, 90.0]
+    v.dominating_zones(here)
+    lead = [t for t in _pitch_of(figures[0]).texts if t.get_text().startswith("+")]
+    assert [t.get_text() for t in lead] == ["+2"]
+    x, y = lead[0].get_position()
+    assert x > v.PITCH_WIDTH / 4 and y < v.PITCH_LENGTH / 6
+
+
 # ── the pass map ────────────────────────────────────────────────────────────
 def test_the_pass_map_draws_the_passes_as_arrows(board):
     v, info, events, _xg, figures = board

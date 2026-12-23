@@ -60,24 +60,16 @@ def test_defensive_height_is_real_metres_from_own_goal():
 def test_the_board_prints_the_same_metres_as_the_function(monkeypatch):
     from football_analysis.visuals import visual_redesign_full as full
 
-    class _Stop(Exception):
-        pass
-
-    seen = {}
-
-    def header(fig, title, *a, **k):
-        seen["title"] = title
-        raise _Stop
-
-    monkeypatch.setattr(full.base, "amoled_header", header)
+    drawn = []
+    monkeypatch.setattr(full, "save", lambda fig, name: drawn.append(fig) or name)
     monkeypatch.setitem(full.TEAM_NAME, full.HOME_ID, "Reds")
     feed = _defensive_feed()
     feed["team_id"] = feed["team_id"].map({1: full.HOME_ID, 2: full.AWAY_ID})
-    with pytest.raises(_Stop):
-        full.defensive_activity(feed, full.HOME_ID, 1)
+    full.defensive_activity(feed, full.HOME_ID, 1)
+    printed = " ".join(text.get_text() for text in drawn[0].texts)
     metres = mm.defensive_height_m(feed, full.HOME_ID)
-    assert f"{metres:.0f} m from their goal" in seen["title"]
-    assert mm.LABEL_BALL_WINNING in seen["title"]  # B
+    assert f"{metres:.0f} m from their goal" in printed
+    assert mm.LABEL_BALL_WINNING in printed  # B
 
 
 def test_the_prose_prints_the_boards_metres_not_the_0_100_mean(sample_package_dir):

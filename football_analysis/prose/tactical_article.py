@@ -2013,8 +2013,8 @@ def build_tactical_article(out_dir, match_info, context=None):
     verdict_body = _verdict(facts, x)
     verdict_tail = "Position: " + (verdict_body[-1] if verdict_body else standfirst)
     verdict_paras = [
-        f"How to read Dominating Zones & Transition Outcomes: Zone dominance contrasts pitch-third share between "
-        f"{home.name} and {away.name}, while transition pathways show how many fast breaks converted into shots "
+        f"How to read Zones of Control & Transition Outcomes: The zone map shows whether {home.name} or {away.name} "
+        "touched the ball more in each part of the pitch, while transition pathways show how many fast breaks converted into shots "
         "versus dying against organised rest defence.",
         *verdict_body[:-1],
         verdict_tail,

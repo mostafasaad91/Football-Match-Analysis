@@ -3363,7 +3363,7 @@ _CAPTIONS = {
     "sequence_types": "How each side's danger was built: sustained possession, transition, or a restart.",
     "game_state_splits": "Output by scoreline state — leading, level, and chasing.",
     "pitch_control": "Distance-decayed influence: who held which space.",
-    "dominating_zones": "Touch difference by zone. Positive is the home side.",
+    "dominating_zones": "How many more touches the side ahead had in each zone.",
     "post_match_advanced_dashboard": "The match in thirty-two indicators.",
     "shot_map": "{team}'s shots, sized by chance quality.",
     "goalkeeper_saves": "What each goalkeeper had to deal with, on the goal frame.",

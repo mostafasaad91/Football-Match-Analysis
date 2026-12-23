@@ -50,7 +50,7 @@ def fit(fig, text: str, size: float, room: float, smallest: float = 8.0, **font)
     return size if wide <= room else max(smallest, size * room / wide)
 
 
-def _wrap_to(fig, text: str, room: float, **font) -> list[str]:
+def wrap(fig, text: str, room: float, **font) -> list[str]:
     lines: list[str] = []
     for word in text.split():
         joined = f"{lines[-1]} {word}" if lines else word
@@ -122,14 +122,14 @@ def open_page(kind: str, title: str, note: str, foot: str = "", rule: str | None
 
     size, words = 50, title.upper().replace("XG", "xG")
     while True:
-        lines = _wrap_to(fig, words, room, **display(size))
+        lines = wrap(fig, words, room, **display(size))
         fits = all(text_width(fig, line, **display(size)) <= room for line in lines)
         if size <= 24 or (fits and len(lines) <= (2 if size > 42 else 3)):
             break
         size -= 2
     # Even lines: the narrowest wrap that keeps the count, so no word is left alone.
     for share in np.arange(0.5, 1.0, 0.05):
-        even = _wrap_to(fig, words, room * share, **display(size))
+        even = wrap(fig, words, room * share, **display(size))
         if len(even) == len(lines) and fits:
             lines = even
             break
@@ -142,7 +142,7 @@ def open_page(kind: str, title: str, note: str, foot: str = "", rule: str | None
         Rectangle((LEFT, y), 0.07, 0.0065, transform=fig.transFigure, color=rule or ACCENT, lw=0)
     )
     y -= 0.028
-    for line in _wrap_to(fig, note, room, fontsize=12.5):
+    for line in wrap(fig, note, room, fontsize=12.5):
         fig.text(LEFT, y, line, color=SOFT, fontsize=12.5, va="top")
         y -= 0.030
     if foot:
@@ -184,12 +184,16 @@ def inches(fig, rect):
     return ax
 
 
-def bar_list(fig, rect, rows, colour, unit: str = "") -> None:
-    """Named bars from the left, the figure at the end of each; the first name stands out."""
+def bar_list(fig, rect, rows, colour, unit: str = "", fmt: str = "{:.0f}") -> None:
+    """Named bars from the left, the figure at the end of each; the first name stands out.
+
+    ``colour`` is one colour for every bar, or a list with one for each.
+    """
+    colours = [colour] * len(rows) if isinstance(colour, str) else colour
     ax = inches(fig, rect)
     wide, step = rect[2] * SIZE[0], rect[3] * SIZE[1] / max(len(rows), 1)
     most = max((value for _, value in rows), default=1) or 1
-    tail = f"{rows[0][1]:.0f}{unit}" if rows else ""
+    tail = f"{fmt.format(rows[0][1])}{unit}" if rows else ""
     reach = wide - text_width(fig, tail, fontsize=13, fontweight="bold") * SIZE[0] - 0.12
     for i, (name, value) in enumerate(rows):
         top, weight = i * step, "bold" if i == 0 else "normal"
@@ -203,16 +207,30 @@ def bar_list(fig, rect, rows, colour, unit: str = "") -> None:
             va="center",
         )
         length = reach * value / most
-        ax.add_patch(Rectangle((0, top + step * 0.48), length, step * 0.29, color=colour, lw=0))
+        ax.add_patch(Rectangle((0, top + step * 0.48), length, step * 0.29, color=colours[i], lw=0))
         ax.text(
             length + 0.1,
             top + step * 0.63,
-            tail if i == 0 else f"{value:.0f}",
+            tail if i == 0 else fmt.format(value),
             color=INK,
             fontsize=13,
             fontweight="bold",
             va="center",
         )
+
+
+def lists(fig, blocks, x: float = 0.745, wide: float = 0.225, step: float = 0.074) -> None:
+    """Bar lists down the right edge, each ``(heading, rows, colour, format, unit)``."""
+    top = 0.942
+    for name, rows, colour, fmt, unit in blocks:
+        if not rows:
+            continue
+        for i, line in enumerate(wrap(fig, name.upper(), wide, fontsize=11.5, fontweight="bold")):
+            top -= 0.024 * (i > 0)
+            heading(fig, x, top, line)
+        tall = step * len(rows)
+        bar_list(fig, [x, top - 0.024 - tall, wide, tall], rows, colour, unit, fmt)
+        top -= 0.024 + tall + 0.040
 
 
 def disc(ax, x, y, radius, face, edge, width, cross=False, zorder=5.0) -> None:
