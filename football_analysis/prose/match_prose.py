@@ -1480,8 +1480,9 @@ def _goalkeeper(context, side, team):
     conceded = int(_one(context, side, "gk_conceded"))
     prevented = _one(context, side, "gk_prevented")
     scored = "did not score" if conceded == 0 else f"scored {conceded}"
+    while_on = "" if context.get(f"{side}_gk_whole_match", True) else f"while {keeper} was on, "
     line = (
-        f"Penalties aside, {opponent} put {psxg:.2f} of post-shot expected goals on "
+        f"Penalties aside, {while_on}{opponent} put {psxg:.2f} of post-shot expected goals on "
         f"{team}'s goal and {scored}. "
     )
     if prevented >= _KEEPER_MARGIN:

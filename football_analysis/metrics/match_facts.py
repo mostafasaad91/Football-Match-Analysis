@@ -201,6 +201,7 @@ class Side:
     gk_parried_safe: int = 0
     gk_parried_danger: int = 0
     gk_errors_to_shot: int = 0
+    gk_whole_match: bool = True  # False when a team-mate faced some of the shots
 
     # Per half
     half: dict[str, dict[str, float]] = field(default_factory=dict)
@@ -717,6 +718,7 @@ def _fill_from_events(side: Side, events: pd.DataFrame, sides: dict[str, Side]) 
     side.gk_parried_safe = int(stopping["parried_safe"])
     side.gk_parried_danger = int(stopping["parried_danger"])
     side.gk_errors_to_shot = int(stopping["errors_to_shot"])
+    side.gk_whole_match = bool(stopping["whole_match"])
 
     for label, code in (("first", "1h"), ("second", "2h")):
         half = (

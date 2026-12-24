@@ -535,8 +535,10 @@ def _goalkeeper_saves(v: Visual, f: MatchFacts) -> list[str]:
             else "at roughly what the strikes were worth"
         )
         signed = f"{prevented:+.2f}".replace("-", "−")
+        # His figures stop when he goes off, so they are not the attack's total.
+        while_on = "" if keeper_side.gk_whole_match else f"while {keeper} was on the pitch, "
         out.append(
-            f"{keeper} made {keeper_side.gk_saves} saves. Penalties aside, {attacker.name} put "
+            f"{keeper} made {keeper_side.gk_saves} saves. Penalties aside, {while_on}{attacker.name} put "
             f"{n2(keeper_side.gk_psxg_faced)} of post-shot value on target and scored "
             f"{keeper_side.gk_conceded}, which puts the goalkeeping {verdict} "
             f"({signed} goals prevented)."

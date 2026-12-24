@@ -15,6 +15,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from football_analysis.metrics.match_facts import MatchFacts, Side
+from football_analysis.prose import report_narrative as rn
 from football_analysis.prose import tactical_article as ta
 
 
@@ -162,6 +163,19 @@ def test_goalkeeper_line_does_not_contradict_the_scoreline():
     text = " ".join(ta._players(_facts(palace, liverpool), _extras(goals)))
     assert "conceded 0," not in text
     assert "conceded 1, 0 excluding the penalty" in text
+
+
+def test_a_keeper_taken_off_is_not_given_the_final_score():
+    # Napoli 0-1 Arsenal: Meret went off at half-time, the goal beat his deputy.
+    napoli = _side("home", "Napoli", goals=0, gk_name="Alex Meret", gk_psxg_faced=0.83)
+    napoli.gk_prevented, napoli.gk_whole_match = 0.83, False
+    arsenal = _side("away", "Arsenal", goals=1, gk_name="David Raya")
+    facts, goals = _facts(napoli, arsenal), [_goal(arsenal, 74, "Noni Madueke")]
+    text = " ".join(ta._players(facts, _extras(goals)))
+    assert "conceded 0 while he was on the pitch, about 0.8 goals prevented" in text
+    lines = " ".join(rn._goalkeeper_saves(None, facts))
+    assert "while Alex Meret was on the pitch, Arsenal put 0.83" in lines
+    assert "while David Raya" not in lines
 
 
 # f. "as a attacking midfielder"

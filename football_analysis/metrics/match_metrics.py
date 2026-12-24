@@ -2333,7 +2333,8 @@ def goalkeeper_shot_stopping(
 
     ``keeper`` names the goalkeeper whose saves, claims and errors are counted,
     and the shots are those struck while he was on the pitch: one hurt early
-    did not let in the goals his replacement did. Without it, saves are the team's saves that carry a keeper-only qualifier,
+    did not let in the goals his replacement did. ``whole_match`` is False when that
+    leaves out a shot he was not there for. Without it, saves are the team's saves that carry a keeper-only qualifier,
     and claims and errors are left at zero rather than guessed.
     """
     empty = {
@@ -2353,6 +2354,7 @@ def goalkeeper_shot_stopping(
         "punches": 0,
         "errors_to_shot": 0,
         "errors_to_goal": 0,
+        "whole_match": True,
     }
     if events is None or events.empty or "team_id" not in events.columns:
         return empty
@@ -2369,6 +2371,7 @@ def goalkeeper_shot_stopping(
         & ~_bool_series(events, "is_own_goal")
         & ~_bool_series(events, "is_penalty_shootout")
     ]
+    team_faced = len(shots)
     if keeper:
         clock = elapsed_match_seconds(events)
         his = team.eq(team_id) & events.get("player", pd.Series("", index=events.index)).astype(
@@ -2434,6 +2437,7 @@ def goalkeeper_shot_stopping(
             errors.map(lambda t: bool(t & {"leadingtoattempt", "leadingtogoal"})).sum()
         ),
         "errors_to_goal": among(errors, "leadingtogoal"),
+        "whole_match": len(shots) == team_faced,
     }
 
 

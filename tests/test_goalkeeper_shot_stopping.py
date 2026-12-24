@@ -118,3 +118,4 @@ def test_a_keeper_answers_only_for_the_shots_of_his_own_minutes():
     assert (first["on_target_faced"], first["goals_conceded"]) == (1, 0)
     assert (deputy["on_target_faced"], deputy["goals_conceded"]) == (2, 2)
     assert side["on_target_faced"] == 3 and side["goals_conceded"] == 2
+    assert not first["whole_match"] and not deputy["whole_match"] and side["whole_match"]

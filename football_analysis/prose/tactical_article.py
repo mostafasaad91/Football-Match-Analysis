@@ -1054,7 +1054,9 @@ def _with_ball(facts, x: _Extras, side, used: set[str] | None = None) -> list[st
             text += (
                 f" Not one of them was on target, so {_keeper(other)} did not have to make a save."
             )
-        elif side.goals == side.own_goals_for and other.gk_prevented >= 0.6:
+        elif (
+            side.goals == side.own_goals_for and other.gk_prevented >= 0.6 and other.gk_whole_match
+        ):
             text += (
                 f" When they did hit the target, {_keeper(other)} was equal to everything: {side.on_target} on "
                 f"target and nothing to show for it."
@@ -1432,7 +1434,11 @@ def _players(facts, x: _Extras, used: set[str] | None = None) -> list[str]:
                         ("the own goal" if ogs == 1 else f"{ogs} own goals") if ogs else "",
                     ]
                 )
-                if left_out and side.gk_conceded + pens + ogs == against:
+                if not side.gk_whole_match:
+                    # The rest went past the keeper who played the other part.
+                    conceded = f"conceded {side.gk_conceded} while he was on the pitch"
+                    conceded += ", penalties aside" if pens else ""
+                elif left_out and side.gk_conceded + pens + ogs == against:
                     conceded = f"conceded {against}, {side.gk_conceded} excluding {left_out}"
                 else:
                     conceded = f"conceded {against} in all"
