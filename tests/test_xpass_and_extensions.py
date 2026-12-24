@@ -3,14 +3,15 @@
 from pathlib import Path
 
 import pandas as pd
-import pytest
 
 from football_analysis.metrics import advanced_events as ae
 from football_analysis.metrics import xpass as xp
 from football_analysis.visuals.visual_guide import guide
 from football_analysis.visuals.visual_redesign_full import _format_catalog_title
 
-SAMPLE_DIR = Path("output/England_Premier_League/2026-2027/Matchweek_15/Arsenal_vs_Bournemouth_4-1")
+ROOT = Path(__file__).resolve().parents[1]
+SAMPLE = ROOT / "sample_data" / "France_vs_England_4-6" / "events.csv"
+HISTORY = ROOT / "output" / "match_history.db"
 
 
 def test_role_helpers_and_xpass_bundle():
@@ -26,12 +27,8 @@ def test_role_helpers_and_xpass_bundle():
     assert len(tags) == 3
 
 
-@pytest.mark.skipif(
-    not (SAMPLE_DIR / "events.csv").is_file(),
-    reason="local output/ sample package not present in CI checkout",
-)
 def test_xpass_and_advanced_events_on_real_fixture():
-    ev = pd.read_csv(SAMPLE_DIR / "events.csv")
+    ev = pd.read_csv(SAMPLE)
     scored = xp.score_passes(ev)
     assert not scored.empty
     assert {"xpass", "actual", "archetype", "difficulty"}.issubset(scored.columns)
@@ -45,7 +42,8 @@ def test_xpass_and_advanced_events_on_real_fixture():
     assert len(ae.counterpress_windows(ev)) >= 20
     assert len(ae.buildup_sequences(ev)) >= 20
     assert len(ae.set_piece_routines(ev)) >= 5
-    assert len(ae.season_role_pool("Midfielder", competition="Premier League")) >= 60
+    if HISTORY.is_file():  # the season's matches are only on a machine that built them
+        assert len(ae.season_role_pool("Midfielder", competition="Premier League")) >= 60
 
 
 def test_catalog_titles_and_guides():

@@ -14,8 +14,13 @@ import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
+import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 import pytest  # noqa: E402
+from matplotlib.backends.backend_agg import RendererAgg  # noqa: E402
+from matplotlib.text import Text  # noqa: E402
+
+from football_analysis.visuals.visualization_components import text_overlaps  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 SAMPLE = ROOT / "sample_data" / "France_vs_England_4-6"
@@ -30,11 +35,48 @@ INFO = {
 }
 
 
+def _ink(fig, text):
+    """The box of the pixels ``text`` itself puts on the page; None unless all of it shows."""
+    whole = text.get_window_extent(fig.canvas.get_renderer())
+    if whole.x0 < 0 or whole.y0 < 0 or whole.x1 > fig.bbox.width or whole.y1 > fig.bbox.height:
+        return None
+    alone = RendererAgg(int(fig.bbox.width), int(fig.bbox.height), fig.dpi)
+    text.draw(alone)
+    rows, columns = np.nonzero(np.asarray(alone.buffer_rgba())[..., 3])
+    return (columns.min(), columns.max(), rows.min(), rows.max()) if rows.size else None
+
+
+def _overprints(fig):
+    """Pairs of texts whose letters meet, not only the boxes around them.
+
+    How much empty room a text's box holds above and below the letters depends on
+    the matplotlib version, so two lines of one title can have boxes that meet
+    while the letters stay well apart. Where the letters cannot be measured, the
+    boxes decide.
+    """
+    found = []
+    for pair in text_overlaps(fig, min_share=0.05):
+        first, second = (
+            [
+                _ink(fig, t)
+                for t in fig.findobj(Text)
+                if t.get_visible() and t.get_text().strip().replace("\n", " ")[:40] == label
+            ]
+            for label in pair
+        )
+        if any(
+            not (a and b) or (a[0] <= b[1] and b[0] <= a[1] and a[2] <= b[3] and b[2] <= a[3])
+            for a in first
+            for b in second
+        ):
+            found.append(pair)
+    return found
+
+
 @pytest.fixture
 def boards(tmp_path, monkeypatch):
     from football_analysis.metrics.expected_threat import rescore
     from football_analysis.visuals import visual_redesign_full as full
-    from football_analysis.visuals.visualization_components import text_overlaps
 
     events = rescore(pd.read_csv(SAMPLE / "events.csv", low_memory=False))
     full.configure_match(INFO, tmp_path)
@@ -43,7 +85,7 @@ def boards(tmp_path, monkeypatch):
 
     def keep(fig, name):
         fig.canvas.draw()
-        captured.append((name, text_overlaps(fig, min_share=0.05)))
+        captured.append((name, _overprints(fig)))
         plt.close(fig)
         return Path(name)
 
