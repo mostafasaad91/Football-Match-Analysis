@@ -5,6 +5,7 @@ import pandas as pd
 from football_analysis.metrics.match_metrics import (
     goalkeeper_name,
     goalkeeper_shot_stopping,
+    kept_goal,
     post_shot_xg,
 )
 
@@ -119,3 +120,11 @@ def test_a_keeper_answers_only_for_the_shots_of_his_own_minutes():
     assert (deputy["on_target_faced"], deputy["goals_conceded"]) == (2, 2)
     assert side["on_target_faced"] == 3 and side["goals_conceded"] == 2
     assert not first["whole_match"] and not deputy["whole_match"] and side["whole_match"]
+
+
+def test_a_deputy_keeper_filed_as_a_substitute_is_a_keeper():
+    """His goals prevented was left blank, so the goals he let in were in no keeper's row."""
+    assert kept_goal("GK", pd.Series(["Pass"]))
+    assert kept_goal("Sub", pd.Series(["Pass", "KeeperPickup"]))
+    assert not kept_goal("Sub", pd.Series(["Pass", "Save"]))  # an outfield block is a Save too
+    assert not kept_goal("DR", pd.Series(["KeeperPickup"]))  # a defender in goal at the end

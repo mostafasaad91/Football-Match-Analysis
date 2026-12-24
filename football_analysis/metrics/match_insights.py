@@ -11,6 +11,7 @@ from football_analysis.metrics.match_metrics import (
     progressive_pass_mask,
     box_entry_mask,
     goalkeeper_shot_stopping,
+    kept_goal,
     touch_mask,
     live_event_mask,
     is_restart_event,
@@ -151,7 +152,7 @@ def player_observations(events, players):
                 # Post-shot xG faced minus goals conceded; a keeper's figure only.
                 goals_prevented=(
                     goalkeeper_shot_stopping(events, tid, name)["goals_prevented"]
-                    if role.upper() in {"GK", "GOALKEEPER"}
+                    if kept_goal(role, g["type"])
                     else np.nan
                 ),
             )

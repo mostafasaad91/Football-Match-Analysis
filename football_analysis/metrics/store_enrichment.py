@@ -309,7 +309,8 @@ def enrich_player_store_frame(
                     "positive_xT": round(float(_player_xt(events, name)), 3),
                 }
             )
-            if role == "GK":
+            # A figure from player_observations marks a deputy keeper, filed as "Sub".
+            if role == "GK" or "goals_prevented" in entry:
                 gm = goalkeeper_metrics(events, name)
                 if gm:
                     entry.update(

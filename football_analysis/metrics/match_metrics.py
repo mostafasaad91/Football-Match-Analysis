@@ -2282,6 +2282,9 @@ def goalkeeper_distribution(
     }
 
 
+# Actions only a goalkeeper takes.
+KEEPER_ONLY_TYPES = ("KeeperPickup", "Claim", "Smother", "Punch")
+
 # Save qualifiers only a goalkeeper's save carries. The provider logs an
 # outfield block as a Save too, and none of these ever sits on one.
 KEEPER_SAVE_TOKENS = {
@@ -2309,10 +2312,22 @@ def goalkeeper_name(events: pd.DataFrame, team_id: Any) -> str:
     except (TypeError, ValueError):
         return ""
     own = events[pd.to_numeric(events["team_id"], errors="coerce").eq(team_id)]
-    keepers = own[own["type"].astype(str).isin(("KeeperPickup", "Claim", "Smother", "Punch"))]
+    keepers = own[own["type"].astype(str).isin(KEEPER_ONLY_TYPES)]
     if not len(keepers):
         return ""
     return str(keepers["player"].astype(str).mode().iloc[0])
+
+
+def kept_goal(role: Any, kinds: pd.Series) -> bool:
+    """Whether a player was a goalkeeper: by his place in the line-up, or as a substitute.
+
+    The feed files every substitute as "Sub", so a deputy keeper is known by the actions
+    only a keeper takes (``kinds``: the types of his events).
+    """
+    role = str(role).strip().upper()
+    if role in {"GK", "GOALKEEPER"}:
+        return True
+    return role == "SUB" and bool(kinds.isin(KEEPER_ONLY_TYPES).any())
 
 
 def goalkeeper_shot_stopping(
