@@ -1,0 +1,20 @@
+name: Nightly slow tests
+# The slow tests build whole packages (charts, article, PDF) from the committed
+# sample match, which takes minutes. They stay out of the push/PR job so that
+# job is quick, and run here once a night so they still gate.
+on:
+  schedule:
+    - cron: '17 2 * * *'
+  workflow_dispatch:
+jobs:
+  slow:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: pip install -r requirements.lock
+      - run: python -m pytest tests -q -m slow

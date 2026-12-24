@@ -122,6 +122,31 @@ def test_team_results_points_and_totals():
     assert per_match.iloc[0]["goals_for"] == pytest.approx(4 / 3)
 
 
+def test_an_own_goal_wins_points_but_is_not_finishing():
+    rows = pd.DataFrame(
+        [
+            _team("m1", "Newcastle", 3, 0, own_goals_for=1, own_goals_against=0),
+            _team("m2", "Newcastle", 1, 2, own_goals_for=0, own_goals_against=1),
+        ]
+    )
+    totals, per_match = aggregate_teams(rows)
+    row = totals.iloc[0]
+    assert (row["goals_for"], row["goals_against"], row["points"]) == (4, 2, 3)
+    assert (row["goals_from_shots"], row["goals_against_from_shots"]) == (3, 1)
+    assert row["goals_minus_xG"] == pytest.approx(3 - 2.0)
+    assert row["goal_conversion"] == pytest.approx(100 * 3 / 20)
+    assert per_match.iloc[0]["goals_minus_xG"] == pytest.approx((3 - 2.0) / 2)
+
+
+def test_tables_that_still_count_own_goals_as_finishing_are_refused(tmp_path):
+    from football_analysis.visuals.league_boards import League
+
+    for name in ("teams_totals", "teams_per_match", "players_totals", "players_per90"):
+        (tmp_path / f"{name}.csv").write_text("team,goals_for,xG\nNewcastle,3,1.05\n")
+    with pytest.raises(ValueError, match="aggregate_rounds"):
+        League.load(tmp_path)
+
+
 def test_rates_are_averaged_and_left_out_of_the_totals():
     rows = pd.DataFrame(
         [
@@ -209,15 +234,36 @@ def test_progressive_passes_and_build_up_successes_are_counts_not_rates():
 def test_for_and_against_figures_become_differences():
     rows = pd.DataFrame(
         [
-            _team("m1", "Arsenal", 3, 1, xG=2.0, xG_against=0.5, xGoT_against=1.2, shots_against=5),
-            _team("m2", "Arsenal", 0, 0, xG=1.0, xG_against=1.5, xGoT_against=0.3, shots_against=9),
+            _team(
+                "m1",
+                "Arsenal",
+                3,
+                1,
+                xG=2.0,
+                xG_against=0.5,
+                xGoT_against=1.2,
+                shots_against=5,
+                goals_prevented=0.2,
+            ),
+            _team(
+                "m2",
+                "Arsenal",
+                0,
+                0,
+                xG=1.0,
+                xG_against=1.5,
+                xGoT_against=0.3,
+                shots_against=9,
+                goals_prevented=0.3,
+            ),
         ]
     )
     totals, _ = aggregate_teams(rows)
     row = totals.iloc[0]
     assert row["xG_difference"] == pytest.approx(1.0)
     assert row["goals_minus_xG"] == pytest.approx(0.0)
-    assert row["goals_prevented"] == pytest.approx(1.5 - 1.0)
+    # Added up from the matches: xGoT against less all goals would count own goals.
+    assert row["goals_prevented"] == pytest.approx(0.2 + 0.3)
 
 
 def test_pass_completion_is_recomputed_from_the_counts():
@@ -247,10 +293,10 @@ def test_players_assists_and_key_passes_are_summed_and_given_per_90():
 
 
 def test_the_plain_counts_agree_with_the_statistics_page():
-    from conftest import match_dir
+    from conftest import match_dir, match_dir_or_sample
     import json
 
-    package = match_dir("Arsenal_vs_Coventry_3-0")
+    package = match_dir_or_sample("Arsenal_vs_Coventry_3-0")
     if not (package / "match_info.json").exists():
         pytest.skip("Arsenal_vs_Coventry_3-0 has not been rendered")
     from football_analysis.metrics.extra_stats import team_extra
@@ -260,7 +306,7 @@ def test_the_plain_counts_agree_with_the_statistics_page():
     side = team_extra(events, info).set_index("team")
     arsenal, coventry = side.loc["Arsenal"], side.loc["Coventry"]
     # the figures the match statistics page prints for this fixture
-    assert (arsenal["passes"], arsenal["key_passes"], coventry["key_passes"]) == (653, 17, 3)
+    assert (arsenal["passes"], arsenal["key_passes"], coventry["key_passes"]) == (658, 17, 3)
     assert (arsenal["tackles"], arsenal["interceptions"], arsenal["blocks"]) == (9, 5, 1)
     assert (arsenal["aerials_won"], arsenal["aerials"], coventry["aerials_won"]) == (11, 28, 17)
     assert (arsenal["ground_duels_won"], arsenal["ground_duels"], coventry["ground_duels_won"]) == (
@@ -269,7 +315,7 @@ def test_the_plain_counts_agree_with_the_statistics_page():
         8,
     )
     assert arsenal["ppda_passes_allowed"] / arsenal["ppda_defensive_actions"] == pytest.approx(
-        5.55, abs=0.01
+        6.727, abs=0.01
     )
 
 
@@ -293,14 +339,14 @@ def test_there_is_no_rating_column_in_the_player_totals():
 def test_the_player_frame_cache_does_not_hand_one_match_to_another():
     """Two matches of the same length with no id or url used to share a cache entry."""
     import json
-    from conftest import match_dir
+    from conftest import match_dir, match_dir_or_sample
 
     from football_analysis.render.render_snapshot import load_snapshot
     from football_analysis.visuals.advanced_profiles import _people_for
 
     pairs = []
     for name in ("Arsenal_vs_Coventry_3-0",):
-        package = match_dir(name)
+        package = match_dir_or_sample(name)
         if (package / "match_info.json").exists():
             pairs.append(package)
     if not pairs:

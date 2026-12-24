@@ -138,12 +138,14 @@ def team_rows(package: Path, round_number: int, info: dict) -> pd.DataFrame:
     # who allowed the fewest chances and how well each goalkeeper did against the shots faced.
     against = {
         "xG": "xG_against",
+        "npxG": "npxG_against",
         "xGoT": "xGoT_against",
         "shots": "shots_against",
         "on_target": "on_target_against",
         "big_chances": "big_chances_against",
         "box_entries": "box_entries_against",
         "key_passes": "key_passes_against",
+        "own_goals_for": "own_goals_against",
     }
     for index in frame.index:
         other = frame.drop(index).iloc[0]
@@ -161,7 +163,7 @@ def player_rows(package: Path, info: dict) -> pd.DataFrame:
     lives outside the package folder so the package stays exactly what the renderer wrote.
     """
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    cache = CACHE_DIR / f"v4__{package.parent.parent.parent.name}__{package.name}.csv"
+    cache = CACHE_DIR / f"v6__{package.parent.parent.parent.name}__{package.name}.csv"
     events_file = package / "events.csv"
     if cache.exists() and cache.stat().st_mtime >= events_file.stat().st_mtime:
         return pd.read_csv(cache)

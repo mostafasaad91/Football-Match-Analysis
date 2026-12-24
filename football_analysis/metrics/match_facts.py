@@ -22,12 +22,16 @@ from typing import Any
 
 import pandas as pd
 
+from football_analysis.metrics.match_metrics import is_set_piece_shot, play_order
+from football_analysis.metrics.facts import load_facts
+from football_analysis.metrics import printed
+
 # Pitch thirds and the box, in the 0-100 coordinates the package stores.
 THIRD = 100.0 / 3.0
 FINAL_THIRD = 2 * THIRD
 BOX_X = 83.0
 BOX_Y = (21.1, 78.9)
-ZONE14 = ((FINAL_THIRD, 83.3), (THIRD, 2 * THIRD))
+ZONE14 = ((66.7, 83.0), (36.8, 63.2))
 
 DEFENSIVE_ACTIONS = (
     "Tackle",
@@ -37,7 +41,23 @@ DEFENSIVE_ACTIONS = (
     "Challenge",
     "BlockedPass",
 )
-PRESSING_ACTIONS = ("Tackle", "Interception", "Challenge", "Foul")
+
+
+# Names the feed gives as the legal name, mapped to the one the game uses. The
+# cover at Paris read "Luis Enrique Martínez García" against "Hansi Flick".
+MANAGER_KNOWN_AS = {
+    "Luis Enrique Martínez García": "Luis Enrique",
+    "Josep Guardiola i Sala": "Pep Guardiola",
+    "Josep Guardiola": "Pep Guardiola",
+    "Diego Pablo Simeone": "Diego Simeone",
+    "Carlo Ancelotti": "Carlo Ancelotti",
+}
+
+
+def manager_display_name(name) -> str:
+    """The name a manager is known by, from the feed's possibly legal one."""
+    text = str(name or "").strip()
+    return MANAGER_KNOWN_AS.get(text, text)
 
 
 def slugify(name: str) -> str:
@@ -85,6 +105,7 @@ class Side:
     off_target: int = 0
     blocked: int = 0
     goals: int = 0
+    own_goals_for: int = 0  # part of goals: put in by the opponent, so no chance of this side's
     big_chances: int = 0
 
     # Territory and progression
@@ -99,6 +120,7 @@ class Side:
     deep_completions: int = 0
     final_third_entries: int = 0
     box_entries: int = 0
+    box_entries_to_shot: int = 0
     box_entry_to_shot_rate: float = 0.0
     final_third_entry_efficiency: float = 0.0
     crosses: int = 0
@@ -114,6 +136,8 @@ class Side:
     ppda: float = 0.0
     regains: int = 0
     high_regains: int = 0
+    high_regain_shots: int = 0
+    high_regain_xg: float = 0.0
     counterpress_regains: int = 0
     counterpress_attempts: int = 0
     counterpress_success_rate: float = 0.0
@@ -160,6 +184,7 @@ class Side:
     def_actions_mid: int = 0
     def_actions_low: int = 0
     def_action_avg_x: float = 0.0
+    ball_won_height_m: float = 0.0
     lane_left: int = 0
     lane_centre: int = 0
     lane_right: int = 0
@@ -176,6 +201,7 @@ class Side:
     gk_parried_safe: int = 0
     gk_parried_danger: int = 0
     gk_errors_to_shot: int = 0
+    gk_whole_match: bool = True  # False when a team-mate faced some of the shots
 
     # Per half
     half: dict[str, dict[str, float]] = field(default_factory=dict)
@@ -224,6 +250,7 @@ class MatchFacts:
     chart_readings: dict[str, dict[str, Any]] = field(default_factory=dict)
     skipped_charts: list[dict[str, str]] = field(default_factory=list)
     sub_windows: pd.DataFrame | None = None
+    bench: pd.DataFrame | None = None
 
     def side(self, key: str) -> Side:
         return self.home if key == "home" else self.away
@@ -319,6 +346,7 @@ def load_match(directory: str | Path) -> MatchFacts:
     routes = _read_csv(tables / "routes.csv")
     spells = _read_csv(tables / "spells.csv")
     sub_windows = _read_csv(tables / "substitution_windows.csv")
+    bench = _read_csv(tables / "bench_contributions.csv")
 
     sides = {}
     for key in ("home", "away"):
@@ -330,7 +358,7 @@ def load_match(directory: str | Path) -> MatchFacts:
             slug=slugify(name),
             colour=str(info.get(f"{key}_color") or ("#C8102E" if key == "home" else "#1D4ED8")),
             formation=_formation(info, key),
-            manager=str((info.get("managers") or {}).get(key) or ""),
+            manager=manager_display_name((info.get("managers") or {}).get(key)),
         )
 
     for side in sides.values():
@@ -342,6 +370,7 @@ def load_match(directory: str | Path) -> MatchFacts:
         _fill_from_routes(side, routes)
         _fill_from_spells(side, spells)
         _fill_players(side, players, sequences, events)
+    _fill_from_facts_json(sides, load_facts(out), out)
 
     facts = MatchFacts(
         directory=out,
@@ -355,10 +384,119 @@ def load_match(directory: str | Path) -> MatchFacts:
         season=str(info.get("season") or ""),
         round_name=str(info.get("round_name") or ""),
         sub_windows=sub_windows if not sub_windows.empty else None,
+        bench=bench if not bench.empty else None,
     )
     _fill_timeline(facts, events, sides)
     _fill_manifest(facts, out)
     return facts
+
+
+def facts_from_frames(
+    events: pd.DataFrame,
+    xg: pd.DataFrame,
+    team_metrics: pd.DataFrame,
+    info: dict,
+) -> MatchFacts:
+    """Build in-memory MatchFacts from raw frames for headline and cover parity."""
+    sides = {}
+    for key in ("home", "away"):
+        name = str(info.get(f"{key}_name") or key.title())
+        sides[key] = Side(
+            key=key,
+            team_id=_int(info.get(f"{key}_id")),
+            name=name,
+            slug=slugify(name),
+            colour=str(info.get(f"{key}_color") or ("#C8102E" if key == "home" else "#1D4ED8")),
+            formation=_formation(info, key),
+            manager=manager_display_name((info.get("managers") or {}).get(key)),
+        )
+    for side in sides.values():
+        _fill_from_xg(side, xg)
+        _fill_from_team_metrics(side, team_metrics)
+        _fill_from_events(side, events, sides)
+    facts = MatchFacts(
+        directory=Path("."),
+        info=info,
+        home=sides["home"],
+        away=sides["away"],
+        score=str(info.get("score") or "").replace(" ", ""),
+        date=str(info.get("date") or ""),
+        venue=str(info.get("venue") or ""),
+        competition=str(info.get("competition") or ""),
+        season=str(info.get("season") or ""),
+        round_name=str(info.get("round_name") or ""),
+    )
+    _fill_timeline(facts, events, sides)
+    return facts
+
+
+# Side attribute -> id in facts.json. These are the figures with one
+# definition; when the package carries the record the article reads them from
+# it, so a sentence and the board beside it cannot disagree. Ids with no
+# attribute on Side (line_breaking_*, penalty_xg, ball_winning_actions, the
+# xT pair, per-player vaep) are not mapped.
+_FACTS_JSON_FIELDS: dict[str, tuple[str, type]] = {
+    "xg": ("xg", float),
+    "xgot": ("xgot", float),
+    "shots": ("shots", int),
+    "on_target": ("on_target", int),
+    "goals": ("goals", int),
+    "big_chances": ("big_chances", int),
+    "box_entries": ("box_entries", int),
+    "box_entries_to_shot": ("box_entries_to_shot", int),
+    "high_regains": ("high_regains", int),
+    "high_regain_shots": ("high_regains_to_shot", int),
+    "high_regain_xg": ("high_regain_xg", float),
+    "ppda": ("ppda", float),
+    "possession_share": ("possession_share", float),
+    "field_tilt": ("field_tilt", float),
+    "final_third_entries": ("final_third_entries", int),
+    "regains": ("possession_regains", int),
+    "corners": ("corners_taken", int),
+    "set_piece_shots": ("dead_ball_shots", int),
+    "set_piece_xg": ("dead_ball_xg", float),
+    "ball_won_height_m": ("ball_winning_height_m", float),
+    "progressive_passes": ("progressive_passes", int),
+}
+ARTICLE_NAME = "match_article.md"
+_FACTS_JSON_FUNNEL = (
+    "funnel_possessions",
+    "funnel_final_third",
+    "funnel_box",
+    "funnel_shot",
+    "funnel_on_target",
+)
+
+
+def _fill_from_facts_json(
+    sides: dict[str, Side], facts: dict | None, directory: Path | None = None
+) -> None:
+    """Overwrite the Side figures that facts.json records, when it exists.
+
+    A package without facts.json keeps whatever the CSV fills computed. A value
+    the record holds as null is left as computed rather than turned into zero.
+
+    These are the article's numbers, so while a build of ``directory`` is
+    recording what each artefact printed, each one read here is noted for
+    ``match_article.md`` (printed_metrics.json).
+    """
+    if not facts:
+        return
+    note = directory is not None and printed.is_active(directory)
+    for key, side in sides.items():
+        record = (facts.get("sides") or {}).get(key) or {}
+        for attribute, (metric, cast) in _FACTS_JSON_FIELDS.items():
+            value = record.get(metric)
+            if value is not None:
+                setattr(side, attribute, cast(value))
+                if note:
+                    printed.record(ARTICLE_NAME, metric, key, value)
+        funnel = [record.get(metric) for metric in _FACTS_JSON_FUNNEL]
+        if all(value is not None for value in funnel):
+            side.funnel = tuple(int(value) for value in funnel)
+            if note:
+                for metric, value in zip(_FACTS_JSON_FUNNEL, funnel):
+                    printed.record(ARTICLE_NAME, metric, key, value)
 
 
 def _fill_from_xg(side: Side, xg: pd.DataFrame) -> None:
@@ -392,17 +530,22 @@ _TEAM_METRIC_FIELDS = {
     "final_third_entries": "final_third_entries",
     "final_third_entry_efficiency": "final_third_entry_efficiency",
     "box_entries": "box_entries",
+    "box_entries_to_shot": "box_entries_to_shot",
     "box_entry_to_shot_rate": "box_entry_to_shot_rate",
     "crosses": "crosses",
     "completed_crosses": "completed_crosses",
     "sequence_xt": "sequence_xT",
-    "xt_per_possession": "xt_per_possession",
+    # The table spells it with a capital T. A lowercase key here never matched,
+    # so every article printed "0.00 per possession against 0.00".
+    "xt_per_possession": "sequence_xT_per_possession",
     "directness": "directness",
     "build_up_attempts": "build_up_attempts",
     "build_up_successes": "build_up_successes",
     "build_up_success_rate": "build_up_success_rate",
     "regains": "possession_regains",
     "high_regains": "high_regains",
+    "high_regain_shots": "high_regain_shots",
+    "high_regain_xg": "high_regain_xG",
     "counterpress_regains": "counterpress_regains",
     "counterpress_attempts": "counterpress_attempts",
     "counterpress_success_rate": "counterpress_success_rate",
@@ -424,12 +567,14 @@ _INTEGER_FIELDS = {
     "deep_completions",
     "final_third_entries",
     "box_entries",
+    "box_entries_to_shot",
     "crosses",
     "completed_crosses",
     "build_up_attempts",
     "build_up_successes",
     "regains",
     "high_regains",
+    "high_regain_shots",
     "counterpress_regains",
     "counterpress_attempts",
     "transitions",
@@ -485,11 +630,16 @@ def _fill_from_events(side: Side, events: pd.DataFrame, sides: dict[str, Side]) 
     ]
     side.forward_passes = len(forward)
 
-    side.corners = int((own["type"].astype(str) == "CornerAwarded").sum())
+    from football_analysis.metrics.match_metrics import corners_taken, defensive_height_m
+
+    side.corners = corners_taken(events, side.team_id)
     side.fouls = int(
         ((own["type"].astype(str) == "Foul") & (own["outcome"].astype(str) == "Unsuccessful")).sum()
     )
-    side.cards = int((own["type"].astype(str) == "Card").sum())
+    # A card with no player went to the bench or the coach; the timeline skips
+    # those rows, so the count must too.
+    booked = own["player"].notna() & own["player"].astype(str).str.strip().ne("")
+    side.cards = int(((own["type"].astype(str) == "Card") & booked).sum())
     aerials = own[own["type"].astype(str) == "Aerial"]
     side.aerials = len(aerials)
     side.aerials_won = int((aerials["outcome"].astype(str) == "Successful").sum())
@@ -509,20 +659,25 @@ def _fill_from_events(side: Side, events: pd.DataFrame, sides: dict[str, Side]) 
     side.def_actions_high = int((dx >= FINAL_THIRD).sum())
     side.def_actions_mid = int(((dx >= THIRD) & (dx < FINAL_THIRD)).sum())
     side.def_actions_low = int((dx < THIRD).sum())
+    # The 0-100 mean is kept for classifying a press; it is never printed as metres.
     side.def_action_avg_x = float(dx.mean()) if len(dx.dropna()) else 0.0
+    side.ball_won_height_m = defensive_height_m(events, side.team_id)
 
-    # PPDA: the opponent's passes in their own 60%, per pressing action of ours
-    # in the same area of the pitch.
-    opponent_passes = (
-        opponent[_truthy(opponent["is_pass"])]
-        if "is_pass" in opponent.columns
-        else opponent.iloc[0:0]
+    # PPDA from the one definition the boards and posters use. This kept its
+    # own -- a different list of pressing actions -- and the article printed
+    # 14.29 and 12.04 for Bayern and Arsenal in the same piece that quoted the
+    # statistics page's 10.4 and 7.7.
+    from football_analysis.reports.match_report import calculate_ppda
+
+    opponent_id = opponent["team_id"].dropna().iloc[0] if len(opponent) else None
+    own_id = own["team_id"].dropna().iloc[0] if len(own) else None
+    both = pd.concat([own, opponent])
+    ppda = (
+        calculate_ppda(both, own_id, opponent_id).get("ppda")
+        if own_id is not None and opponent_id is not None
+        else None
     )
-    deep = pd.to_numeric(opponent_passes.get("x"), errors="coerce") <= 60
-    pressing = own[own["type"].astype(str).isin(PRESSING_ACTIONS)]
-    high = pd.to_numeric(pressing.get("x"), errors="coerce") >= 40
-    actions = int(high.sum())
-    side.ppda = float(int(deep.sum()) / actions) if actions else 0.0
+    side.ppda = float(ppda) if ppda else 0.0
 
     crosses = own[_truthy(own["is_cross"])] if "is_cross" in own.columns else own.iloc[0:0]
     if len(crosses) and not side.crosses:
@@ -539,10 +694,8 @@ def _fill_from_events(side: Side, events: pd.DataFrame, sides: dict[str, Side]) 
     side.lane_right = int((end_y < THIRD).sum())
 
     shots = own[_truthy(own["is_shot"])] if "is_shot" in own.columns else own.iloc[0:0]
-    qualifiers = shots.get("qualifier_names", pd.Series(dtype=str)).astype(str)
-    set_piece = shots[
-        qualifiers.str.contains("SetPiece|Corner|FreeKick|ThrowIn", case=False, na=False)
-    ]
+    # Corners and free kicks; a penalty is its own claim and is left out.
+    set_piece = shots[[is_set_piece_shot(events, idx) for idx in shots.index]]
     side.set_piece_shots = len(set_piece)
     side.set_piece_xg = float(pd.to_numeric(set_piece.get("xG"), errors="coerce").sum() or 0.0)
 
@@ -551,7 +704,9 @@ def _fill_from_events(side: Side, events: pd.DataFrame, sides: dict[str, Side]) 
         counts = saves["player"].astype(str).value_counts()
         keeper = _keeper_name(side, events)
         side.gk_saves = int(counts.get(keeper, 0)) if keeper else int(counts.iloc[0])
-        side.outfield_blocks = int(len(saves) - side.gk_saves)
+        # The feed marks them; the rest would count a second keeper's saves as blocks.
+        marks = saves.get("qualifier_names", pd.Series("", index=saves.index)).astype(str)
+        side.outfield_blocks = int(marks.str.contains("OutfielderBlock").sum())
 
     from football_analysis.metrics.match_metrics import goalkeeper_shot_stopping
 
@@ -565,6 +720,7 @@ def _fill_from_events(side: Side, events: pd.DataFrame, sides: dict[str, Side]) 
     side.gk_parried_safe = int(stopping["parried_safe"])
     side.gk_parried_danger = int(stopping["parried_danger"])
     side.gk_errors_to_shot = int(stopping["errors_to_shot"])
+    side.gk_whole_match = bool(stopping["whole_match"])
 
     for label, code in (("first", "1h"), ("second", "2h")):
         half = (
@@ -573,7 +729,15 @@ def _fill_from_events(side: Side, events: pd.DataFrame, sides: dict[str, Side]) 
             else own.iloc[0:0]
         )
         half_passes = half[_truthy(half["is_pass"])] if len(half) else half
-        half_shots = half[_truthy(half["is_shot"])] if len(half) else half
+        # Shots as the match total (xg.csv) counts them: no own goals, no
+        # shootout kicks, or the halves add up to more than the total.
+        half_shots = half
+        if len(half):
+            shot = _truthy(half["is_shot"])
+            for column in ("is_own_goal", "is_penalty_shootout"):
+                if column in half.columns:
+                    shot &= ~_truthy(half[column])
+            half_shots = half[shot]
         side.half[label] = {
             "passes": float(len(half_passes)),
             "completed": float((half_passes["outcome"].astype(str) == "Successful").sum())
@@ -591,17 +755,17 @@ def _fill_from_events(side: Side, events: pd.DataFrame, sides: dict[str, Side]) 
 
 
 def _box_entries(frame: pd.DataFrame) -> int:
-    """Successful actions that finish inside the box having started outside."""
+    """Box entries as the box-entries board and the match total count them.
+
+    This used to be its own rule (any successful action, set pieces included),
+    so the two halves added up to more than the match figure: 11 + 2 beside
+    a board reading 12.
+    """
     if frame.empty or "end_x" not in frame.columns:
         return 0
-    end_x = pd.to_numeric(frame["end_x"], errors="coerce")
-    end_y = pd.to_numeric(frame["end_y"], errors="coerce")
-    x = pd.to_numeric(frame["x"], errors="coerce")
-    y = pd.to_numeric(frame["y"], errors="coerce")
-    inside = (end_x >= BOX_X) & (end_y >= BOX_Y[0]) & (end_y <= BOX_Y[1])
-    outside = (x < BOX_X) | (y < BOX_Y[0]) | (y > BOX_Y[1])
-    ok = frame["outcome"].astype(str) == "Successful"
-    return int((inside & outside & ok).sum())
+    from football_analysis.metrics.match_metrics import box_entry_mask
+
+    return int(box_entry_mask(frame).sum())
 
 
 def _keeper_name(side: Side, events: pd.DataFrame) -> str:
@@ -680,6 +844,33 @@ def _fill_from_spells(side: Side, frame: pd.DataFrame) -> None:
         )
 
 
+def _receptions_by_player(events: pd.DataFrame, team_id: int) -> dict[str, int]:
+    """Completed passes each player received: the next event, if it is a teammate's.
+
+    Touches are not receptions. A goalkeeper takes every back-pass, goal kick
+    and catch, so ranking "targets" by touches named the keeper as the side's
+    most-found player and the article drew a tactical conclusion from it.
+    """
+    needed = {"team_id", "player", "is_pass", "outcome", "minute"}
+    if events.empty or not needed.issubset(events.columns):
+        return {}
+    ordered = play_order(events).reset_index(drop=True)
+    team = ordered["team_id"].apply(_int)
+    successful = ordered["outcome"].astype(str).str.lower().eq("successful")
+    is_pass = _truthy(ordered["is_pass"])
+    next_team = team.shift(-1)
+    next_player = ordered["player"].shift(-1)
+    received = (
+        is_pass
+        & successful
+        & team.eq(team_id)
+        & next_team.eq(team_id)
+        & next_player.notna()
+        & next_player.ne(ordered["player"])
+    )
+    return next_player[received].astype(str).value_counts().to_dict()
+
+
 def _fill_players(
     side: Side, players: pd.DataFrame, sequences: pd.DataFrame, events: pd.DataFrame
 ) -> None:
@@ -703,6 +894,7 @@ def _fill_players(
             & events["team_id"].apply(lambda v: _int(v) == side.team_id)
         ]
         key_passes = marked["player"].astype(str).value_counts().to_dict()
+    received = _receptions_by_player(events, side.team_id)
 
     records = []
     for _, row in own.iterrows():
@@ -713,6 +905,7 @@ def _fill_players(
             "role": str(row.get("role") or ""),
             "minutes": _num(row.get("minutes")),
             "touches": _int(row.get("touches")),
+            "receptions": _int(received.get(name, 0)),
             "passes": _int(row.get("passes")),
             "completed_passes": _int(row.get("completed_passes")),
             "pass_pct": _num(row.get("pass_pct")),
@@ -781,6 +974,12 @@ def next_best(side: Side, count: int = 3) -> dict | None:
 # ----------------------------------------------------------------------
 # Timeline and manifest
 # ----------------------------------------------------------------------
+def _is_sending_off(qualifiers: Any) -> bool:
+    """A straight red or a second yellow; the feed never tags the latter Red."""
+    text = str(qualifiers or "")
+    return "SecondYellow" in text or bool(re.search(r"['\"]Red['\"]", text))
+
+
 def _fill_timeline(facts: MatchFacts, events: pd.DataFrame, sides: dict[str, Side]) -> None:
     if events.empty:
         return
@@ -790,8 +989,24 @@ def _fill_timeline(facts: MatchFacts, events: pd.DataFrame, sides: dict[str, Sid
         return by_id.get(_int(row.get("team_id")))
 
     shots = events[_truthy(events["is_shot"])] if "is_shot" in events.columns else events.iloc[0:0]
-    for _, row in shots.sort_values("minute").iterrows():
+    for _, row in play_order(shots).iterrows():
         side = side_of(row)
+        # The feed logs an own goal against the scorer's own side. It counts for
+        # the other one, and it is a goal without being anybody's shot.
+        if str(row.get("is_own_goal")).lower() == "true":
+            credited = next((s for s in sides.values() if side and s is not side), None)
+            if credited is not None:
+                credited.own_goals_for += 1
+            facts.goals.append(
+                {
+                    "minute": _int(row.get("minute")),
+                    "player": str(row.get("player")),
+                    "team": credited.name if credited else "",
+                    "side": credited.key if credited else "",
+                    "own_goal": True,
+                }
+            )
+            continue
         qualifiers = str(row.get("qualifier_names") or "")
         facts.shots.append(
             {
@@ -804,7 +1019,7 @@ def _fill_timeline(facts: MatchFacts, events: pd.DataFrame, sides: dict[str, Sid
                 "big_chance": str(row.get("big_chance")).lower() == "true",
                 "header": str(row.get("is_header")).lower() == "true",
                 "penalty": str(row.get("is_penalty")).lower() == "true",
-                "set_piece": bool(re.search(r"SetPiece|Corner|FreeKick", qualifiers, re.I)),
+                "set_piece": is_set_piece_shot(events, row.name, include_penalties=True),
                 # NaN is truthy, so `row.get("body_part") or ""` never fired on a
                 # missing value and str(nan) reached the page: "0.00 expected
                 # goals, nan".
@@ -815,19 +1030,25 @@ def _fill_timeline(facts: MatchFacts, events: pd.DataFrame, sides: dict[str, Sid
             facts.goals.append(facts.shots[-1])
 
     cards = events[events["type"].astype(str) == "Card"]
-    for _, row in cards.sort_values("minute").iterrows():
+    for _, row in play_order(cards).iterrows():
         side = side_of(row)
+        # A card with no player is one shown to the bench or the coach: it does
+        # not leave a side a man down, and it printed as "nan was sent off".
+        if pd.isna(row.get("player")) or not str(row.get("player")).strip():
+            continue
         facts.cards.append(
             {
                 "minute": _int(row.get("minute")),
                 "player": str(row.get("player")),
                 "team": side.name if side else "",
-                "colour": "Red" if "Red" in str(row.get("qualifier_names")) else "Yellow",
+                "side": side.key if side else "",
+                "colour": "Red" if _is_sending_off(row.get("qualifier_names")) else "Yellow",
+                "second_yellow": "SecondYellow" in str(row.get("qualifier_names")),
             }
         )
 
     subs = events[events["type"].astype(str).str.startswith("Substitution")]
-    for _, row in subs.sort_values("minute").iterrows():
+    for _, row in play_order(subs).iterrows():
         side = side_of(row)
         facts.substitutions.append(
             {

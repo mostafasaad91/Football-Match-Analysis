@@ -273,8 +273,11 @@ def transition_reading(context):
 
 def finishing_reading(context):
     """Whether the score reflected the chances, and which way the gap ran."""
+    from football_analysis.prose.match_editorial import scored_from_chances
+
     home, away = context["home"], context["away"]
-    goals_home, goals_away = _pair(context, "goals")
+    # An own goal is on the scoreboard and in nobody's expected goals.
+    goals_home, goals_away = scored_from_chances(context)
     xg_home, xg_away = _pair(context, "xG")
     per_shot_home, per_shot_away = _pair(context, "xG_per_shot")
     shots_home, shots_away = _pair(context, "shots")
@@ -626,7 +629,7 @@ def player_line(row, team_name, printed=None):
     elif attacking >= max(defending, carrying, keeping) and (xa >= 0.15 or xg >= 0.15):
         if xa > xg:
             parts.append(
-                f"{name} was the supply line rather than the finish: {xa:.2f} inferred xA "
+                f"{name} was the supply line rather than the finish: {xa:.2f} xA "
                 f"against {xg:.2f} of his own."
             )
         else:
@@ -1454,10 +1457,12 @@ def _signed(value):
 
 def _goalkeeper(context, side, team):
     if not team:
-        hp = _one(context, "home", "gk_prevented")
-        ap = _one(context, "away", "gk_prevented")
-        home_keeper = _keeper_label(context, "home")
-        away_keeper = _keeper_label(context, "away")
+        # The two ends over the whole match, so a side that changed its keeper is named.
+        whole = {s: context.get(f"{s}_gk_whole_match", True) for s in ("home", "away")}
+        hp, ap = (_one(context, s, "gk_prevented" if whole[s] else "goal_prevented") for s in whole)
+        home_keeper, away_keeper = (
+            _keeper_label(context, s) if whole[s] else f"{context[s]}'s goalkeepers" for s in whole
+        )
         if abs(hp - ap) < _KEEPER_MARGIN:
             return (
                 f"Neither goalkeeper separates himself. Against post-shot expected "
@@ -1477,8 +1482,9 @@ def _goalkeeper(context, side, team):
     conceded = int(_one(context, side, "gk_conceded"))
     prevented = _one(context, side, "gk_prevented")
     scored = "did not score" if conceded == 0 else f"scored {conceded}"
+    while_on = "" if context.get(f"{side}_gk_whole_match", True) else f"while {keeper} was on, "
     line = (
-        f"Penalties aside, {opponent} put {psxg:.2f} of post-shot expected goals on "
+        f"Penalties aside, {while_on}{opponent} put {psxg:.2f} of post-shot expected goals on "
         f"{team}'s goal and {scored}. "
     )
     if prevented >= _KEEPER_MARGIN:
@@ -1494,9 +1500,10 @@ def _goalkeeper(context, side, team):
             f"goal frame shows which attempts made it."
         )
     else:
+        work = "his goalkeeping" if while_on else "the goalkeeping"
         line += (
-            "Goals and the value of the strikes matched closely enough that the "
-            f"goalkeeping neither won nor lost {team} anything."
+            f"Goals and the value of the strikes matched closely enough that {work} "
+            f"neither won nor lost {team} anything."
         )
     danger = int(_one(context, side, "gk_parried_danger"))
     if danger >= 2:
@@ -1794,7 +1801,9 @@ def _goal_origins(context, side, team):
     from football_analysis.pipeline.match_clock import event_label
 
     named = "; ".join(
-        f"{row['team']} through {row.get('player') or 'an unnamed scorer'} at {event_label(row)}"
+        f"{away if row['team'] == home else home} through an own goal at {event_label(row)}"
+        if row.get("own_goal")
+        else f"{row['team']} through {row.get('player') or 'an unnamed scorer'} at {event_label(row)}"
         for row in rows
     )
     return (

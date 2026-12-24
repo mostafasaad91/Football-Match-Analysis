@@ -3,7 +3,7 @@
 
 # Core data processing
 numpy>=1.24.0
-pandas>=2.0.0
+pandas>=2.0.0,<4
 
 # Visualization
 matplotlib>=3.8.0
@@ -29,6 +29,10 @@ rich>=13.0.0
 
 # Scientific / Statistical
 scipy>=1.11.0
+# VAEP: the committed model is a scikit-learn classifier loaded with joblib.
+# Unpickling depends on the scikit-learn version it was fitted with.
+scikit-learn==1.8.0
+joblib>=1.3
 
 # PDF authoring (tactical report pages and commentary)
 reportlab>=4.0.0

@@ -166,6 +166,39 @@ def _goals(info: dict) -> tuple[int | None, int | None]:
         return None, None
 
 
+_XG_TEAM_COLUMNS = ("xG", "xGoT", "xT", "shots", "on_target", "big_chances")
+
+
+def _with_team_xg(
+    team_metrics: pd.DataFrame | None, xg: pd.DataFrame | None
+) -> pd.DataFrame | None:
+    """Attach per-team xG, xGoT, xT, shots, on_target and big_chances onto team_metrics."""
+    if (
+        team_metrics is None
+        or team_metrics.empty
+        or xg is None
+        or xg.empty
+        or "team" not in xg.columns
+    ):
+        return team_metrics
+    xg_rows = {
+        str(r.get("team") or "").strip().lower(): r
+        for r in xg.to_dict("records")
+        if str(r.get("team") or "").strip()
+    }
+    if not xg_rows:
+        return team_metrics
+    merged = team_metrics.copy()
+    for col in _XG_TEAM_COLUMNS:
+        if col in merged.columns:
+            continue
+        merged[col] = [
+            xg_rows.get(str(t or "").strip().lower(), {}).get(col)
+            for t in merged.get("team", pd.Series("", index=merged.index))
+        ]
+    return merged
+
+
 def save_match(
     info: dict,
     team_metrics: pd.DataFrame,
@@ -173,11 +206,23 @@ def save_match(
     *,
     url: str | None = None,
     db_path: Path | str | None = None,
+    xg: pd.DataFrame | None = None,
+    events: pd.DataFrame | None = None,
+    players: pd.DataFrame | None = None,
 ) -> str:
     """Append one match to the history, replacing it if it is already stored.
 
     Returns the match id it was stored under.
     """
+    from football_analysis.metrics.store_enrichment import (
+        enrich_player_store_frame,
+        enrich_team_store_frame,
+    )
+
+    team_metrics = _with_team_xg(team_metrics, xg)
+    if events is not None and not events.empty:
+        team_metrics = enrich_team_store_frame(team_metrics, events, info, xg=xg)
+        player_metrics = enrich_player_store_frame(player_metrics, events, players, info)
     match_id = match_identity(info, url)
     home = str(info.get("home_name") or "Home")
     away = str(info.get("away_name") or "Away")
@@ -190,11 +235,19 @@ def save_match(
                                  home_team, away_team, home_goals, away_goals, score, url, stored_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(match_id) DO UPDATE SET
-                played_on=excluded.played_on, competition=excluded.competition,
-                season=excluded.season, round_name=excluded.round_name,
+                played_on=excluded.played_on,
+                competition=COALESCE(NULLIF(excluded.competition, ''), matches.competition),
+                season=COALESCE(NULLIF(excluded.season, ''), matches.season),
+                round_name=COALESCE(NULLIF(excluded.round_name, ''), matches.round_name),
                 home_team=excluded.home_team, away_team=excluded.away_team,
                 home_goals=excluded.home_goals, away_goals=excluded.away_goals,
-                score=excluded.score, url=excluded.url, stored_at=excluded.stored_at
+                score=excluded.score,
+                url=CASE
+                    WHEN excluded.url IS NOT NULL AND length(excluded.url) > coalesce(length(matches.url), 0)
+                    THEN excluded.url
+                    ELSE COALESCE(matches.url, excluded.url)
+                END,
+                stored_at=excluded.stored_at
             """,
             (
                 match_id,

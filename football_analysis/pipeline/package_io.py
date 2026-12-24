@@ -13,15 +13,6 @@ from datetime import datetime, timezone
 from football_analysis.metrics.metric_registry import METRIC_VERSION, definitions
 
 
-def _copy_unlocked(src, dst):
-    try:
-        shutil.copy2(src, dst)
-    except PermissionError:
-        # A viewer may hold one stale publication file; the newly generated
-        # staging tree remains valid and the next run can replace it.
-        pass
-
-
 def xg_model_version(events) -> str | None:
     """Which model produced a package's xG, read off the shots themselves.
 
@@ -80,7 +71,10 @@ def write_manifest(out, info):
         "outputs": sorted(
             str(p.relative_to(out)).replace("\\", "/")
             for p in out.rglob("*")
-            if p.is_file() and p.suffix in [".png", ".pdf", ".docx", ".md", ".csv"]
+            if p.is_file()
+            and p.suffix in [".png", ".pdf", ".docx", ".md", ".csv"]
+            # A light render works in a dot-folder here that is gone afterwards.
+            and not any(part.startswith(".") for part in p.relative_to(out).parts)
         ),
     }
     (out / "package_manifest.json").write_text(
@@ -118,6 +112,10 @@ def transactional_package(function):
             bound.arguments["events"].to_csv(
                 stage / "events.csv", index=False, encoding="utf-8-sig"
             )
+            # The renderer compares the new events with the last build's.
+            last = original / "events_fingerprint.json"
+            if last.exists():
+                shutil.copy2(last, stage)
             result = function(*bound.args, **bound.kwargs)
             # The article and the report are no longer produced -- see the note
             # above build_pdf in visual_redesign_full -- so their absence is
@@ -147,7 +145,26 @@ def transactional_package(function):
                         backup_error = error
                         time.sleep(0.5 * (attempt + 1))
             if backup_error is not None:
-                shutil.copytree(stage, original, dirs_exist_ok=True, copy_function=_copy_unlocked)
+                try:
+                    shutil.copytree(stage, original, dirs_exist_ok=True)
+                except shutil.Error as error:
+                    # Every other file was copied; these are still the old ones,
+                    # so the package mixes two builds until it is published again.
+                    held = ", ".join(sorted(str(Path(item[1]).name) for item in error.args[0]))
+                    raise RuntimeError(
+                        f"Published in part: {held} could not be replaced (open in another "
+                        f"program?). Close it and build again; the new files are in {stage}"
+                    ) from error
+                # The folder was not replaced, so files the new build did not write stay.
+                left = sorted(
+                    p.relative_to(original).as_posix()
+                    for p in original.rglob("*")
+                    if p.is_file() and not (stage / p.relative_to(original)).exists()
+                )
+                if left:
+                    print(
+                        f"  ! {original.name} was locked; left from the last build: {', '.join(left)}"
+                    )
                 shutil.rmtree(stage, ignore_errors=True)
                 backup = None
                 published_in_place = True

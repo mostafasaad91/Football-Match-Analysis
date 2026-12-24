@@ -82,8 +82,25 @@ _register_fonts()
 
 
 # ── Palette ─────────────────────────────────────────────────────────────
+# Three page themes, chosen once per process by MATCH_ANALYSIS_THEME:
+#   "dark"  (default) — "Midnight": a navy-to-wine page gradient, near black
+#   "black"           — the original AMOLED pure-black identity
+#   "light"           — the print identity on paper white
+# "dark" and "black" share every data colour; only the page chrome differs.
 _THEME = os.environ.get("MATCH_ANALYSIS_THEME", "dark").strip().lower()
 IS_LIGHT_THEME = _THEME == "light"
+IS_BLACK_THEME = _THEME in {"black", "amoled"}
+# "glow": a candidate dark identity — deep navy page lit by a teal glow in the
+# top-left corner and a magenta glow in the top-right. Otherwise Midnight.
+IS_GLOW_THEME = _THEME == "glow"
+# The page runs under the whole board (panels veiled, not filled) on every
+# dark identity except the original pure black.
+CONTINUOUS_PAGE = not IS_LIGHT_THEME and not IS_BLACK_THEME
+THEME_NAME = (
+    "light"
+    if IS_LIGHT_THEME
+    else ("black" if IS_BLACK_THEME else ("glow" if IS_GLOW_THEME else "midnight"))
+)
 
 # Team colour mode.
 #   "kit"   (default) — each side is drawn in its real home-kit colour, taken
@@ -115,6 +132,42 @@ if IS_LIGHT_THEME:
     TEXT_DIM = "#666666"
     TEXT_FAD = "#999999"
     TEXT_FAINT = "#BBBBBB"
+elif IS_GLOW_THEME:
+    # "Glow" identity (candidate): a deep navy page, lifted panels, cool greys.
+    BG_DARK = "#000000"
+    BG_MID = "#05060D"
+    BG_PANEL = "#05060D"
+    BG_HEADER = "#080912"
+    BG_PITCH = "#000000"  # page-coloured: the glow shows through the pitch
+    GRID_COL = "#1C2033"
+    GRID_SOFT = "#11141F"
+
+    TEXT_BR = "#FFFFFF"
+    TEXT_MAIN = "#FFFFFF"
+    TEXT_DIM = "#B4BACB"
+    TEXT_FAD = "#6A7088"
+    TEXT_FAINT = "#2E3348"
+elif not IS_BLACK_THEME:
+    # "Midnight" identity — the default dark page. Near black, but the page is
+    # a diagonal gradient from deep navy (top left) to deep wine (bottom
+    # right), painted by _install_page_gradient() below, and it runs under the
+    # whole board: panels, the header card and the pitch are veiled rather
+    # than filled, so the gradient is one surface from edge to edge (approved
+    # November 2026). Panels are near-black so the veil reads as a faint
+    # tint; hairlines and greys are cool so the white type stands out.
+    BG_DARK = "#030616"  # page base colour (gradient start)
+    BG_MID = "#05060D"
+    BG_PANEL = "#05060D"
+    BG_HEADER = "#080912"
+    BG_PITCH = "#030616"  # page-coloured: the gradient shows through the pitch
+    GRID_COL = "#1C2033"
+    GRID_SOFT = "#11141F"
+
+    TEXT_BR = "#FFFFFF"
+    TEXT_MAIN = "#FFFFFF"
+    TEXT_DIM = "#B4BACB"
+    TEXT_FAD = "#6A7088"
+    TEXT_FAINT = "#2E3348"
 else:
     # "Pure Black" identity — matches the reference HTML dashboards exactly.
     BG_DARK = "#000000"  # true black page background
@@ -148,7 +201,7 @@ else:
     C_HOME = "#2F5BFF"
     C_AWAY = "#FFD400"
     C_GOLD = "#FFC23C"
-    C_MAGENTA = "#E879F9"
+    C_MAGENTA = "#F03CFF" if IS_GLOW_THEME else "#E879F9"
     C_ACCENT = "#38BDF8"
     C_LIME = "#22C55E"
     # Pitch markings are drawn in white on the pure-black page, the way a real
@@ -156,7 +209,40 @@ else:
     # made every map look washed out; white lines at a controlled alpha give
     # the outline without competing with the data layer on top of it.
     PITCH_LINE = "#FFFFFF"
-    DASHED_LINE = "#3A3A3A"
+    DASHED_LINE = "#3A3A3A" if IS_BLACK_THEME else "#2C3150"
+
+# Page gradient: (start, end) along the top-left to bottom-right diagonal, or
+# None for a flat page. Only the Midnight theme has one.
+PAGE_GRADIENT: tuple[str, str] | None = (
+    None
+    if (IS_LIGHT_THEME or IS_BLACK_THEME)
+    else (("#000000", "#000000") if IS_GLOW_THEME else ("#030616", "#14060F"))
+)
+# Soft radial glows laid over the page gradient: (colour, centre x, centre y,
+# radius, strength), in page fractions with y measured from the top. Kept in
+# the corners and the top band, so the pitch and the data sit on dark ground.
+PAGE_GLOWS: tuple[tuple[str, float, float, float, float], ...] = (
+    (
+        ("#00D1BC", 0.0, 0.0, 0.55, 0.42),
+        ("#D21CF0", 1.0, 0.0, 0.52, 0.38),
+        ("#4B2BD6", 0.5, 1.18, 0.45, 0.10),
+    )
+    if IS_GLOW_THEME
+    else ()
+)
+# Prototype hook: MATCH_ANALYSIS_GLOWS="#left,#right" recolours the two corner
+# glows, so candidate palettes can be compared without editing this file.
+if IS_GLOW_THEME and os.environ.get("MATCH_ANALYSIS_GLOW_BASE"):
+    # Prototype hook: MATCH_ANALYSIS_GLOW_BASE="#top,#bottom" sets the page
+    # colour under the glows.
+    _top, _bottom = (c.strip() for c in os.environ["MATCH_ANALYSIS_GLOW_BASE"].split(",")[:2])
+    PAGE_GRADIENT = (_top, _bottom)
+    BG_DARK = BG_PITCH = _top
+if IS_GLOW_THEME and os.environ.get("MATCH_ANALYSIS_GLOWS", "").strip().lower() == "none":
+    PAGE_GLOWS = ()
+elif IS_GLOW_THEME and os.environ.get("MATCH_ANALYSIS_GLOWS"):
+    _left, _right = (c.strip() for c in os.environ["MATCH_ANALYSIS_GLOWS"].split(",")[:2])
+    PAGE_GLOWS = ((_left,) + PAGE_GLOWS[0][1:], (_right,) + PAGE_GLOWS[1][1:]) + PAGE_GLOWS[2:]
 
 # Alpha applied to pitch markings so white lines frame the pitch without
 # out-shouting the marks plotted on them.
@@ -166,8 +252,11 @@ PITCH_LINE_WIDTH = 1.25
 # ── Shot-outcome palette ────────────────────────────────────────────────
 # Outcome, not team, is what a shot map encodes: one fixed colour per result
 # so the reader learns the key once and it holds for every match and player.
-SHOT_GOAL = "#D62728"  # red
-SHOT_SAVED = "#2077B4"  # steel blue
+# Goal and save keep clear of the two colours most kits are built on. Red and
+# steel blue were both a side's colour at PSG 4-2 Barcelona, so a PSG save on
+# Barcelona's map read as PSG and every goal star looked like Barcelona's.
+SHOT_GOAL = "#C98A00" if IS_LIGHT_THEME else "#FFC23C"  # gold
+SHOT_SAVED = "#1A9E8F" if IS_LIGHT_THEME else "#2BB5A3"  # teal
 SHOT_MISS = "#F0A05A"  # sand orange
 SHOT_BLOCKED = "#B4B4B4"  # neutral grey
 SHOT_POST = "#8B5FBF"  # violet
@@ -339,6 +428,356 @@ def apply_amoled_defaults() -> None:
 
 
 apply_amoled_defaults()
+
+
+def _install_page_gradient() -> None:
+    """Paint PAGE_GRADIENT behind every figure this process saves.
+
+    Every renderer calls ``Figure.savefig`` (directly or through pyplot), so
+    the gradient is added there rather than in a hundred figure constructors:
+    an axes filling the figure at the bottom of the z-order. Anything filled
+    in the flat page colour -- the pitch surface, page-coloured axes -- is
+    made see-through first, so the gradient also runs under the pitch.
+    Panels keep their own opaque colour and sit on top of it.
+    """
+    if PAGE_GRADIENT is None:
+        return
+    import numpy as _np
+    import matplotlib.figure as _mfig
+    from matplotlib.colors import LinearSegmentedColormap, to_rgba
+    from matplotlib.patches import Patch
+
+    if getattr(_mfig.Figure.savefig, "_page_gradient", False):
+        return  # already installed (module reloaded)
+    cmap = LinearSegmentedColormap.from_list("page_gradient", list(PAGE_GRADIENT))
+    ramp = _np.add.outer(_np.linspace(0, 1, 256), _np.linspace(0, 1, 256)) / 2
+    page_rgb = to_rgba(BG_DARK)[:3]
+    clear = (0, 0, 0, 0)
+
+    def page_image(rect):
+        """The page as an RGB array: the diagonal ramp, then any glows.
+
+        Glows are placed in figure fractions, so a tight box that reaches
+        past the figure still lines them up with the figure's corners.
+        """
+        image = cmap(ramp)[..., :3]
+        if not PAGE_GLOWS:
+            return image
+        x0, y0, w, h = rect
+        xs = x0 + _np.linspace(0, 1, 256) * w
+        ys = 1 - (y0 + _np.linspace(1, 0, 256) * h)  # 0 at the top
+        gx, gy = _np.meshgrid(xs, ys)
+        for colour, cx, cy, radius, strength in PAGE_GLOWS:
+            rgb = _np.array(to_rgba(colour)[:3])
+            d = _np.sqrt((gx - cx) ** 2 + (gy - cy) ** 2) / radius
+            weight = strength * _np.clip(1 - d, 0, 1) ** 2
+            image = image + (rgb - image) * weight[..., None]
+        return _np.clip(image, 0, 1)
+
+    def is_page(face) -> bool:
+        return (
+            face is not None
+            and len(face) == 4
+            and face[3] > 0
+            and all(abs(a - b) < 0.004 for a, b in zip(face[:3], page_rgb))
+        )
+
+    def clear_page_fills(fig) -> None:
+        for ax in fig.axes:
+            if getattr(ax, "_is_page_gradient", False):
+                continue
+            if is_page(to_rgba(ax.get_facecolor())):
+                ax.set_facecolor(clear)
+            for artist in ax.patches:
+                if isinstance(artist, Patch) and is_page(artist.get_facecolor()):
+                    artist.set_facecolor(clear)
+        for artist in fig.patches:
+            if isinstance(artist, Patch) and is_page(artist.get_facecolor()):
+                artist.set_facecolor(clear)
+        if CONTINUOUS_PAGE:
+            veil_dark_surfaces(fig)
+
+    def veil_dark_surfaces(fig) -> None:
+        """Let the page show through every large dark surface.
+
+        Panels, the header card, pitch backgrounds and cards were opaque, so
+        the page read as one colour outside them and another inside. In the
+        glow identity the gradient runs under everything: large near-black
+        fills keep their hue but drop to a light veil, enough to separate a
+        panel from the page without covering the light behind it. Data marks
+        are left alone: only fills covering at least 1.5% of the figure and
+        darker than 12% luminance are touched.
+        """
+        try:
+            renderer = fig.canvas.get_renderer()
+            fig_area = fig.bbox.width * fig.bbox.height
+        except Exception:
+            return
+
+        def dark(face) -> bool:
+            if face is None or len(face) != 4 or face[3] == 0:
+                return False
+            r, g, b = face[:3]
+            return 0.2126 * r + 0.7152 * g + 0.0722 * b <= 0.12
+
+        def veil(face):
+            return (face[0], face[1], face[2], min(face[3], 0.12))
+
+        for ax in fig.axes:
+            if getattr(ax, "_is_page_gradient", False):
+                continue
+            face = to_rgba(ax.get_facecolor())
+            if dark(face):
+                ax.set_facecolor(veil(face))
+            for artist in list(ax.patches):
+                face = artist.get_facecolor() if isinstance(artist, Patch) else None
+                if not dark(face):
+                    continue
+                try:
+                    box = artist.get_window_extent(renderer)
+                    if box.width * box.height >= 0.015 * fig_area:
+                        artist.set_facecolor(veil(face))
+                except Exception:
+                    continue
+        # fig.add_artist() puts patches in fig.artists, not fig.patches: the
+        # header strip is one of them.
+        for artist in list(fig.patches) + list(fig.artists):
+            face = artist.get_facecolor() if isinstance(artist, Patch) else None
+            if not dark(face):
+                continue
+            try:
+                box = artist.get_window_extent(renderer)
+                if box.width * box.height >= 0.015 * fig_area:
+                    artist.set_facecolor(veil(face))
+            except Exception:
+                continue
+
+    original = _mfig.Figure.savefig
+
+    def savefig(self, *args, **kwargs):
+        if getattr(self, "_plain_page", False):
+            return original(self, *args, **kwargs)
+        clear_page_fills(self)
+        if not getattr(self, "_has_page_gradient", False):
+            rect = (0, 0, 1, 1)
+            # With bbox_inches="tight" the saved image is the tight box plus
+            # padding, and that can reach past the figure (notes printed
+            # below it). The gradient then stopped at the figure edge and the
+            # margin came out flat near-black. Cover the box that will be saved.
+            if kwargs.get("bbox_inches") == "tight":
+                try:
+                    from matplotlib.transforms import Bbox
+
+                    bb = self.get_tightbbox(self.canvas.get_renderer())
+                    pad = float(kwargs.get("pad_inches", 0.1) or 0.0)
+                    # Fix the saved box now. Left as "tight", matplotlib
+                    # measured the gradient axes too and padded past it, so
+                    # every board came out with a flat band round the edge.
+                    box = Bbox.from_extents(bb.x0 - pad, bb.y0 - pad, bb.x1 + pad, bb.y1 + pad)
+                    kwargs["bbox_inches"] = box
+                    kwargs["pad_inches"] = 0
+                    fw, fh = self.get_figwidth(), self.get_figheight()
+                    edge = 0.02
+                    x0, y0 = (box.x0 - edge) / fw, (box.y0 - edge) / fh
+                    rect = (x0, y0, (box.x1 + edge) / fw - x0, (box.y1 + edge) / fh - y0)
+                except Exception:
+                    rect = (0, 0, 1, 1)
+            ax = self.add_axes(rect, zorder=-1000)
+            ax.set_in_layout(False)
+            ax.imshow(
+                page_image(rect),
+                aspect="auto",
+                extent=(0, 1, 0, 1),
+                origin="upper",
+                interpolation="bicubic",
+            )
+            ax.set_axis_off()
+            ax._is_page_gradient = True
+            self._has_page_gradient = True
+        return original(self, *args, **kwargs)
+
+    savefig._page_gradient = True
+    _mfig.Figure.savefig = savefig
+
+
+_install_page_gradient()
+
+
+def text_overlaps(fig, *, min_share: float = 0.25) -> list[tuple[str, str]]:
+    """Pairs of visible texts on ``fig`` whose boxes overlap.
+
+    A pair counts when the shared area is at least ``min_share`` of the
+    smaller box. Used by the overlap check below and by the tests.
+    """
+    try:
+        renderer = fig.canvas.get_renderer()
+    except Exception:
+        return []
+    from matplotlib.text import Text
+
+    items = []
+    for artist in fig.findobj(Text):
+        try:
+            label = artist.get_text().strip()
+            if not label or not artist.get_visible() or artist.get_alpha() == 0:
+                continue
+            box = artist.get_window_extent(renderer)
+            if box.width < 2 or box.height < 2:
+                continue
+            items.append((label.replace("\n", " ")[:40], box))
+        except Exception:
+            continue
+    found = []
+    for i in range(len(items)):
+        for j in range(i + 1, len(items)):
+            (la, a), (lb, b) = items[i], items[j]
+            w = min(a.x1, b.x1) - max(a.x0, b.x0)
+            h = min(a.y1, b.y1) - max(a.y0, b.y0)
+            if w <= 0 or h <= 0:
+                continue
+            if w * h >= min_share * min(a.width * a.height, b.width * b.height) and la != lb:
+                found.append((la, lb))
+    return found
+
+
+def resolve_label_overlaps(ax, *, step: float = 7.0, tries: int = 10) -> None:
+    """Nudge annotation labels on ``ax`` until no two of them overlap.
+
+    Each annotation placed in offset points is moved up (then down) in
+    ``step``-point increments, keeping the first-placed labels where they
+    are. Labels that are plain texts are left alone.
+    """
+    from matplotlib.text import Annotation
+
+    fig = ax.figure
+    try:
+        renderer = fig.canvas.get_renderer()
+    except Exception:
+        return
+    labels = [
+        t
+        for t in ax.texts
+        if isinstance(t, Annotation)
+        and t.get_visible()
+        and t.get_text().strip()
+        and t.anncoords in ("offset points", "axes fraction")
+    ]
+    placed = []
+
+    def clash(box):
+        return any(
+            min(box.x1, b.x1) > max(box.x0, b.x0) + 1 and min(box.y1, b.y1) > max(box.y0, b.y0) + 1
+            for b in placed
+        )
+
+    for label in labels:
+        box = label.get_window_extent(renderer)
+        if clash(box):
+            x0, y0 = label.xyann
+            unit = step if label.anncoords == "offset points" else 0.022
+            for k in range(1, tries + 1):
+                for sign in (1, -1):
+                    label.xyann = (x0, y0 + sign * unit * k)
+                    box = label.get_window_extent(renderer)
+                    if not clash(box):
+                        break
+                else:
+                    continue
+                break
+            else:
+                # No free slot within ``tries``: keep the original placement
+                # rather than the last (furthest) offset tried.
+                label.xyann = (x0, y0)
+        placed.append(label.get_window_extent(renderer))
+
+
+def _install_overlap_check() -> None:
+    """With MATCH_ANALYSIS_OVERLAP_CHECK=<file>, log every overlapping text pair per saved figure."""
+    target = os.environ.get("MATCH_ANALYSIS_OVERLAP_CHECK", "").strip()
+    if not target:
+        return
+    import matplotlib.figure as _mfig
+
+    previous = _mfig.Figure.savefig
+
+    def savefig(self, fname, *args, **kwargs):
+        try:
+            self.canvas.draw()
+            pairs = text_overlaps(self)
+            if pairs:
+                with open(target, "a", encoding="utf-8") as handle:
+                    for a, b in pairs:
+                        handle.write(f"{os.path.basename(str(fname))}\t{a}\t{b}\n")
+        except Exception:
+            pass
+        return previous(self, fname, *args, **kwargs)
+
+    _mfig.Figure.savefig = savefig
+
+
+_install_overlap_check()
+
+
+def _install_board_text_record() -> None:
+    """Record the words on every saved board in ``board_text.json`` beside it.
+
+    The boards are images, so nothing could check that the number in a board's
+    title is the number the article quotes. Every saved PNG now leaves its
+    visible text in a sidecar, keyed by file name, and
+    scripts/verify_package.py compares it with the article.
+    """
+    import json as _json
+    import matplotlib.figure as _mfig
+    from matplotlib.text import Text
+
+    previous = _mfig.Figure.savefig
+
+    def savefig(self, fname, *args, **kwargs):
+        result = previous(self, fname, *args, **kwargs)
+        try:
+            path = str(fname)
+            if path.lower().endswith(".png"):
+                texts = []
+                for artist in self.findobj(Text):
+                    label = artist.get_text().strip()
+                    if label and artist.get_visible():
+                        texts.append(label)
+                record = os.path.join(os.path.dirname(os.path.abspath(path)), "board_text.json")
+                data = {}
+                if os.path.exists(record):
+                    with open(record, encoding="utf-8") as handle:
+                        data = _json.load(handle)
+                data[os.path.basename(path)] = texts
+                with open(record, "w", encoding="utf-8") as handle:
+                    _json.dump(data, handle, ensure_ascii=False, indent=0)
+        except Exception:
+            pass
+        return result
+
+    _mfig.Figure.savefig = savefig
+
+
+_install_board_text_record()
+
+
+def sync_board_text(out_dir, *, drop=(), rename: dict[str, str] | None = None) -> None:
+    """Drop removed board keys and apply final filenames to ``board_text.json``."""
+    import json as _json
+
+    record = os.path.join(os.path.abspath(str(out_dir)), "board_text.json")
+    if not os.path.exists(record):
+        return
+    with open(record, encoding="utf-8") as handle:
+        data = _json.load(handle)
+    dropped = set(drop or ())
+    mapping = rename or {}
+    updated = {}
+    for key, texts in data.items():
+        if key in dropped:
+            continue
+        updated[mapping.get(key, key)] = texts
+    with open(record, "w", encoding="utf-8") as handle:
+        _json.dump(updated, handle, ensure_ascii=False, indent=0)
 
 
 def _neon_backdrop(fig):

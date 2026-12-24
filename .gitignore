@@ -103,3 +103,9 @@ assets/crests/
 # A roster is the user's own opinion about who plays for whom, not project data.
 squads.json
 .runtime_packages/
+
+.pytest_cache/
+.ruff_cache/
+
+# graphify knowledge-graph output
+graphify-out/

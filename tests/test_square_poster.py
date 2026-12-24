@@ -5,7 +5,7 @@ import json
 import matplotlib
 import pandas as pd
 import pytest
-from conftest import match_dir
+from conftest import match_dir, match_dir_or_sample
 from PIL import Image
 
 matplotlib.use("Agg")
@@ -13,7 +13,7 @@ matplotlib.use("Agg")
 
 @pytest.fixture(scope="module")
 def package():
-    out = match_dir("Arsenal_vs_Coventry_3-0")
+    out = match_dir_or_sample("Arsenal_vs_Coventry_3-0")
     if not (out / "match_info.json").exists():
         pytest.skip("Arsenal_vs_Coventry_3-0 has not been rendered")
     return out

@@ -129,12 +129,13 @@ def test_single_team_pages_never_share_a_colour():
         assert (home, away) == (C_HOME, C_AWAY)
 
 
-def test_pitch_reads_as_white_markings_on_true_black():
-    from football_analysis.visuals.visualization_components import IS_LIGHT_THEME
+def test_pitch_reads_as_white_markings_on_a_near_black_page():
+    from football_analysis.visuals.visualization_components import IS_BLACK_THEME, IS_LIGHT_THEME
 
     if IS_LIGHT_THEME:
         return
-    assert BG_PITCH == "#000000"
+    # Black theme: true black. Midnight: the gradient's navy end, near black.
+    assert BG_PITCH == ("#000000" if IS_BLACK_THEME else "#030616")
     assert PITCH_LINE == "#FFFFFF"
     # Markings must clear the page without competing with the data layer.
     assert contrast_ratio(PITCH_LINE, BG_PITCH) >= 15.0
@@ -218,7 +219,7 @@ def test_live_matches_use_complete_amoled_renderer(tmp_path):
                 "away_id": 2,
                 "home_name": "Egypt",
                 "away_name": "Morocco",
-                "home_color": "#CE1126",
+                "home_color": "#EE2523",
                 "away_color": "#006233",
                 "score": "2 — 1",
             },
@@ -226,15 +227,22 @@ def test_live_matches_use_complete_amoled_renderer(tmp_path):
         )
         # The rendered colour is the kit colour lifted to the mark-contrast
         # floor, not the raw kit value. Morocco's #006233 measures 1.6:1 on the
-        # black page and is raised; Egypt's #CE1126 already clears it and is
+        # black page and is raised; Egypt's #EE2523 already clears it and is
         # passed through untouched.
         expected = (
-            (complete_visuals.lift_to_floor("#CE1126"), complete_visuals.lift_to_floor("#006233"))
+            (complete_visuals.lift_to_floor("#EE2523"), complete_visuals.lift_to_floor("#006233"))
             if USE_REAL_TEAM_KIT_COLORS
             else (complete_visuals.lift_to_floor(C_HOME), complete_visuals.lift_to_floor(C_AWAY))
         )
         assert complete_visuals.TEAM_COLOR == {1: expected[0], 2: expected[1]}
-        assert complete_visuals.TEAM_COLOR[1] == "#CE1126", "a bright kit must survive intact"
+        # "Intact" to within one step per channel: on the Midnight page the
+        # contrast lift may nudge a bright red by 1/255 (#CE1126 -> #CF1126).
+        from matplotlib.colors import to_rgb
+
+        drift = max(
+            abs(a - b) for a, b in zip(to_rgb(complete_visuals.TEAM_COLOR[1]), to_rgb("#EE2523"))
+        )
+        assert drift <= 2 / 255, "a bright kit must survive intact"
         assert complete_visuals._team_slug(1) == "egypt"
         assert complete_visuals._team_slug(2) == "morocco"
         assert preview.HOME_NAME == "Egypt"
@@ -284,7 +292,7 @@ def test_visual_catalog_accepts_numbered_and_player_named_files(tmp_path):
             ]
         )
         assert catalog["number"].tolist() == ["01", "P02"]
-        assert catalog["title"].tolist() == ["Xg Flow", "Pedri"]
+        assert catalog["title"].tolist() == ["xG Flow", "Pedri"]
         assert catalog["file"].tolist() == [
             "01_xg_flow.png",
             "player_radars/Spain/Pedri.png",

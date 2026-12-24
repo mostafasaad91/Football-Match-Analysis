@@ -40,6 +40,12 @@ def pct(value: float, places: int = 1) -> str:
     return f"{value:.{places}f}%"
 
 
+def count(value: float, one: str, many: str | None = None) -> str:
+    """'1 box entry', '3 box entries' -- the number and a noun that agrees with it."""
+    n = int(round(value))
+    return f"{n:,} {one if n == 1 else (many or one + 's')}"
+
+
 def ratio(part: float, whole: float, places: int = 1) -> str:
     return f"{(100.0 * part / whole):.{places}f}%" if whole else "n/a"
 
@@ -159,7 +165,7 @@ TITLES = {
     "possession_funnel": "Possession funnel",
     "entry_routes": "Entry routes",
     "loss_consequences": "Loss locations and consequences",
-    "substitution_windows": "Substitution windows",
+    "substitution_windows": "Substitutions and bench impact",
     "history_territory_chances": "Territory and chances in context",
     "history_pressing_risk": "Pressing and risk in context",
 }
@@ -231,6 +237,11 @@ def _chance_kind(xg) -> str:
     return "a clear chance, taken"
 
 
+def _credit(goal) -> str:
+    """The side a goal counts for, saying so when the scorer played for the other."""
+    return f"own goal for {goal['team']}" if goal.get("own_goal") else goal["team"]
+
+
 def _what_the_opener_framed(at) -> str:
     """What the first goal's timing means for every total after it.
 
@@ -263,11 +274,15 @@ def _xg_flow(v: Visual, f: MatchFacts) -> list[str]:
     out = [
         f"Start here and the rest of the report follows. {lead.name} finished on "
         f"{n2(lead.xg)} expected goals from {lead.shots} shots, {trail.name} on "
-        f"{n2(trail.xg)} from {trail.shots}. That gap is not a gap in volume: it is "
-        f"{n2(lead.xg_per_shot)} expected goals per shot against {n2(trail.xg_per_shot)}, "
-        f"which is a difference in the quality of the look rather than the number of them."
+        f"{n2(trail.xg)} from {trail.shots}. " + _where_the_xg_gap_came_from(lead, trail)
     ]
-    if opener:
+    if opener and opener.get("own_goal"):
+        out.append(
+            f"The curve does not show how the match was framed. {opener['team']} went ahead on "
+            f"{minute(opener['minute'])} through an own goal by {opener['player']}, which is no "
+            f"chance of theirs. " + _what_the_opener_framed(opener["minute"])
+        )
+    elif opener:
         scorer_side = f.side(opener["side"])
         out.append(
             f"The curve also shows how the match was framed. {opener['player']} scored for "
@@ -282,7 +297,7 @@ def _xg_flow(v: Visual, f: MatchFacts) -> list[str]:
             + _what_the_opener_framed(opener["minute"])
         )
     if f.goals:
-        line = listed([f"{g['player']} {minute(g['minute'])} ({g['team']})" for g in f.goals])
+        line = listed([f"{g['player']} {minute(g['minute'])} ({_credit(g)})" for g in f.goals])
         # "Final score Nottingham Forest 0:1 Leeds" puts a digit against a club
         # name that ends in s, which reads as a count of one and its plural.
         # Naming each side beside its own number avoids the collision and reads
@@ -291,6 +306,78 @@ def _xg_flow(v: Visual, f: MatchFacts) -> list[str]:
         out.append(
             f"Goals in order: {line}. It finished {f.home.name} "
             f"{home_goals.strip()}, {f.away.name} {away_goals.strip()}."
+        )
+    out.extend(_sendings_off(f))
+    return out
+
+
+def _where_the_xg_gap_came_from(lead, trail) -> str:
+    """Say whether the xG gap was volume, quality or both -- from the numbers.
+
+    The sentence used to call every gap "not a gap in volume", including Inter's
+    19 shots to Milan's 7 at 0.11 a shot against 0.10.
+    """
+    more_shots = lead.shots >= 1.4 * max(trail.shots, 1)
+    better_shots = lead.xg_per_shot >= 1.25 * max(trail.xg_per_shot, 0.001)
+    if more_shots and better_shots:
+        return (
+            f"{lead.name} won on both counts: more attempts, and better ones "
+            f"({n2(lead.xg_per_shot)} expected goals a shot against {n2(trail.xg_per_shot)})."
+        )
+    if more_shots:
+        return (
+            f"The gap is volume: at {n2(lead.xg_per_shot)} expected goals a shot against "
+            f"{n2(trail.xg_per_shot)}, the looks were of similar quality, and "
+            f"{lead.name} simply had more of them."
+        )
+    if better_shots:
+        return (
+            f"That gap is not a gap in volume: it is {n2(lead.xg_per_shot)} expected goals "
+            f"per shot against {n2(trail.xg_per_shot)}, a difference in the quality of the "
+            f"look rather than the number of them."
+        )
+    return (
+        f"Neither volume nor quality separates them much "
+        f"({n2(lead.xg_per_shot)} a shot against {n2(trail.xg_per_shot)}); the gap is "
+        f"the sum of small margins."
+    )
+
+
+def _sendings_off(f: MatchFacts) -> list[str]:
+    """Name every dismissal and how long the side played a man down.
+
+    A second yellow is a red; until the facts read it that way, Martínez's
+    dismissal at Chelsea went unmentioned in an article about the game it decided.
+    """
+    reds = [c for c in f.cards if c.get("colour") == "Red"]
+    if not reds:
+        return []
+    full_time = max([90] + [int(s.get("minute") or 0) for s in f.shots])
+    parts = []
+    for card in reds:
+        how = "a second yellow" if card.get("second_yellow") else "a straight red"
+        left = max(full_time - int(card["minute"]), 0)
+        parts.append(
+            f"{card['player']} ({card['team']}) was sent off on {minute(card['minute'])} "
+            f"for {how}, leaving {card['team']} with ten for roughly the last {left} minutes"
+        )
+    out = [
+        listed(parts) + ". Every total after that moment describes a match played "
+        "eleven against ten, and the score-state splits should be read with it."
+    ]
+    # What the extra man was worth: xG a side produced per 30 minutes after the
+    # first dismissal, against the same rate before it.
+    first = min(int(c["minute"]) for c in reds)
+    after_minutes, before_minutes = max(full_time - first, 1), max(first, 1)
+    rates = []
+    for side in f.sides:
+        own = [s for s in f.shots if s["side"] == side.key]
+        before = sum((s["xG"] or 0) for s in own if int(s["minute"]) < first) * 30 / before_minutes
+        after = sum((s["xG"] or 0) for s in own if int(s["minute"]) >= first) * 30 / after_minutes
+        rates.append(f"{side.name} {n2(before)} before, {n2(after)} after")
+    if after_minutes >= 10:
+        out.append(
+            "Expected goals per 30 minutes either side of the dismissal: " + "; ".join(rates) + "."
         )
     return out
 
@@ -304,20 +391,39 @@ def _shot_map(v: Visual, f: MatchFacts) -> list[str]:
     shots = [x for x in f.shots if x["side"] == s.key]
     big = [x for x in shots if x["big_chance"]]
     scored_big = [x for x in big if x in f.goals]
+    # The verdict used to be fixed text: any number of off-target shots "says the
+    # side was shooting from positions it had worked into", and every side "won
+    # in spite of its best moments" -- including sides that lost.
+    off_share = s.off_target / s.shots if s.shots else 0.0
+    if off_share <= 0.3:
+        verdict = (
+            "Few missed the frame altogether, which says the side was shooting from "
+            "positions it had worked into rather than from hope."
+        )
+    elif off_share >= 0.5:
+        verdict = (
+            "Half or more missed the frame altogether, the profile of a side shooting "
+            "from where it could rather than where it wanted to."
+        )
+    else:
+        verdict = "The split between on target, blocked and off is unremarkable."
     out = [
         f"{s.name} took {s.shots} shots: {s.on_target} on target, {s.blocked} blocked and "
-        f"{s.off_target} off. {'Only ' if s.off_target <= 2 else ''}{s.off_target} wild attempt"
-        f"{'' if s.off_target == 1 else 's'} says the side was shooting from positions it had "
-        f"worked into rather than from hope, and the map bears that out."
+        f"{s.off_target} off. {verdict}"
     ]
     if big:
         detail = listed([f"{x['player']} {minute(x['minute'])} ({n2(x['xG'])})" for x in big])
+        taken = len(scored_big)
         out.append(
             f"{len(big)} clear chance{'' if len(big) == 1 else 's'}: {detail}. "
-            f"{len(scored_big)} of them {'was' if len(scored_big) == 1 else 'were'} taken. "
-            f"A side that scores {s.goals} while converting {len(scored_big)} of {len(big)} "
-            f"clear openings won in spite of its best moments, not because of them."
+            f"{'None' if not taken else taken} of them {'was' if taken == 1 else 'were'} taken."
         )
+        missed = len(big) - taken
+        if missed >= 2:
+            out.append(
+                f"{missed} clear openings went begging; the scoreline would read "
+                f"differently with even one of them."
+            )
     else:
         out.append(
             f"No chance on the map was flagged as clear-cut. {n2(s.xg_per_shot)} expected goals "
@@ -429,10 +535,14 @@ def _goalkeeper_saves(v: Visual, f: MatchFacts) -> list[str]:
             else "at roughly what the strikes were worth"
         )
         signed = f"{prevented:+.2f}".replace("-", "−")
+        # His figures stop when he goes off, so they are neither the attack's
+        # total nor the side's whole goalkeeping.
+        while_on = "" if keeper_side.gk_whole_match else f"while {keeper} was on the pitch, "
+        work = "the goalkeeping" if keeper_side.gk_whole_match else "his goalkeeping"
         out.append(
-            f"{keeper} made {keeper_side.gk_saves} saves. Penalties aside, {attacker.name} put "
+            f"{keeper} made {keeper_side.gk_saves} saves. Penalties aside, {while_on}{attacker.name} put "
             f"{n2(keeper_side.gk_psxg_faced)} of post-shot value on target and scored "
-            f"{keeper_side.gk_conceded}, which puts the goalkeeping {verdict} "
+            f"{keeper_side.gk_conceded}, which puts {work} {verdict} "
             f"({signed} goals prevented)."
         )
         handled = keeper_side.gk_caught + keeper_side.gk_parried_safe
@@ -447,8 +557,9 @@ def _goalkeeper_saves(v: Visual, f: MatchFacts) -> list[str]:
         out.append(
             f"Saves are a volume statistic before they are a quality one. The other half of the "
             f"resistance was in front of the goalkeeper: {blocker.name} outfield players blocked "
-            f"{blocker.outfield_blocks} attempts, and {f.other(blocker).blocked} "
-            f"{possessive(f.other(blocker).name)} shots were blocked in total."
+            f"{count(blocker.outfield_blocks, 'attempt')}, and "
+            f"{count(f.other(blocker).blocked, 'shot')} by {f.other(blocker).name} "
+            f"{'was' if f.other(blocker).blocked == 1 else 'were'} blocked in total."
         )
     return out
 
@@ -538,9 +649,9 @@ def _defensive_activity(v: Visual, f: MatchFacts) -> list[str]:
         reverse=True,
     )[:2]
     out = [
-        f"{s.name} made {s.def_actions} defensive actions at an average height of "
-        f"{n1(s.def_action_avg_x)} up the pitch: {s.def_actions_high} in the attacking third, "
-        f"{s.def_actions_mid} in the middle and {s.def_actions_low} in its own. That distribution "
+        f"{s.name} made {s.def_actions} defensive actions: {s.def_actions_high} in the attacking third, "
+        f"{s.def_actions_mid} in the middle and {s.def_actions_low} in its own, and won the ball "
+        f"on average {s.ball_won_height_m:.0f} m from its own goal. That distribution "
         f"describes a "
         + (
             "high press"
@@ -578,7 +689,8 @@ def _dominating_zones(v: Visual, f: MatchFacts) -> list[str]:
     tilt_lead, tilt_trail = _sides_by(f, "field_tilt")
     poss_lead, _ = _sides_by(f, "possession_share")
     out = [
-        f"Field tilt — the share of final-third touches — was {pct(tilt_lead.field_tilt, 0)} to "
+        f"Field tilt — each side's share of the completed passes into the final third — was "
+        f"{pct(tilt_lead.field_tilt, 0)} to "
         f"{tilt_lead.name} against {pct(tilt_trail.field_tilt, 0)}. Possession was "
         f"{pct(f.home.possession_share)} to {f.home.name} and "
         f"{pct(f.away.possession_share)} to {f.away.name}."
@@ -655,28 +767,52 @@ def _high_regains(v: Visual, f: MatchFacts) -> list[str]:
 @writes("pass_targets", "Where the ball actually went from there is the subject of {next}.")
 def _pass_targets(v: Visual, f: MatchFacts) -> list[str]:
     s = v.side
-    receivers = sorted(s.players, key=lambda p: p["touches"], reverse=True)[:3]
+    # Ranked by passes received, not touches: by touches the goalkeeper came
+    # out as the side's most-found player in every possession-light match.
+    receivers = [
+        p
+        for p in sorted(s.players, key=lambda p: p.get("receptions", 0), reverse=True)
+        if p.get("receptions", 0) > 0
+    ][:3]
     # A side with no player above the touch floor left "Most-used targets:."
     # on the page -- a label, a colon and nothing between it and the full stop.
-    named = listed([f"{p['name']} ({p['touches']} touches)" for p in receivers])
+    named = listed([f"{p['name']} ({p['receptions']} passes received)" for p in receivers])
     lead = f"Most-used targets: {named}. " if named else ""
     out = [
         lead + f"{s.name} attempted {s.crosses} crosses and completed {s.completed_crosses} "
         f"({ratio(s.completed_crosses, s.crosses)})."
     ]
-    if receivers and receivers[0]["role"] in ("DC", "DR", "DL", "GK", "DMC", "MC"):
+    if not receivers:
+        return out
+    top = receivers[0]
+    role = _ROLE_WORDS.get(top["role"], "")
+    if top["role"] in ("GK", "DC", "DR", "DL", "DMC"):
         out.append(
-            f"The most-found player being {receivers[0]['name']} — a "
-            f"{receivers[0]['role']} — puts the centre of the passing map behind the line where "
-            f"chances are made. A cross from that distance is a hopeful ball, and the completion "
-            f"rate reflects it."
+            f"The ball found {top['name']}{f', a {role},' if role else ''} more than anyone: "
+            f"the circulation ran behind the opponent's first line rather than through it."
         )
-    else:
+    elif top["role"] in ("FW", "AMC", "AML", "AMR", "FWL", "FWR"):
         out.append(
-            "The reception map sits high and wide, which is what allows a cross to be a delivery "
-            "rather than a clearance in the other direction."
+            f"{top['name']}{f', a {role},' if role else ''} was the player the side looked for "
+            f"most, so the passing reached the front line rather than circulating behind it."
         )
     return out
+
+
+_ROLE_WORDS = {
+    "GK": "goalkeeper",
+    "DC": "centre-back",
+    "DR": "right-back",
+    "DL": "left-back",
+    "DMC": "holding midfielder",
+    "MC": "central midfielder",
+    "AMC": "attacking midfielder",
+    "AML": "left winger",
+    "AMR": "right winger",
+    "FW": "centre-forward",
+    "FWL": "left forward",
+    "FWR": "right forward",
+}
 
 
 @writes("ppda_pressing", "What happened in the seconds after a turnover is the point of {next}.")
@@ -706,8 +842,10 @@ def _transitions(v: Visual, f: MatchFacts) -> list[str]:
     out = []
     for s in f.sides:
         out.append(
-            f"{s.name}: {s.transitions} transitions producing {s.transition_shots} shots, "
-            f"{s.transition_box_entries} box entries and {n2(s.transition_xg)} expected goals, at "
+            f"{s.name}: {count(s.transitions, 'transition')} producing "
+            f"{count(s.transition_shots, 'shot')}, "
+            f"{count(s.transition_box_entries, 'box entry', 'box entries')} and "
+            f"{n2(s.transition_xg)} expected goals, at "
             f"an average of {n1(s.avg_transition_duration)} seconds."
         )
     exposed = max(f.sides, key=lambda s: s.rest_defence_vulnerability)
@@ -793,6 +931,9 @@ def _momentum(v: Visual, f: MatchFacts) -> list[str]:
     out = []
     if f.goals:
         for goal in f.goals:
+            if goal.get("own_goal"):
+                out.append(f"{minute(goal['minute'])} — {goal['player']} ({_credit(goal)}).")
+                continue
             out.append(
                 f"{minute(goal['minute'])} — {goal['player']} ({goal['team']}), "
                 f"{n2(goal['xG'])} xG"
@@ -824,7 +965,7 @@ def _set_pieces(v: Visual, f: MatchFacts) -> list[str]:
         f"{n2(f.home.set_piece_xg)}, {f.away.name} {f.away.set_piece_shots} worth "
         f"{n2(f.away.set_piece_xg)}."
     ]
-    set_piece_goals = [g for g in f.goals if g["set_piece"]]
+    set_piece_goals = [g for g in f.goals if g.get("set_piece")]
     if set_piece_goals:
         goal = set_piece_goals[0]
         loser = f.other(f.side(goal["side"]))
@@ -845,8 +986,9 @@ def _set_pieces(v: Visual, f: MatchFacts) -> list[str]:
 @writes("defensive_shape", "How each side tried to get through that shape is the point of {next}.")
 def _defensive_shape(v: Visual, f: MatchFacts) -> list[str]:
     return [
-        f"Average height of defensive actions: {f.home.name} {n1(f.home.def_action_avg_x)}, "
-        f"{f.away.name} {n1(f.away.def_action_avg_x)}. Distribution by third — "
+        f"Average distance from their own goal at which the ball was won: {f.home.name} "
+        f"{f.home.ball_won_height_m:.0f} m, {f.away.name} {f.away.ball_won_height_m:.0f} m. "
+        f"Defensive actions by third — "
         f"{f.home.name} {f.home.def_actions_high} attacking / {f.home.def_actions_mid} middle / "
         f"{f.home.def_actions_low} defensive; {f.away.name} {f.away.def_actions_high} / "
         f"{f.away.def_actions_mid} / {f.away.def_actions_low}.",
@@ -933,13 +1075,26 @@ def _pass_sonar(v: Visual, f: MatchFacts) -> list[str]:
 def _finishing_quality(v: Visual, f: MatchFacts) -> list[str]:
     out = []
     for s in f.sides:
-        lost = s.xg - s.xgot
+        # xGoT is post-shot xG, zero off target, so it is the chances' worth
+        # once struck and can sit above xG. Reading the difference as value
+        # that "never reached the frame" printed negative shares for any side
+        # that placed its shots well.
+        gap = s.xgot - s.xg
+        scored = s.goals - s.own_goals_for
+        gifts = s.own_goals_for
+        extra = f", with {'an own goal' if gifts == 1 else f'{gifts} own goals'} on top"
+        if abs(gap) < 0.15:
+            struck = "about what the chances were worth"
+        elif gap > 0:
+            struck = f"{n2(gap)} more than the chances were worth"
+        else:
+            struck = f"{n2(-gap)} less than the chances were worth"
         out.append(
-            f"{s.name}: {n2(s.xg)} expected goals became {n2(s.xgot)} on target and "
-            f"{s.goals} actual goals. {ratio(lost, s.xg)} of the pre-shot value never reached "
-            f"the frame."
+            f"{s.name}: {n2(s.xg)} expected goals were worth {n2(s.xgot)} once struck, "
+            f"{struck}, and became {scored} goal{'' if scored == 1 else 's'}"
+            f"{extra if gifts else ''}."
         )
-    over = [s for s in f.sides if s.goals > s.xgot + 0.3]
+    over = [s for s in f.sides if s.goals - s.own_goals_for > s.xgot + 0.3]
     if over:
         out.append(
             listed([s.name for s in over])
@@ -971,17 +1126,28 @@ def _sequence_types(v: Visual, f: MatchFacts) -> list[str]:
     for s in f.sides:
         out.append(
             f"{s.name}: {s.possessions} possessions — {s.long_sequences} of six passes or more, "
-            f"{s.short_sequences} of two or fewer, {s.fastbreaks} recorded fast breaks."
+            # "Fast break" is the provider's own flag, much stricter than the
+            # transitions counted elsewhere; unnamed, "0 fast breaks" beside
+            # "43 transitions" read as a contradiction.
+            f"{s.short_sequences} of two or fewer, and {s.fastbreaks} the data provider "
+            f"flagged as fast breaks."
         )
     breaker = max(f.sides, key=lambda s: s.fastbreaks)
     other = f.other(breaker)
     if breaker.fastbreaks > other.fastbreaks:
         out.append(
-            f"{breaker.name} produced {breaker.fastbreaks} fast breaks to {other.fastbreaks}. "
-            f"Directness of {n1(f.home.directness)} against {n1(f.away.directness)} says which "
-            f"side was travelling in straighter lines — and being more direct while creating less "
-            f"is usually a symptom rather than a plan."
+            f"{breaker.name} produced {breaker.fastbreaks} fast breaks to {other.fastbreaks}."
         )
+    direct, patient = sorted(f.sides, key=lambda s: s.directness, reverse=True)
+    if direct.directness - patient.directness >= 8:
+        line = (
+            f"{direct.name} travelled in straighter lines (directness {n1(direct.directness)} "
+            f"against {n1(patient.directness)})"
+        )
+        # Only call directness a symptom when it came with fewer chances.
+        if direct.xg < patient.xg:
+            line += ", and being the more direct side while creating less is usually a symptom rather than a plan"
+        out.append(line + ".")
     return out
 
 
@@ -991,6 +1157,9 @@ def _goal_origins(v: Visual, f: MatchFacts) -> list[str]:
         return ["No goals were scored, so the chart carries the shot origins instead."]
     out = []
     for goal in f.goals:
+        if goal.get("own_goal"):
+            out.append(f"{minute(goal['minute'])} {goal['player']} ({_credit(goal)}).")
+            continue
         descriptor = []
         if goal["set_piece"]:
             descriptor.append("from a set piece")
@@ -1010,7 +1179,9 @@ def _goal_origins(v: Visual, f: MatchFacts) -> list[str]:
             f"{minute(goal['minute'])} {goal['player']} ({goal['team']}) — {n2(goal['xG'])} "
             f"expected goals{tail}."
         )
-    values = [g["xG"] for g in f.goals]
+    values = [g["xG"] for g in f.goals if not g.get("own_goal")]
+    if not values:
+        return out
     out.append(
         f"{_spelled(len(values)).capitalize()} {'finish' if len(values) == 1 else 'finishes'} "
         f"worth {listed([n2(x) for x in values])}. Goals are rarely "
@@ -1119,16 +1290,29 @@ def _funnel(v: Visual, f: MatchFacts) -> list[str]:
             out.append(
                 f"{s.name}: "
                 + " → ".join(n0(x) for x in s.funnel)
-                + " (possessions, final third, box, shot, on target)."
+                + " (possessions; reached the final third; touched the ball in the box; "
+                "shot from there; on target)."
             )
+    # The funnel's box stage counts possessions with any touch in the box,
+    # dribbles and loose balls included, so it is larger than the box-entry
+    # count (completed passes into the box). Say so, or 23 here beside 6 on the
+    # box-entry board reads as a contradiction.
+    if any(len(s.funnel) >= 3 and s.funnel[2] != s.box_entries for s in f.sides):
+        out.append(
+            "The box stage counts possessions with any touch in the penalty area, so it runs higher "
+            "than the box-entry figures, which count only completed passes into the box."
+        )
     drops = []
     for s in f.sides:
-        if len(s.funnel) >= 3 and s.funnel[1]:
-            drops.append((s, 1.0 - s.funnel[2] / s.funnel[1]))
-    if drops:
+        if len(s.funnel) >= 5 and s.funnel[1]:
+            stages = [1.0 - s.funnel[i + 1] / s.funnel[i] if s.funnel[i] else 0.0 for i in range(4)]
+            drops.append((s, stages))
+    # Only claim a shared bottleneck when final third -> box really is the
+    # largest fall for both sides; it used to be asserted for every match.
+    if drops and all(max(range(4), key=lambda i: st[i]) == 1 for _, st in drops):
         out.append(
             "The largest fall for both sides is the same one — final third to box ("
-            + listed([f"{s.name} {pct(100 * d, 0)}" for s, d in drops])
+            + listed([f"{s.name} {pct(100 * st[1], 0)}" for s, st in drops])
             + "). A shared bottleneck means the difference between them is not where attacks "
             "stop but how many arrived at the bottleneck in the first place."
         )
@@ -1154,13 +1338,29 @@ def _entry_routes(v: Visual, f: MatchFacts) -> list[str]:
             f"{s.name}: {s.route_entries} recorded entries, {s.route_entries_with_shot} followed "
             f"by a shot in the same possession ({ratio(s.route_entries_with_shot, s.route_entries)})."
         )
-    low = min(f.sides, key=lambda s: s.route_entries)
-    out.append(
-        f"{possessive(low.name)} problem is visible in the first number rather than the second. "
-        f"The side was not entering and failing; it was not entering. When it did, the entry "
-        f"arrived in a shape that could not be converted — {low.completed_crosses} of "
-        f"{low.crosses} crosses found a teammate."
+    low, high = sorted(f.sides, key=lambda s: s.route_entries)
+    # Only a real gap in entries is a "problem", and the crossing clause has to
+    # follow the crossing: Milan found a teammate with 6 of 11 and were still
+    # told their entries "could not be converted".
+    if high.route_entries < 1.5 * max(low.route_entries, 1):
+        return out
+    sentence = (
+        f"{possessive(low.name)} gap is in the first number rather than the second: "
+        f"the side was not entering and failing, it was not entering."
     )
+    if low.crosses >= 5:
+        rate = low.completed_crosses / low.crosses
+        if rate < 0.3:
+            sentence += (
+                f" When it did go wide, the delivery rarely arrived — {low.completed_crosses} "
+                f"of {low.crosses} crosses found a teammate."
+            )
+        elif rate >= 0.45:
+            sentence += (
+                f" The delivery itself was not the issue — {low.completed_crosses} of "
+                f"{low.crosses} crosses found a teammate."
+            )
+    out.append(sentence)
     return out
 
 
@@ -1189,30 +1389,67 @@ def _loss_consequences(v: Visual, f: MatchFacts) -> list[str]:
 
 @writes("substitution_windows", "That closes the chart set; the players who decided it come next.")
 def _substitution_windows(v: Visual, f: MatchFacts) -> list[str]:
-    frame = f.sub_windows
+    # The board used to compare equal windows either side of each change, and
+    # skipped every half-time change for want of a "before" in the period --
+    # Juventus's whole winning bench went undescribed. It now reads what each
+    # substitute produced after coming on.
+    bench = f.bench
     out = []
-    if frame is not None and len(frame):
-        for _, row in frame.iterrows():
-            side = f.by_slug("") or None
-            team = next((s for s in f.sides if s.team_id == int(float(row["team_id"]))), None)
-            out.append(
-                f"{team.name if team else 'Team'} — {row['phase'].lower()} the change at "
-                f"{float(row['minute']):.0f}': {float(row['xG']):.2f} expected goals across a "
-                f"{float(row['window_minutes']):.1f}-minute window."
+    if bench is not None and len(bench):
+        for team in f.sides:
+            mine = bench[bench["team_id"].astype(float).astype(int) == team.team_id]
+            if mine.empty:
+                continue
+            goals, assists = int(mine["goals"].sum()), int(mine["assists"].sum())
+            made = listed(
+                [
+                    f"{r['player']} for {r['replaced']} on {minute(int(float(r['minute'])))}"
+                    if str(r.get("replaced") or "") not in ("", "nan")
+                    else f"{r['player']} on {minute(int(float(r['minute'])))}"
+                    for _, r in mine.iterrows()
+                ]
             )
+            line = f"{team.name} made {len(mine)} change{'' if len(mine) == 1 else 's'}: {made}."
+            decisive = mine[(mine["goals"] > 0) | (mine["assists"] > 0)]
+            if len(decisive):
+                line += (
+                    " "
+                    + listed(
+                        [
+                            f"{r['player']} came on and "
+                            + listed(
+                                ([f"scored {int(r['goals'])}"] if r["goals"] else [])
+                                + ([f"set up {int(r['assists'])}"] if r["assists"] else [])
+                            )
+                            for _, r in decisive.iterrows()
+                        ]
+                    )
+                    + (
+                        f", so the bench accounted for {goals + assists} of the side's goal involvements."
+                        if goals + assists > 1
+                        else "."
+                    )
+                )
+            else:
+                line += (
+                    f" Together the substitutes produced {float(mine['xG'].sum()):.2f} expected goals "
+                    f"and set up {float(mine['xA'].sum()):.2f} more, without a goal or an assist."
+                )
+            out.append(line)
     else:
-        out.append("No substitution cluster had a comparable window either side of it.")
-    changes = [s for s in f.substitutions if s["direction"] == "on"]
-    if changes:
-        out.append(
-            "Changes made: "
-            + listed([f"{c['player']} {minute(c['minute'])} ({c['team']})" for c in changes])
-            + "."
-        )
+        changes = [s for s in f.substitutions if s["direction"] == "on"]
+        if changes:
+            out.append(
+                "Changes made: "
+                + listed([f"{c['player']} {minute(c['minute'])} ({c['team']})" for c in changes])
+                + "."
+            )
+        else:
+            out.append("Neither side made a substitution.")
     out.append(
-        "A change in output either side of a substitution is not a measured substitution effect. "
-        "Score state moves at the same time, and in a match settled early the changes are usually "
-        "made to hold a result rather than to alter one."
+        "What a substitute produces is not a measured substitution effect. Score state moves at "
+        "the same time, and in a match settled early the changes are usually made to hold a "
+        "result rather than to alter one."
     )
     return out
 
@@ -1257,6 +1494,147 @@ def _carries_nothing(text: str) -> bool:
     return bool(_LABEL_ONLY.match(text.strip()))
 
 
+def _team_extra_row(f: MatchFacts, key: str) -> dict[str, float]:
+    """Read optional enriched metrics row for one side from team_advanced_metrics.csv."""
+    import pandas as _pd
+
+    path = Path(f.directory) / "team_advanced_metrics.csv"
+    if not path.exists():
+        return {}
+    try:
+        df = _pd.read_csv(path, encoding="utf-8-sig")
+    except Exception:
+        return {}
+    if "side" in df.columns:
+        sub = df[df["side"].astype(str).str.lower() == key]
+    else:
+        side = f.home if key == "home" else f.away
+        sub = df[df["team"].astype(str) == side.name]
+    if sub.empty:
+        return {}
+    row = sub.iloc[0]
+    out: dict[str, float] = {}
+    for col, val in row.items():
+        try:
+            num = float(val)
+            if num == num:
+                out[str(col)] = num
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
+@writes(
+    "creation_corridors",
+    "From creation pockets outside the box to the exact shooting locations inside it: {next}.",
+)
+def _creation_corridors(v: Visual, f: MatchFacts) -> list[str]:
+    out = []
+    for side, key in ((f.home, "home"), (f.away, "away")):
+        r = _team_extra_row(f, key)
+        if not r or "half_space_passes" not in r:
+            continue
+        out.append(
+            f"{side.name} completed {n0(r.get('half_space_passes', 0))} passes into the half-spaces "
+            f"({n0(r.get('left_half_space_passes', 0))} left, {n0(r.get('right_half_space_passes', 0))} right) "
+            f"alongside {n0(r.get('zone14_passes', 0))} completed passes into central Zone Fourteen."
+        )
+    if not out:
+        for s in f.sides:
+            out.append(f"{s.name}: {count(s.zone14_passes, 'pass')} into central Zone Fourteen.")
+    out.append(
+        "Read both half-pitch corridor maps by comparing left half-space, Zone Fourteen and right "
+        "half-space volume alongside diamond markers for cutbacks and through-balls attacking up the page."
+    )
+    return out
+
+
+@writes(
+    "shot_zones_map",
+    "Those shot locations explain what each attack produced; {next} examines high turnovers forced.",
+)
+def _shot_zones_map(v: Visual, f: MatchFacts) -> list[str]:
+    out = []
+    for side, key in ((f.home, "home"), (f.away, "away")):
+        r = _team_extra_row(f, key)
+        if not r or "npxG" not in r:
+            continue
+        out.append(
+            f"{side.name} posted {n2(r.get('npxG', 0.0))} non-penalty xG: "
+            f"{count(r.get('small_box_shots', 0), 'effort')} in the six-yard box ({n2(r.get('small_box_xg', 0.0))}), "
+            f"{count(r.get('box_shots', 0), 'shot')} in the penalty area overall ({n2(r.get('box_xg', 0.0))}) "
+            f"and {count(r.get('out_of_box_shots', 0), 'attempt')} from distance ({n2(r.get('out_of_box_xg', 0.0))}), "
+            f"including {count(r.get('headed_shots', 0), 'header')} and "
+            f"{count(r.get('first_touch_shots', 0), 'first-touch effort')}."
+        )
+    if not out:
+        for s in f.sides:
+            out.append(f"{s.name} took {count(s.shots, 'shot')} worth {n2(s.xg)} expected goals.")
+    out.append(
+        "Shading separates the six-yard area, remaining eighteen-yard box and outside box; marker shapes "
+        "distinguish headers from first-touch shots and gold rings highlight goals."
+    )
+    return out
+
+
+@writes(
+    "high_turnovers_errors",
+    "The high-press turnovers and error balance lead directly into {next}.",
+)
+def _high_turnovers_errors(v: Visual, f: MatchFacts) -> list[str]:
+    out = []
+    for side, key in ((f.home, "home"), (f.away, "away")):
+        r = _team_extra_row(f, key)
+        if not r or "high_turnovers" not in r:
+            continue
+        out.append(
+            f"{side.name} forced {count(r.get('high_turnovers', 0), 'high turnover')} in the attacking third, "
+            f"{n0(r.get('high_turnovers_to_shot', 0))} leading to a shot worth {n2(r.get('high_turnover_xG', 0.0))} xG, "
+            f"while recording {count(r.get('errors', 0), 'defensive error')} ({n0(r.get('errors_to_shot', 0))} ending in a shot)."
+        )
+    if not out:
+        for s in f.sides:
+            out.append(
+                f"{s.name}: {count(s.high_regains, 'high regain')}, {n0(s.high_regain_shots)} ending in a shot."
+            )
+    out.append(
+        "Dashed links trace attacking-third recoveries directly to resulting shots and goals alongside "
+        "opponent mistakes forced near goal."
+    )
+    return out
+
+
+@writes(
+    "pressing_timeline",
+    "Which spells of pressure produced high turnovers and defensive errors follows in {next}.",
+)
+def _pressing_timeline(v: Visual, f: MatchFacts) -> list[str]:
+    out = [
+        f"{s.name} finished with a match PPDA of {n1(s.ppda)} and {count(s.high_regains, 'high regain')}."
+        for s in f.sides
+    ]
+    out.append(
+        "Read the fifteen-minute PPDA curves against the scoreboard: lower bars indicate tighter pressing "
+        "pressure on opponent build-up during that match spell."
+    )
+    return out
+
+
+@writes(
+    "control_and_points",
+    "Dead-ball contributions to that chance balance appear next in {next}.",
+)
+def _control_and_points(v: Visual, f: MatchFacts) -> list[str]:
+    out = [
+        f"{f.home.name} ({n2(f.home.xg)} xG from {count(f.home.shots, 'shot')}) against "
+        f"{f.away.name} ({n2(f.away.xg)} xG from {count(f.away.shots, 'shot')}) — shot-by-shot simulation "
+        "estimates expected points and match control share across minutes.",
+        "Compare the expected-points margin beside actual league points to separate underlying chance quality "
+        "from single-match finishing variance.",
+    ]
+    return out
+
+
 DEFAULT_HANDOFF = "That leads into {next}."
 
 
@@ -1282,10 +1660,8 @@ def paragraphs_for(visual: Visual, facts: MatchFacts, next_visual: Visual | None
     body = [one_reads_singular(text) for text in body if text and not _carries_nothing(str(text))]
     if next_visual is not None:
         template = HANDOFFS.get(visual.slug, DEFAULT_HANDOFF)
-        label = (
-            f"figure {next_visual.number}, {next_visual.title.lower()}"
-            if next_visual.number
-            else next_visual.title.lower()
-        )
+        # Named, not numbered: the article reorders the boards, so "figure 05"
+        # pointed at a number the reader never saw in sequence.
+        label = f"the {next_visual.title.lower()}"
         body.append(template.format(next=label))
     return body

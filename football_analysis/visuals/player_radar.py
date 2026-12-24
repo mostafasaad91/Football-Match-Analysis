@@ -36,6 +36,8 @@ import matplotlib.patches as mpatches
 import matplotlib.colors as mcolors
 from football_analysis.metrics.match_metrics import (
     box_entry_mask,
+    deep_completion_mask,
+    live_event_mask,
     player_sequence_metrics,
     progressive_pass_mask,
     touch_mask,
@@ -922,91 +924,38 @@ def _valid_name(x) -> bool:
 
 
 def _creation_credits(events: pd.DataFrame) -> dict:
-    """Link each shot back to the key pass that created it and credit the passer.
+    """Credit each shot to the player the feed says set it up (``assist_player``).
 
-    WhoScored/Opta feeds here leave ``assist_player`` empty, so xA / assists /
-    big-chances-created / shot-creating-actions must be reconstructed from the
-    event order: the shot's expected-goals value is attributed to the most
-    recent key pass by a team-mate immediately before it.
+    The credit used to be rebuilt from the order of the events, as the last
+    successful key pass before the shot. A rebound then went to whoever made
+    the first pass, and a ball a defender touched on its way counted for
+    nobody: 1776 of 11947 makers in 927 matches had the wrong xA.
 
     Returns {player: {"xA": float, "assists": int, "bcc": int, "sca": int}}.
     """
     from collections import defaultdict
 
     credits = defaultdict(lambda: {"xA": 0.0, "assists": 0, "bcc": 0, "sca": 0})
-    if "is_shot" not in events.columns:
+    if "is_shot" not in events.columns or "assist_player" not in events.columns:
         return credits
+    events = events.reset_index(drop=True)  # joined frames can repeat a row label
 
-    from football_analysis.metrics.match_metrics import build_possessions
+    def flag(name):
+        return events.get(name, pd.Series(False, index=events.index)).fillna(False) == True
 
-    ev, _ = build_possessions(events)
-    ev = ev.reset_index(drop=True)
-    is_shot = ev["is_shot"].fillna(False) == True
-    is_kp = ev.get("is_key_pass", pd.Series(False, index=ev.index)).fillna(False) == True
-    typ = ev["type"].astype(str) if "type" in ev else pd.Series("", index=ev.index)
-    team = ev["team_id"] if "team_id" in ev else pd.Series(0, index=ev.index)
-    minute = ev["minute"] if "minute" in ev else pd.Series(0, index=ev.index)
-    xg = ev["xG"].fillna(0) if "xG" in ev else pd.Series(0.0, index=ev.index)
-    goal = (
-        ev["is_goal"].fillna(False) == True if "is_goal" in ev else pd.Series(False, index=ev.index)
+    shots = events[flag("is_shot") & ~flag("is_own_goal") & ~flag("is_penalty_shootout")]
+    xg = pd.to_numeric(shots.get("xG", pd.Series(0.0, index=shots.index)), errors="coerce").fillna(
+        0
     )
-    own = (
-        ev["is_own_goal"].fillna(False) == True
-        if "is_own_goal" in ev
-        else pd.Series(False, index=ev.index)
-    )
-    big = (
-        ev["big_chance"].fillna(False) == True
-        if "big_chance" in ev
-        else pd.Series(False, index=ev.index)
-    )
-
-    shot_idx = list(ev.index[is_shot])
-    for i in shot_idx:
-        t = team.iloc[i]
-        shooter = ev["player"].iloc[i]
-        creator = None
-        # Events outside any possession - the whistle, a card, a formation
-        # change - carry no possession id, and the column is nullable, so
-        # comparing one to the shot's own id yields NA rather than True or
-        # False. A card shown seconds before a shot used to end the run here
-        # with "boolean value of NA is ambiguous". An event with no possession
-        # is not in the shot's possession, which is the same answer the walk
-        # back wants: stop looking.
-        shot_possession = ev["possession_id"].iloc[i]
-        j = i - 1
-        while (
-            j >= 0
-            and (i - j) <= 6
-            and 0 <= ev["_clock_seconds"].iloc[i] - ev["_clock_seconds"].iloc[j] <= 15
-        ):
-            step_possession = ev["possession_id"].iloc[j]
-            if (
-                pd.isna(step_possession)
-                or pd.isna(shot_possession)
-                or step_possession != shot_possession
-            ):
-                break
-            if (
-                is_kp.iloc[j]
-                and typ.iloc[j] == "Pass"
-                and str(ev["outcome"].iloc[j]).lower() == "successful"
-                and team.iloc[j] == t
-                and _valid_name(ev["player"].iloc[j])
-                and ev["player"].iloc[j] != shooter
-            ):
-                creator = ev["player"].iloc[j]
-                break
-            j -= 1
-        if creator is None or not _valid_name(creator):
+    goal, big = flag("is_goal")[shots.index], flag("big_chance")[shots.index]
+    for creator, worth, scored, clear in zip(shots["assist_player"], xg, goal, big):
+        if not _valid_name(creator):
             continue
         c = credits[str(creator)]
-        c["xA"] += float(xg.iloc[i])
+        c["xA"] += float(worth)
         c["sca"] += 1
-        if bool(goal.iloc[i]) and not bool(own.iloc[i]):
-            c["assists"] += 1
-        if bool(big.iloc[i]):
-            c["bcc"] += 1
+        c["assists"] += int(scored)
+        c["bcc"] += int(clear)
     return credits
 
 
@@ -1425,24 +1374,42 @@ def goalkeeper_metrics(events: pd.DataFrame, player: str) -> dict:
         return int(hit.sum())
 
     # Everything the opposition put on target while he was the keeper.
+    part = _get_participation(ev).get(str(player), {"minutes": 0})
+    minutes = int(part.get("minutes", 0))
+    ev_pitch = ev[live_event_mask(ev)]
+    if (
+        not ev_pitch.empty
+        and "start_seconds" in part
+        and "end_seconds" in part
+        and part.get("status") != "unused"
+    ):
+        timeline = _period_timeline(ev)
+        ev_t = ev_pitch.apply(lambda r: _elapsed_event_seconds(r, timeline, 0.0), axis=1)
+        ev_pitch = ev_pitch[(ev_t >= part["start_seconds"]) & (ev_t <= part["end_seconds"])]
+
     team_id = mine["team_id"].dropna()
     team_id = int(team_id.iloc[0]) if len(team_id) else None
-    faced = ev[ev["team_id"].ne(team_id)] if team_id is not None else ev.iloc[0:0]
-    on_target = faced[faced.get("is_shot", False).fillna(False).astype(bool)]
+    faced = ev_pitch[ev_pitch["team_id"].ne(team_id)] if team_id is not None else ev_pitch.iloc[0:0]
+    own_faced = faced.get("is_own_goal", pd.Series(False, index=faced.index)).fillna(False) == True
+    pso_faced = (
+        faced.get("is_penalty_shootout", pd.Series(False, index=faced.index)).fillna(False) == True
+    )
+    on_target = faced[
+        (faced.get("is_shot", False).fillna(False).astype(bool)) & ~own_faced & ~pso_faced
+    ]
     psxg = float(post_shot_xg(on_target).sum()) if len(on_target) else 0.0
 
     conceded = 0
     if "is_goal" in faced and team_id is not None:
-        goals = faced[faced["is_goal"].astype(str).str.lower().eq("true")]
-        own = goals.get("is_own_goal")
-        if own is not None:
-            goals = goals[~own.astype(str).str.lower().eq("true")]
+        goals = faced[
+            (faced["is_goal"].astype(str).str.lower().eq("true")) & ~own_faced & ~pso_faced
+        ]
         conceded = int(len(goals))
 
     saves = count("Save")
     shots_faced = saves + conceded
     stopping = (
-        goalkeeper_shot_stopping(ev, team_id, player)
+        goalkeeper_shot_stopping(ev_pitch, team_id, player)
         if team_id is not None
         else {"goals_prevented": 0.0}
     )
@@ -1457,6 +1424,7 @@ def goalkeeper_metrics(events: pd.DataFrame, player: str) -> dict:
         long_done = int((is_long & ok).sum())
 
     return {
+        "Minutes": minutes,
         # shot stopping
         "Saves": saves,
         "Save %": int(round(100 * saves / shots_faced)) if shots_faced else 0,
@@ -1562,10 +1530,7 @@ def player_metrics(events: pd.DataFrame, player: str) -> dict:
         == True
     )
     npxg = float(scored.loc[~(pen | pso), "xG"].fillna(0).sum()) if "xG" in d else 0.0
-    deep = 0
-    if "end_x" in d.columns:
-        dp = d[isp & (o == "Successful") & ~is_cross]
-        deep = int((dp["end_x"] >= 81).sum())
+    deep = int(deep_completion_mask(d).sum())
     sca = int(cr["sca"])
 
     # ── advanced defence: quality + aggression ──
@@ -1668,7 +1633,7 @@ def player_metrics(events: pd.DataFrame, player: str) -> dict:
         "xA": xa,
         "Big ch.\ncreated": bcc,
         # ── passing / progression ──
-        "Touches": int(len(d)),
+        "Touches": int(touch_mask(d).sum()),
         "Passes": pass_tot,
         "Passes_comp": pass_comp,  # "comp/total" chip
         "Pass %": round(100 * pass_comp / max(pass_tot, 1)),

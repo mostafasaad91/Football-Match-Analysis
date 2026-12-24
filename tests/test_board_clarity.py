@@ -13,7 +13,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import pytest
-from conftest import match_dir
+from conftest import match_dir, match_dir_or_sample
 
 matplotlib.use("Agg")
 
@@ -27,7 +27,7 @@ def v():
 
 @pytest.fixture(scope="module")
 def coventry():
-    out = match_dir("Arsenal_vs_Coventry_3-0")
+    out = match_dir_or_sample("Arsenal_vs_Coventry_3-0")
     if not (out / "match_info.json").exists():
         pytest.skip("Arsenal_vs_Coventry_3-0 has not been rendered")
     return out
@@ -86,17 +86,15 @@ def test_zone_14_lanes_each_have_their_own_colour(v):
 
 
 # ── cropping to the attacking end ───────────────────────────────────────────
-def test_crop_to_attack_shortens_the_figure_to_the_pitch():
+def test_crop_to_attack_shows_the_whole_pitch_and_fits_the_figure_to_it():
+    """Every pitch board draws the full pitch, so each move is seen from where it began."""
     from football_analysis.visuals import visual_redesign_full as full
 
     fig, pitch, side = full.pitch_axes("Shot Map · Test", "x")
     full.draw_long_pitch(pitch)
-    tall = fig.get_size_inches()[1]
     full.crop_to_attack(pitch, side, 55.0)
-    short = fig.get_size_inches()[1]
     low, high = pitch.get_ylim()
-    assert short < tall
-    assert low == 55.0 and high > full.PITCH_LENGTH
+    assert low < 0 and high > full.PITCH_LENGTH
     box = pitch.get_position()
     assert 0 < box.y0 < box.y1 <= 1
     plt.close(fig)
@@ -155,13 +153,29 @@ def test_the_xt_scale_is_shared_by_both_teams(board):
     assert first.get_clim()[1] > 0
 
 
+def test_a_zone_of_control_is_one_place_on_the_grass(board):
+    """Each side's touches come in its own attacking direction; the zones compare one spot."""
+    v, info, events, _xg, figures = board
+    home, away = info["home_id"], info["away_id"]
+    here = events[v.touch_mask(events)].head(4).copy()
+    # Three home touches in the home box, on the right; one away touch on the same grass.
+    here["team_id"] = [home, home, home, away]
+    here["x"], here["y"] = [5.0, 5.0, 5.0, 95.0], [10.0, 10.0, 10.0, 90.0]
+    v.dominating_zones(here)
+    lead = [t for t in _pitch_of(figures[0]).texts if t.get_text().startswith("+")]
+    assert [t.get_text() for t in lead] == ["+2"]
+    x, y = lead[0].get_position()
+    assert x > v.PITCH_WIDTH / 4 and y < v.PITCH_LENGTH / 6
+
+
 # ── the pass map ────────────────────────────────────────────────────────────
 def test_the_pass_map_draws_the_passes_as_arrows(board):
     v, info, events, _xg, figures = board
     v.pass_map(events, info["home_id"], 9)
+    # One pitch per third, and every pass drawn on exactly one of them.
     pitches = [ax for ax in figures[0].axes if ax.get_aspect() == 1.0]
-    assert len(pitches) == 1
-    arrows = [t for t in pitches[0].texts if getattr(t, "arrow_patch", None) is not None]
+    assert len(pitches) == 3
+    arrows = [t for p in pitches for t in p.texts if getattr(t, "arrow_patch", None) is not None]
     passes = events[
         events["team_id"].eq(info["home_id"])
         & events["type"].astype(str).eq("Pass")
@@ -206,11 +220,27 @@ def test_zone_flow_ignores_an_empty_frame(v):
 def test_set_pieces_share_one_shot_scale_and_drop_rows_nobody_used(board):
     v, _info, events, _xg, figures = board
     v.set_pieces(events)
-    panels = [ax for ax in figures[0].axes if ax.patches]
-    assert len(panels) == 2
-    assert panels[0].get_xlim() == panels[1].get_xlim(), "unequal scales invert the comparison"
-    rows = [len(ax.get_yticklabels()) for ax in panels]
-    assert rows[0] == rows[1]
+    (panel,) = [ax for ax in figures[0].axes if ax.patches]
+    counts = {}
+    for bar in panel.patches:
+        # A bar's count is the bold figure level with it, on the bar's own side.
+        middle, left = bar.get_y() + bar.get_height() / 2, bar.get_x()
+        ends = (left, left + bar.get_width())
+        near = [
+            t
+            for t in panel.texts
+            if t.get_text().isdigit()
+            and abs(t.get_position()[1] - middle) < 0.01
+            and min(abs(t.get_position()[0] - e) for e in ends) < 0.2
+        ]
+        counts[bar.get_width()] = int(near[0].get_text())
+    per_shot = [width / count for width, count in counts.items()]
+    assert np.allclose(per_shot, per_shot[0]), "unequal scales invert the comparison"
+    said = [t.get_text() for t in panel.texts]
+    names = {"Open play", "Corners", "Free kicks", "Throw-ins", "Penalties"}
+    drawn = [name for name in said if name in names]
+    assert len(drawn) * 2 == len(panel.patches) + said.count("none")
+    assert said.count("none") <= len(drawn), "a row neither side used"
 
 
 def test_goal_origins_draws_one_pitch_per_goal(board):

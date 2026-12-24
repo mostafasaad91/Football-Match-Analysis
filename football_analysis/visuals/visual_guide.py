@@ -1,6 +1,57 @@
 """Reader-facing metric purpose for every production chart family."""
 
 GUIDES = [
+    # Specific families first: the lookup takes the first token found in the
+    # file name, and "defensive_shape" was answered by "defensive_activity"'s
+    # text about tackles, while three pages fell through to the generic line.
+    (
+        "xpass_risk_reward",
+        "Each circle is a player: further right for harder passes (1 − xPass), higher for more threat added by the completed ones (xT), bigger for more passes. The bars set the passes each completed against the number the xPass model expected.",
+    ),
+    (
+        "crosses_cutbacks",
+        "Every cross and cutback on the attacking half. A bold arrow ending in a circle led to a shot within 6 seconds and carries the name and minute; a plain one reached a team-mate, a dark one did not. The rows below count each kind.",
+    ),
+    (
+        "carries_progression",
+        "Runs with the ball that took a side clearly closer to goal, read from where a player got the ball to where it was next played, since the feed has no carries. Those ending in a circle reached the box. The rows compare metres gained by carry and by pass.",
+    ),
+    (
+        "pass_archetypes",
+        "Every pass sorted into one of ten kinds by a model that groups passes by start, length and direction, as a share of each side's total with the count beside it. Compare the shares, since the two totals differ.",
+    ),
+    (
+        "counterpress_5s",
+        "Every ball lost in open play, linked to where the side won it back within 5 seconds. A filled circle is a ball won, a dark one a challenge that did not win it, a grey dot neither. The rows split the losses by third.",
+    ),
+    (
+        "buildup_tempo",
+        "Spells on the ball grouped by how they went forward, with the shots and xG each kind gave, and by how far they got. The pace is the median metres gained towards goal a second.",
+    ),
+    (
+        "set_piece_routines",
+        "Every corner and every free kick passed from the attacking half. A bold arrow ending in a circle led to a shot within 10 seconds; a plain one reached a team-mate, a dark one did not. The rows count the swing and the short ones.",
+    ),
+    (
+        "gk_distribution",
+        "Each goalkeeper's passes from their own goal, bright when completed, with filled circles where they came for the ball and open ones for saves and pick-ups. The rows split the passes by length and set the total against the xPass model.",
+    ),
+    (
+        "defensive_shape",
+        "Lines are a rolling median of five-minute windows: how high each side made its defensive actions, and how far apart its touches were spread up the pitch. Higher on the first panel is a higher block; lower on the second is a more compact team.",
+    ),
+    (
+        "press_profile",
+        "Six measures of one press on fixed floors and ceilings, so two matches can be compared. PPDA and losses punished are inverted, so further from the centre is better on every axis; the figures beside each axis are the raw values.",
+    ),
+    (
+        "pass_sonar",
+        "Each wedge is a direction of pass: its length the median distance, its opacity the completion rate, the figure the number attempted. Direction is the pass angle, not the passer's body shape.",
+    ),
+    (
+        "finishing_quality",
+        "Pre-shot xG prices the chance, post-shot xG prices the strike once its placement is known, and goals are what the keeper let through. The verdict compares the strike with every chance created, misses included.",
+    ),
     (
         "xg_flow",
         "Each step adds the xG of a shot; flat sections contain no new shot xG. Compare the timing and quality of chances with the score.",
@@ -11,11 +62,11 @@ GUIDES = [
     ),
     (
         "shot_map",
-        "Location shows where attempts were taken; symbol size encodes xG. Use this to separate shot volume from the quality and location of chances.",
+        "Location shows where attempts were taken; circle size encodes xG. A filled circle is a goal, a dimmed one a save, an open one a block, a crossed one off target, and an open one with a strong ring hit the woodwork. Use this to separate shot volume from the quality and location of chances.",
     ),
     (
         "pass_network",
-        "Circles are touch-based average player locations within the named half, numbered by shirt; the line-up card names them. Each line joins a pair, its weight the completed passes between them in both directions. A ring went off, a square came on. Weight shows volume, not off-ball positioning.",
+        "Circles are touch-based average player locations within the named half, numbered by shirt and named beside it. Each line joins a pair, its weight the completed passes between them in both directions. A faded, ringed player went off and a square came on; an interval change counts from the start of the second half. Weight shows volume, not off-ball positioning.",
     ),
     (
         "xt_map",
@@ -23,7 +74,7 @@ GUIDES = [
     ),
     (
         "pass_map",
-        "Arrows trace recorded pass origins and destinations: completed in the team colour, incomplete dashed, key passes highlighted. Compare route, length and outcome to understand how the ball was moved.",
+        "Each pitch holds the passes played from one third: completed in the team colour, incomplete in grey, key passes drawn thicker. Read the build-up, the progression and the final third separately, and the line under each title for how often the ball went on to the next stage.",
     ),
     (
         "goalkeeper",
@@ -35,7 +86,7 @@ GUIDES = [
     ),
     (
         "xt_per_minute",
-        "Positive movement xT is grouped by event minute. Peaks locate valuable ball progression, including possessions that did not produce a shot.",
+        "Cumulative positive xT from successful passes and carries. A steep climb is a spell of pressure, including possessions that produced no shot; the end of each line is the side's total.",
     ),
     (
         "progressive",
@@ -47,7 +98,7 @@ GUIDES = [
     ),
     (
         "defens",
-        "Recorded tackles, interceptions, blocks and recoveries locate defensive actions. Event frequency does not measure the positioning of players away from the ball.",
+        "Ball-winning actions (tackles won, interceptions, recoveries) on the left, actions that only stopped the attack (clearances, fouls, blocks) on the right. Event locations do not measure positioning away from the ball.",
     ),
     (
         "dominat",
@@ -59,11 +110,11 @@ GUIDES = [
     ),
     (
         "box_entries",
-        "Successful movements from outside into the penalty area measure access. Repeated entries in one possession count separately; they are not distinct attacks.",
+        "Successful movements from outside into the penalty area; the stronger ones were followed by a shot in the same possession. Repeated entries in one possession count separately.",
     ),
     (
         "high_regain",
-        "A high regain is an inferred possession recovery in the advanced zone. Review the next actions to see whether that recovery created box access or a shot.",
+        "A high regain is an open-play recovery in the attacking 40%. Each is marked by what the possession went on to do: nothing, a box entry, or a shot.",
     ),
     (
         "pass_target",
@@ -79,7 +130,7 @@ GUIDES = [
     ),
     (
         "game_state",
-        "The score at the time of each event defines the state. Compare output with the minutes spent level, leading or trailing, including added time.",
+        "The score when a possession starts defines its state. Compare output with the minutes spent level, leading or trailing, including added time.",
     ),
     (
         "player_sequence",
@@ -100,6 +151,22 @@ GUIDES = [
     (
         "shape",
         "Player touch positions are averaged within time windows. Changes can reflect personnel, possession and score state; these are not tracking-based formations.",
+    ),
+    (
+        "creation_corridors",
+        "Each pitch maps completed passes into central Zone 14 and the left/right half-spaces outside the box, alongside cutbacks and through-balls. Compare interior pocket access on the pitch with each corridor's pass total.",
+    ),
+    (
+        "shot_zones_map",
+        "Shading separates the 6-yard box, the rest of the 18-yard box and outside the box; marker shape identifies headed vs first-touch efforts and size scales with xG. Non-penalty xG (npxG) and zone totals sit beneath each pitch.",
+    ),
+    (
+        "high_turnovers_errors",
+        "Each pitch plots the balls a side won in the final third, with the shots that followed, and the errors the other side made near its goal. Compare how many were won with how many led to a shot.",
+    ),
+    (
+        "channels_and_shot_zones",
+        "Creation corridors count completed passes into central Zone 14 and the half-spaces outside the box, alongside through-balls and cutbacks. Shot zones split non-own-goal attempts into the 6-yard box, 18-yard box and outside, while high turnovers and errors measure pressing disruption vs costly mistakes.",
     ),
     (
         "win_probability",

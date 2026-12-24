@@ -18,6 +18,7 @@ import numpy as np
 import pandas as pd
 from matplotlib.patches import FancyBboxPatch, Rectangle
 
+from football_analysis.metrics import printed
 from football_analysis.visuals import crests
 from football_analysis.visuals.typography import display
 
@@ -55,8 +56,14 @@ def _card(fig, rect, radius=0.012):
     return ax
 
 
-def _team_figures(events, xg, team_metrics, team_id, name):
-    """The numbers one side contributes to the page."""
+def _team_figures(events, xg, team_metrics, team_id, name, recorded=None, side=None):
+    """The numbers one side contributes to the page.
+
+    ``recorded`` is the side's block of facts.json (``side`` says which); a number
+    it holds is read from it, otherwise it is computed from the frames as before.
+    Each one read from it is noted for printed_metrics.json.
+    """
+    recorded = recorded or {}
     shots = events[
         events["team_id"].eq(team_id)
         & _flag(events, "is_shot")
@@ -75,16 +82,27 @@ def _team_figures(events, xg, team_metrics, team_id, name):
         return default if np.isnan(value) else value
 
     outcome = shots.get("shot_whoscored_type", pd.Series("", index=shots.index)).astype(str)
+
+    def fact(metric, computed, cast=float, printed_on_page=True):
+        value = recorded.get(metric)
+        if value is not None and side and printed_on_page:
+            printed.pend(metric, side, value)
+        return cast(computed if value is None else value)
+
     return {
-        "xG": float(pd.to_numeric(shots["xG"], errors="coerce").fillna(0).sum()),
-        "xGoT": pick(metric, "xGoT"),
-        "shots": int(len(shots)),
-        "on_target": int(outcome.isin(["Goal", "SavedShot"]).sum()),
-        "big_chances": int(pick(xg_row, "big_chances")),
-        "box_entries": int(pick(metric, "box_entries")),
-        "line_breaking": int(pick(metric, "line_breaking_completed")),
-        "line_breaking_tried": int(pick(metric, "line_breaking_passes")),
-        "field_tilt": pick(metric, "field_tilt"),
+        "xG": fact("xg", pd.to_numeric(shots["xG"], errors="coerce").fillna(0).sum()),
+        "xGoT": fact("xgot", pick(metric, "xGoT")),
+        "shots": fact("shots", len(shots), int),
+        "on_target": fact("on_target", outcome.isin(["Goal", "SavedShot"]).sum(), int),
+        "big_chances": fact("big_chances", pick(xg_row, "big_chances"), int),
+        "box_entries": fact("box_entries", pick(metric, "box_entries"), int),
+        "line_breaking": fact(
+            "line_breaking_completed", pick(metric, "line_breaking_completed"), int
+        ),
+        "line_breaking_tried": fact(
+            "line_breaking_attempted", pick(metric, "line_breaking_passes"), int, False
+        ),
+        "field_tilt": fact("field_tilt", pick(metric, "field_tilt")),
     }
 
 
@@ -94,9 +112,17 @@ def build_square_poster(events, xg, team_metrics, info, out_dir, allow_download=
     home_id, away_id = info["home_id"], info["away_id"]
     home_name, away_name = info["home_name"], info["away_name"]
     colours = {home_id: v.HOME, away_id: v.AWAY}
+    from football_analysis.metrics.facts import load_facts
+
+    sides = ((load_facts(out_dir) or {}).get("sides")) or {}
+    printed.discard_pending()
     figures = {
-        home_id: _team_figures(events, xg, team_metrics, home_id, home_name),
-        away_id: _team_figures(events, xg, team_metrics, away_id, away_name),
+        home_id: _team_figures(
+            events, xg, team_metrics, home_id, home_name, sides.get("home"), "home"
+        ),
+        away_id: _team_figures(
+            events, xg, team_metrics, away_id, away_name, sides.get("away"), "away"
+        ),
     }
 
     fig = plt.figure(figsize=(SIZE_IN, SIZE_IN), facecolor=v.BG)
@@ -111,6 +137,18 @@ def build_square_poster(events, xg, team_metrics, info, out_dir, allow_download=
         fontsize=9,
         ha="right",
     )
+    score_text = fig.text(
+        0.5,
+        0.898,
+        str(info["score"]).replace(":", "–").replace(" ", ""),
+        color=v.TEXT,
+        ha="center",
+        va="center",
+        **display(64),
+    )
+    renderer = fig.canvas.get_renderer()
+    score_box = score_text.get_window_extent(renderer)
+    gap = 0.015 * fig.bbox.width
     for side, x_crest, x_name, align in (
         (home_id, 0.105, 0.17, "left"),
         (away_id, 0.895, 0.83, "right"),
@@ -127,24 +165,19 @@ def build_square_poster(events, xg, team_metrics, info, out_dir, allow_download=
             background=v.BG,
             allow_download=allow_download,
         )
-        fig.text(
-            x_name,
-            0.895,
-            name,
-            color=v.TEXT,
-            ha=align,
-            va="center",
-            **display(40),
-        )
-    fig.text(
-        0.5,
-        0.898,
-        str(info["score"]).replace(":", "–").replace(" ", ""),
-        color=v.TEXT,
-        ha="center",
-        va="center",
-        **display(64),
-    )
+        # Measured, not assumed: at a fixed 40 pt "Nottingham Forest" ran
+        # under the score. Shrink the name until it stops short of it.
+        label = fig.text(x_name, 0.895, name, color=v.TEXT, ha=align, va="center", **display(40))
+        size = 40.0
+        while size > 18:
+            box = label.get_window_extent(renderer)
+            clear = (
+                box.x1 <= score_box.x0 - gap if align == "left" else box.x0 >= score_box.x1 + gap
+            )
+            if clear:
+                break
+            size -= 2
+            label.set_fontsize(size)
     fig.add_artist(
         Rectangle((0.05, 0.835), 0.45, 0.004, transform=fig.transFigure, color=v.HOME, lw=0)
     )
@@ -237,6 +270,7 @@ def build_square_poster(events, xg, team_metrics, info, out_dir, allow_download=
     )
     end_minute = max(90.0, float(minute.max()))
     ceiling = 0.4
+    finals = {}
     for side in (home_id, away_id):
         shots = events[
             events["team_id"].eq(side)
@@ -274,17 +308,27 @@ def build_square_poster(events, xg, team_metrics, info, out_dir, allow_download=
                 fontsize=9,
                 fontweight="bold",
             )
+        finals[side] = float(ys[-1])
+    flow.set_xlim(0, end_minute + 1)
+    flow.set_ylim(0, ceiling * 1.18)
+    # The two end figures, pushed apart when the totals finish close: 2.14 and
+    # 2.05 at Levante printed one on top of the other. 26pt display type needs
+    # about a tenth of the axis height between centres.
+    gap = ceiling * 1.18 * 0.11
+    (low_side, low), (high_side, high) = sorted(finals.items(), key=lambda kv: kv[1])
+    if high - low < gap:
+        middle = (high + low) / 2
+        low, high = middle - gap / 2, middle + gap / 2
+    for side, at in ((low_side, low), (high_side, high)):
         flow.text(
             end_minute + 2.2,
-            float(ys[-1]),
-            f"{ys[-1]:.2f}",
+            at,
+            f"{finals[side]:.2f}",
             color=colours[side],
             va="center",
             clip_on=False,
             **display(26),
         )
-    flow.set_xlim(0, end_minute + 1)
-    flow.set_ylim(0, ceiling * 1.18)
     flow.grid(axis="y", color=v.GRID, lw=0.9)
     flow.set_axisbelow(True)
     flow.axvline(45, color=v.GRID, lw=1.0, ls=(0, (3, 4)))
@@ -383,6 +427,8 @@ def build_square_poster(events, xg, team_metrics, info, out_dir, allow_download=
     fig.text(0.95, 0.022, "MOSTAFA SAAD", color=v.MUTED, ha="right", **display(13))
 
     out = Path(out_dir) / FILENAME
+    printed.attach(FILENAME)
     fig.savefig(out, dpi=DPI, facecolor=v.BG)
     plt.close(fig)
+    printed.flush(out_dir)
     return out

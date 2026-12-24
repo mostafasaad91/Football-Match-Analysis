@@ -11,6 +11,7 @@ from football_analysis.metrics.match_metrics import (
     progressive_pass_mask,
     box_entry_mask,
     goalkeeper_shot_stopping,
+    kept_goal,
     touch_mask,
     live_event_mask,
     is_restart_event,
@@ -98,7 +99,7 @@ def player_observations(events, players):
         creation = credits.get(str(name), {})
         xa = (
             creation.get("xA", creation.get("xa", 0.0))
-            if isinstance(creation, dict) and "is_key_pass" in events and "xG" in events
+            if isinstance(creation, dict) and "assist_player" in events and "xG" in events
             else np.nan
         )
         chain = sequence.get(str(name), {})
@@ -136,13 +137,22 @@ def player_observations(events, players):
                 tackles_won=int((g["type"].eq("Tackle") & g["_good"]).sum()),
                 clearances=int(g["type"].eq("Clearance").sum()),
                 goals=int(g["_goal"].sum()),
-                saves=int(g["type"].eq("Save").sum()),
+                # Without the outfielder blocks the feed files as "Save": more
+                # than half of all Save rows are a defender in front of a shot.
+                saves=int(
+                    (
+                        g["type"].eq("Save")
+                        & ~g.get("qualifier_names", pd.Series("", index=g.index))
+                        .astype(str)
+                        .str.contains("OutfielderBlock", na=False)
+                    ).sum()
+                ),
                 claims=int(g["type"].eq("Claim").sum()),
                 sweeps=int(g["type"].eq("KeeperSweeper").sum()),
                 # Post-shot xG faced minus goals conceded; a keeper's figure only.
                 goals_prevented=(
                     goalkeeper_shot_stopping(events, tid, name)["goals_prevented"]
-                    if role.upper() in {"GK", "GOALKEEPER"}
+                    if kept_goal(role, g["type"])
                     else np.nan
                 ),
             )
@@ -181,7 +191,8 @@ def possession_observations(events):
         box_at = clock[box & (clock >= reach_at)].min() if box.any() and reach.any() else np.nan
         # An own goal is not this possession reaching a shot; without the
         # exclusion a side that forced one was credited with the attempt.
-        shot = flags(g, "is_shot") & ~flags(g, "is_own_goal") & (clock >= box_at)
+        shots = flags(g, "is_shot") & ~flags(g, "is_own_goal")
+        shot = shots & (clock >= box_at)
         first_shot = clock[shot].min() if shot.any() else np.nan
         from football_analysis.metrics.match_metrics import blocked_shot_mask
 
@@ -207,7 +218,7 @@ def possession_observations(events):
                     regain and pd.notna(box_at) and box_at - p["start_time"] <= 12
                 ),
                 "shot_within_12": bool(
-                    regain and ((flags(g, "is_shot")) & ((clock - p["start_time"]) <= 12)).any()
+                    regain and (shots & ((clock - p["start_time"]) <= 12)).any()
                 ),
             }
         )
@@ -229,6 +240,7 @@ def entry_routes(actions, team_id):
             & actions["team_id"].eq(team_id)
             & (actions["_clock_seconds"] >= e["_clock_seconds"])
         ]
+        shots = tail[flags(tail, "is_shot") & ~flags(tail, "is_own_goal")]
         y = float(e["y"])
         end_y = float(e["end_y"])
         # Opta y=0 is the right touchline in the normalized attacking frame.
@@ -260,8 +272,8 @@ def entry_routes(actions, team_id):
                 y=y,
                 end_x=e["end_x"],
                 end_y=end_y,
-                shot_followed=bool(flags(tail, "is_shot").any()),
-                xG_followed=numeric(tail[flags(tail, "is_shot")], "xG").sum(),
+                shot_followed=not shots.empty,
+                xG_followed=numeric(shots, "xG").sum(),
             )
         )
     return pd.DataFrame(
@@ -414,7 +426,8 @@ def build_insights(events, players, info):
         box = (
             (numeric(tail, "x") >= BOX_X) & numeric(tail, "y").between(BOX_Y_MIN, BOX_Y_MAX)
         ) | box_entry_mask(tail)
-        shot = flags(tail, "is_shot")
+        # An own goal by the side that won the ball is no shot of theirs.
+        shot = flags(tail, "is_shot") & ~flags(tail, "is_own_goal")
         losses.append(
             dict(
                 team_id=current.team_id,

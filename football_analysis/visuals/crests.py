@@ -27,6 +27,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+import os
 import numpy as np
 from matplotlib import colors as mcolors
 from matplotlib.patches import Ellipse, FancyBboxPatch
@@ -58,7 +59,24 @@ def _draw(fig, image: np.ndarray, x: float, y: float, width: float, zorder: floa
     """
     height = width * fig.get_figwidth() / fig.get_figheight()
     ax = fig.add_axes([x - width / 2, y - height / 2, width, height], zorder=zorder)
-    ax.imshow(image, interpolation="lanczos", aspect="auto")
+    # The cached crests are 70 px. Lanczos on straight (not premultiplied)
+    # alpha rings at every transparent edge, which drew a dotted halo round
+    # each crest once it was shown large. Pillow resamples RGBA premultiplied,
+    # so the crest is enlarged there first and only smoothed here.
+    target_px = width * fig.get_figwidth() * fig.dpi
+    if image.shape[1] < target_px * 0.8:
+        try:
+            from PIL import Image as _Image
+
+            scale = max(2, int(np.ceil(target_px / image.shape[1])))
+            image = np.asarray(
+                _Image.fromarray(image).resize(
+                    (image.shape[1] * scale, image.shape[0] * scale), _Image.LANCZOS
+                )
+            )
+        except Exception:
+            pass
+    ax.imshow(image, interpolation="antialiased", aspect="auto")
     ax.set_axis_off()
     ax.patch.set_alpha(0.0)
 
@@ -68,7 +86,7 @@ def _draw(fig, image: np.ndarray, x: float, y: float, width: float, zorder: floa
 # light, because of the pale shield behind the lion, but its claret border and
 # blue field both clear the page comfortably and it needs no plate at all.
 _PIXEL_CONTRAST_FLOOR = 2.0
-_MIN_READABLE_FRACTION = 0.30
+_MIN_READABLE_FRACTION = 0.40
 
 # The plate itself. Slate rather than near-black on paper: a crest tile is
 # meant to read as a deliberate badge, not as a hole in the page.
@@ -271,14 +289,32 @@ def place_crest(
 
 
 LOGO_PATH = ROOT / "assets" / "logo.jpg"
-_LOGO_MEMO: list = []
+# Keyed by theme: the dark badge is brightened, the light one is not, and a
+# single slot handed the first theme's badge to every later one.
+_LOGO_MEMO: dict = {}
 
 
 def logo_image() -> np.ndarray | None:
     """The publisher's badge, or None on a clone that does not carry it."""
-    if not _LOGO_MEMO:
-        _LOGO_MEMO.append(_load(LOGO_PATH) if LOGO_PATH.exists() else None)
-    return _LOGO_MEMO[0]
+    theme = os.environ.get("MATCH_ANALYSIS_THEME", "dark").strip().lower()
+    if theme not in _LOGO_MEMO:
+        image = _load(LOGO_PATH) if LOGO_PATH.exists() else None
+        if image is not None:
+            # The JPEG carries its own black ground. On a pure-black page that
+            # was invisible; on the Midnight gradient it is a black square.
+            # Fade the near-black pixels out so only the mark itself lands.
+            # (On a light page place_logo() still lays a dark plate under it.)
+            rgb = image[..., :3].astype(np.float32)
+            luminance = rgb.max(axis=2)
+            alpha = np.clip((luminance - 24.0) / 40.0, 0.0, 1.0) * 255.0
+            image = image.copy()
+            image[..., 3] = np.minimum(image[..., 3], alpha.astype(np.uint8))
+            if theme not in {"light", "black", "amoled"}:
+                # On the dark page the grey-white strokes went dim once
+                # scaled to header size: lift them to full brightness.
+                image[..., :3] = np.clip(rgb * 1.6 + 40, 0, 255).astype(np.uint8)
+        _LOGO_MEMO[theme] = image
+    return _LOGO_MEMO[theme]
 
 
 def place_logo(fig, x: float, y: float, *, width: float, background: str = "#000000") -> bool:

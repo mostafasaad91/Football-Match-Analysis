@@ -5,6 +5,7 @@ import pandas as pd
 from football_analysis.metrics.match_metrics import (
     goalkeeper_name,
     goalkeeper_shot_stopping,
+    kept_goal,
     post_shot_xg,
 )
 
@@ -99,3 +100,31 @@ def test_ids_from_a_csv_still_match():
 def test_the_keeper_is_found_from_keeper_only_actions():
     assert goalkeeper_name(_match(), KEEPER_TEAM) == "Keeper"
     assert goalkeeper_name(_match(), SHOOTERS) == ""
+
+
+def test_a_keeper_answers_only_for_the_shots_of_his_own_minutes():
+    """A keeper hurt after half an hour was charged with the four goals his deputy let in."""
+    events = pd.DataFrame(
+        [
+            {**_shot("SavedShot"), "minute": 10},
+            {**_keeper("SubstitutionOff"), "minute": 32},
+            {**_keeper("SubstitutionOn", player="Deputy"), "minute": 32},
+            {**_shot("Goal"), "minute": 33},
+            {**_shot("Goal"), "minute": 56},
+        ]
+    ).assign(second=0, period_code="1h")
+    first = goalkeeper_shot_stopping(events, KEEPER_TEAM, "Keeper")
+    deputy = goalkeeper_shot_stopping(events, KEEPER_TEAM, "Deputy")
+    side = goalkeeper_shot_stopping(events, KEEPER_TEAM)
+    assert (first["on_target_faced"], first["goals_conceded"]) == (1, 0)
+    assert (deputy["on_target_faced"], deputy["goals_conceded"]) == (2, 2)
+    assert side["on_target_faced"] == 3 and side["goals_conceded"] == 2
+    assert not first["whole_match"] and not deputy["whole_match"] and side["whole_match"]
+
+
+def test_a_deputy_keeper_filed_as_a_substitute_is_a_keeper():
+    """His goals prevented was left blank, so the goals he let in were in no keeper's row."""
+    assert kept_goal("GK", pd.Series(["Pass"]))
+    assert kept_goal("Sub", pd.Series(["Pass", "KeeperPickup"]))
+    assert not kept_goal("Sub", pd.Series(["Pass", "Save"]))  # an outfield block is a Save too
+    assert not kept_goal("DR", pd.Series(["KeeperPickup"]))  # a defender in goal at the end

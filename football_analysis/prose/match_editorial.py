@@ -55,14 +55,33 @@ def headline(c):
     return f"{home} {hg}-{ag} {away}: {thesis}" + (f" — {date}" if date else "")
 
 
+def scored_from_chances(c):
+    """(home, away) goals without the opponent's own goals, which no xG was put on."""
+    gifts = [r["team_id"] for r in c.get("goal_rows") or [] if r.get("own_goal")]
+    return (
+        c["home_goals"] - gifts.count(c.get("away_id")),
+        c["away_goals"] - gifts.count(c.get("home_id")),
+    )
+
+
 def result_read(c):
     hg, ag = c["home_goals"], c["away_goals"]
     h, a = c["home_xG"], c["away_xG"]
     first = f"{c['home']} and {c['away']} finished {hg}–{ag}, with {h:.2f} and {a:.2f} expected goals respectively."
+
     # Evaluate each side independently: opposite finishing deviations can cancel.
+    # "Man City scored -2.07 relative to its xG" read as a negative goal count.
+    def against(team, goals, xg):
+        diff = goals - xg
+        if abs(diff) < 0.05:
+            return f"{team} scored about what its chances were worth"
+        return f"{team} scored {abs(diff):.2f} {'more' if diff > 0 else 'fewer'} than its xG"
+
+    from_home, from_away = scored_from_chances(c)
+    apart = ", own goals apart" if (from_home, from_away) != (hg, ag) else ""
     second = (
-        f"{c['home']} scored {hg - h:+.2f} relative to its xG; "
-        f"{c['away']} scored {ag - a:+.2f}. These single-match differences describe execution and variation, not stable finishing ability."
+        f"{against(c['home'], from_home, h)}; {against(c['away'], from_away, a)}{apart}. "
+        "These single-match differences describe execution and variation, not stable finishing ability."
     )
     return first + " " + second
 
@@ -285,6 +304,36 @@ RULES = [
         [],
         "Illustrative result state",
         "This score-and-time heuristic is not a calibrated forecast. Probability estimates before full time should not be used as betting or performance claims.",
+    ),
+    (
+        "creation_corridors",
+        [],
+        "Interior creation corridors & cutback routes",
+        "Tracks completed Zone 14 and half-space passes paired with cutbacks and through-balls attacking the box.",
+    ),
+    (
+        "shot_zones_map",
+        [],
+        "Penalty-box shot zones & finish anatomy",
+        "Separates six-yard box, 18-yard box and outside attempts with headers, first-touch strikes and goals marked.",
+    ),
+    (
+        "high_turnovers_errors",
+        [],
+        "High turnovers forced & defensive errors",
+        "Maps attacking-third ball wins linked to shots alongside errors forced near goal and expected-points summary.",
+    ),
+    (
+        "pressing_timeline",
+        [],
+        "Pressing intensity curve (15-minute PPDA)",
+        "Compares rolling PPDA windows across ninety minutes to show when each block stepped higher or dropped deeper.",
+    ),
+    (
+        "control_and_points",
+        [],
+        "Simulated win odds, expected points & control",
+        "Replays every recorded shot at its xG weight alongside minute-by-minute result probability curves.",
     ),
 ]
 

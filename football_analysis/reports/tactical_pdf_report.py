@@ -285,14 +285,19 @@ def _clock(frame: pd.DataFrame) -> pd.Series:
 
 
 def _goal_summary(events: pd.DataFrame, team_names: dict[int, str]) -> tuple[list[dict], str]:
+    from football_analysis.metrics.match_metrics import play_order
+
     pso = _bool(events.get("is_penalty_shootout", pd.Series(False, index=events.index)))
     goals = events[_bool(events.get("is_goal", pd.Series(False, index=events.index))) & ~pso].copy()
-    goals = goals.sort_values(["minute", "second", "event_id"], kind="stable")
+    goals = play_order(goals)
     rows: list[dict] = []
     running = {team_id: 0 for team_id in team_names}
     for _, goal in goals.iterrows():
         team_id = int(goal["team_id"])
-        running[team_id] = running.get(team_id, 0) + 1
+        own = bool(_bool(pd.Series([goal.get("is_own_goal")])).iloc[0])
+        # An own goal is logged against the scorer's side and counts for the other.
+        credited = next((t for t in team_names if t != team_id), team_id) if own else team_id
+        running[credited] = running.get(credited, 0) + 1
         # str(goal.get("player", "Goal")) returns "nan" when the column exists
         # and the cell is empty — the default only covers a missing key — so a
         # goal with no recorded scorer was reported as "scored through nan".
@@ -313,11 +318,12 @@ def _goal_summary(events: pd.DataFrame, team_names: dict[int, str]) -> tuple[lis
                 # side, so the flag is what lets a reader credit the right one.
                 "assist": _text(goal.get("assist_player")),
                 "penalty": bool(_bool(pd.Series([goal.get("is_penalty")])).iloc[0]),
-                "own_goal": bool(_bool(pd.Series([goal.get("is_own_goal")])).iloc[0]),
+                "own_goal": own,
             }
         )
     timeline = " | ".join(
-        f"{row['minute']}' {row['player'].split()[-1] if row['player'] else 'unknown'} ({row['team']})"
+        f"{row['minute']}' {row['player'].split()[-1] if row['player'] else 'unknown'} "
+        f"({row['team']}{', own goal' if row['own_goal'] else ''})"
         for row in rows
     )
     return rows, timeline
@@ -335,9 +341,12 @@ def _player_leaders(
         if team_id is not None
         else events.iloc[0:0].copy()
     )
-    goals = frame[_bool(frame.get("is_goal", pd.Series(False, index=frame.index)))]
+    own_goal = _bool(frame.get("is_own_goal", pd.Series(False, index=frame.index)))
+    goals = frame[_bool(frame.get("is_goal", pd.Series(False, index=frame.index))) & ~own_goal]
     goal_counts = goals.groupby("player").size().sort_values(ascending=False)
-    shots = frame[_bool(frame.get("is_shot", pd.Series(False, index=frame.index)))].copy()
+    shots = frame[
+        _bool(frame.get("is_shot", pd.Series(False, index=frame.index))) & ~own_goal
+    ].copy()
     shots["xG"] = pd.to_numeric(shots.get("xG", 0), errors="coerce").fillna(0)
     shot_xg = shots.groupby("player")["xG"].sum().sort_values(ascending=False)
     passes = frame[
@@ -571,6 +580,10 @@ def build_context(
         context[f"{side}_gk_prevented"] = stopping["goals_prevented"]
         context[f"{side}_gk_parried_danger"] = stopping["parried_danger"]
         context[f"{side}_gk_errors"] = stopping["errors_to_shot"]
+        context[f"{side}_gk_whole_match"] = stopping["whole_match"]
+        context[f"{side}_goal_prevented"] = goalkeeper_shot_stopping(events, team_id)[
+            "goals_prevented"
+        ]
 
     context["influence"] = pitch_control(events, home_id, away_id)[1]
     context["date"] = match_info.get("date", "")
@@ -1597,7 +1610,9 @@ class TacticalPDF:
                 c.drawCentredString(x_crest, mid - 7, _club_initials(name))
             measure = centre - 95 - (left + 110)
             size = self._cv2_fit(name, COVER_TEXT, 22, measure)
-            manager = str(managers.get(side) or "").strip() if isinstance(managers, dict) else ""
+            from football_analysis.metrics.match_facts import manager_display_name
+
+            manager = manager_display_name(managers.get(side)) if isinstance(managers, dict) else ""
             sub = "  ·  ".join(p for p in (manager, self._cv2_shape(side)) if p)
             c.setFillColor(TEXT)
             c.setFont(COVER_TEXT, size)
@@ -2616,7 +2631,9 @@ def build_tactical_pdf(
     try:
         from football_analysis.prose.match_article import cover_headline
 
-        context["headline"] = cover_headline(events, xg, team_metrics, player_metrics, match_info)
+        context["headline"] = cover_headline(
+            events, xg, team_metrics, player_metrics, match_info, Path(output).parent
+        )
     except Exception:
         context["headline"] = ""
 
@@ -2699,6 +2716,49 @@ def build_tactical_pdf(
     )
     for path in groups["Player Impact Appendix"]:
         report.visual(path, "Player Impact", next_visual[path.resolve()])
+    report.save()
+    return output
+
+
+COVER_PAGE_NAME = ".cover_page.pdf"
+
+
+def build_cover_page(
+    output_dir: Path,
+    events: pd.DataFrame,
+    xg: pd.DataFrame,
+    team_metrics: pd.DataFrame,
+    player_metrics: pd.DataFrame,
+    match_info: dict,
+) -> Path:
+    """Write the report's cover card alone, for the article to open on.
+
+    The article's cover image used to be page one of the full board-by-board
+    report, which meant building that whole report in every package just to
+    take its first page. Same card, one page.
+    """
+    global HOME, AWAY
+    if USE_REAL_TEAM_KIT_COLORS:
+        home_hex = str((match_info or {}).get("home_color") or "").strip() or C_HOME
+        away_hex = str((match_info or {}).get("away_color") or "").strip() or C_AWAY
+    else:
+        home_hex, away_hex = C_HOME, C_AWAY
+    HOME = _as_pdf_color(home_hex, _DEFAULT_HOME)
+    AWAY = _as_pdf_color(away_hex, _DEFAULT_AWAY)
+    output = Path(output_dir) / COVER_PAGE_NAME
+    context = build_context(events, xg, team_metrics, player_metrics, match_info)
+    context["home_color"] = home_hex
+    context["away_color"] = away_hex
+    try:
+        from football_analysis.prose.match_article import cover_headline
+
+        context["headline"] = cover_headline(
+            events, xg, team_metrics, player_metrics, match_info, Path(output_dir)
+        )
+    except Exception:
+        context["headline"] = ""
+    report = TacticalPDF(output, context)
+    report.cover()
     report.save()
     return output
 

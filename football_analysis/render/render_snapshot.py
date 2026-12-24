@@ -133,7 +133,33 @@ def refresh_publication(
 # Team metrics added after a package was written. They are deterministic
 # functions of the saved events, so a snapshot fills them in rather than
 # publishing a board that reads "unavailable" for something the match has.
-_LATE_TEAM_COLUMNS = ("xGoT", "line_breaking_passes", "line_breaking_completed")
+_LATE_TEAM_COLUMNS = (
+    "xGoT",
+    "line_breaking_passes",
+    "line_breaking_completed",
+    "zone14_passes",
+    "right_half_space_passes",
+    "left_half_space_passes",
+    "half_space_passes",
+    "npxG",
+    "small_box_shots",
+    "small_box_xg",
+    "box_shots",
+    "box_xg",
+    "out_of_box_shots",
+    "out_of_box_xg",
+    "headed_shots",
+    "headed_xg",
+    "first_touch_shots",
+    "first_touch_xg",
+    "high_turnovers",
+    "high_turnovers_to_shot",
+    "high_turnover_goals",
+    "high_turnover_xG",
+    "errors",
+    "errors_to_shot",
+    "errors_to_goal",
+)
 
 
 def _backfill_team_metrics(events, info, team_frame):

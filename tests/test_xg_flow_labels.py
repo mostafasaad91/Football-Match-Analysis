@@ -10,11 +10,12 @@ import matplotlib
 
 matplotlib.use("Agg")
 
+from matplotlib.text import Text
 import matplotlib.pyplot as plt
 import pandas as pd
 import pytest
 
-from football_analysis.visuals import visual_redesign_preview as base
+from football_analysis.visuals import visual_redesign_full as full
 
 
 def _shot(minute, team, xg, goal=False, player="Someone"):
@@ -32,10 +33,10 @@ def _shot(minute, team, xg, goal=False, player="Someone"):
 
 
 @pytest.fixture
-def close_match(tmp_path, monkeypatch):
-    monkeypatch.setattr(base, "OUT_DIR", tmp_path)
-    monkeypatch.setattr(base, "COMPARE_DIR", tmp_path)
-    home, away = base.HOME_ID, base.AWAY_ID
+def close_match(tmp_path):
+    info = {"home_id": 1, "away_id": 2, "home_name": "Home", "away_name": "Away", "score": "4-1"}
+    full.configure_match(info, tmp_path)
+    home, away = 1, 2
     rows = [
         _shot(1, home, 0.05, True, "Early One"),
         _shot(2, home, 0.20, True, "Early Two"),
@@ -52,10 +53,7 @@ def _boxes(fig, wanted):
     fig.canvas.draw()
     renderer = fig.canvas.get_renderer()
     return [
-        text.get_window_extent(renderer)
-        for ax in fig.axes
-        for text in ax.texts
-        if wanted(text.get_text())
+        text.get_window_extent(renderer) for text in fig.findobj(Text) if wanted(text.get_text())
     ]
 
 
@@ -70,20 +68,20 @@ def _overlapping(boxes):
 
 def test_close_totals_and_goal_labels_do_not_overlap(close_match, monkeypatch):
     kept = {}
-    monkeypatch.setattr(base, "save", lambda fig, name: kept.setdefault("fig", fig))
-    base.theme()
-    base.xg_flow(close_match)
+    monkeypatch.setattr(full, "save", lambda fig, name: kept.setdefault("fig", fig))
+    full.xg_flow(close_match)
     fig = kept["fig"]
     try:
-        # home finishes on 1.10 and away on 1.22: the two totals and their captions
-        totals = _boxes(fig, lambda s: s in {"1.10", "1.22"} or s.startswith("xG  ·"))
-        assert len(totals) == 4
-        assert not _overlapping(totals)
-        names = _boxes(fig, lambda s: s.split("  ")[0] in {"One", "Two", "Man"})
+        # home finishes on 1.10 and away on 1.22: the two names at the ends of the lines
+        # and the shots under them
+        ends = _boxes(fig, lambda s: s in {"Home", "Away"} or s.endswith(" shots"))
+        assert len(ends) == 4
+        assert not _overlapping(ends)
+        names = _boxes(fig, lambda s: s.split(" ")[0] in {"One", "Two", "Man"})
         assert len(names) == 5
         assert not _overlapping(names)
         # no goal label runs off the left edge over the axis figures
-        plot = next(ax for ax in fig.axes if ax.get_xlabel() == "MATCH MINUTE")
+        plot = max(fig.axes, key=lambda ax: ax.get_position().height)
         left = plot.get_window_extent(fig.canvas.get_renderer()).x0
         assert all(box.x0 >= left - 1 for box in names)
     finally:

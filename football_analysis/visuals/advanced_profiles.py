@@ -2,6 +2,9 @@
 
 from football_analysis.visuals.typography import display
 import re
+import textwrap
+from typing import Any
+
 import numpy as np
 import pandas as pd
 from matplotlib.patches import Rectangle, Wedge, Circle
@@ -207,7 +210,7 @@ _TABLE = {
             [
                 ("Shots", "shots"),
                 ("xG", "xG"),
-                ("Inferred xA", "xA"),
+                ("xA", "xA"),
                 ("Positive xT", "positive_xT"),
                 ("xGBuildup", "xGBuildup"),
             ],
@@ -472,6 +475,33 @@ def _people_for(events, players, info):
     return _PEOPLE_CACHE[key]
 
 
+def _player_tactical_snapshot(
+    events: pd.DataFrame, player_name: Any, team_id: Any = None
+) -> tuple[pd.DataFrame, pd.DataFrame, int, int, str]:
+    """Shared tactical snapshot counts so cards and article captions agree."""
+    from football_analysis.metrics.match_metrics import FINAL_THIRD_X, touch_mask
+    from football_analysis.metrics.player_advanced import _DEFENSIVE_TYPES
+
+    mask = events.player.astype(str).eq(str(player_name))
+    if team_id is not None and "team_id" in events.columns:
+        mask &= events.team_id.eq(team_id)
+    g = events[mask]
+    g = g[numeric(g, "x", np.nan).notna() & numeric(g, "y", np.nan).notna()]
+    touches = g[touch_mask(g)]
+    defensive_actions = int(g.type.isin(_DEFENSIVE_TYPES).sum()) if "type" in g.columns else 0
+    defensive_third_x = 100.0 - FINAL_THIRD_X
+    bounds = [
+        (0.0, defensive_third_x),
+        (defensive_third_x, FINAL_THIRD_X),
+        (FINAL_THIRD_X, 100.01),
+    ]
+    counts = [
+        int(touches.x.between(lo, hi, inclusive="left").sum()) if len(touches) else 0
+        for lo, hi in bounds
+    ]
+    return g, touches, defensive_actions, counts[-1], " / ".join(str(c) for c in counts)
+
+
 def profile_caption(events, players, info, player_name):
     """The paragraph for one player's card, computed without drawing it.
 
@@ -494,42 +524,24 @@ def profile_caption(events, players, info, player_name):
         reverse=True,
     )
 
-    own = events[events.player.astype(str) == str(player_name)]
-    x = pd.to_numeric(own.get("x"), errors="coerce").dropna()
-    thirds = (
-        " / ".join(
-            str(int(((x >= lo) & (x < hi)).sum())) for lo, hi in ((0, 35), (35, 70), (70, 105))
-        )
-        if len(x)
-        else ""
+    _, _, defensive, final_third, thirds = _player_tactical_snapshot(
+        events, player_name, getattr(row, "team_id", None)
     )
-    defensive = (
-        int(
-            own["type"]
-            .isin(
-                {
-                    "Tackle",
-                    "Interception",
-                    "BallRecovery",
-                    "Clearance",
-                    "BlockedShot",
-                    "Aerial",
-                    "Challenge",
-                    "Foul",
-                }
-            )
-            .sum()
-        )
-        if "type" in own
-        else 0
-    )
-    final_third = int((x >= 66.7).sum()) if len(x) else 0
     team = str(
         info.get("home_name") if row.team_id == info.get("home_id") else info.get("away_name")
     )
     return _profile_reading(
         row, team, ranked[:3], keys, scores, pool, compare, basis, defensive, final_third, thirds
     )
+
+
+def place_in_pool(pool, value):
+    """The place a value holds in its pool: one more than the values above it.
+
+    It used to be read back from the percentile, which counts half of the player
+    himself: half a place left over, and round() takes a half to the even number.
+    """
+    return 1 + int((pool > value).sum())
 
 
 def profile_percentiles(people, row):
@@ -595,7 +607,7 @@ def _profile_reading(
 
     role = str(getattr(p, "role_group", "") or "player").lower()
     against = (
-        f"the {len(pool)} other {role}s who played 30+ minutes"
+        f"the {len(pool)} other {role}s who played 30+ minutes in this match"
         if compare
         else f"all {len(basis)} players over 30 minutes, too few {role}s to compare within"
     )
@@ -615,7 +627,7 @@ def _profile_reading(
         )
         if weakest and weakest[0][0] <= 30 and weakest[0][0] < strip[-1][0] - 25:
             parts.append(
-                f"The ring's short wedge is {' '.join(weakest[0][1].lower().split())} "
+                f"The lowest was {' '.join(weakest[0][1].lower().split())} "
                 f"at {weakest[0][0]:.0f}, "
                 f"which is where this performance differed most from the rest of his line."
             )
@@ -667,6 +679,7 @@ def compact_profiles(charts, players, events):
     # overwritten. They are far apart -- twenty-three of twenty-six players in
     # one fixture, and 18 against 3 for a centre back who played out a lot --
     # so which one the label names is not a detail.
+    # Keep match_metrics line-breaking passes consistent with team boards.
     from football_analysis.metrics.match_metrics import line_breaking_passes
 
     people["line_breaking_passes"] = 0
@@ -679,6 +692,15 @@ def compact_profiles(charts, players, events):
                 people.loc[people.team_id.eq(tid), "line_breaking_passes"] = (
                     people.loc[people.team_id.eq(tid), "player"].map(counts).fillna(0)
                 )
+
+    # The player page on the report look (player_dossier).
+    import os
+
+    if os.environ.get("PLAYER_CARD_STYLE", "dossier").lower() != "legacy":
+        from football_analysis.visuals.player_dossier import render_player_dossiers
+
+        render_player_dossiers(charts, people, events)
+        return
     # Eight wedges: four that belong to the role, four every outfielder is
     # asked the same question on.
     #
@@ -800,12 +822,20 @@ def compact_profiles(charts, players, events):
             if figure is None:
                 figure = f"{score:.0f}"
                 under = "percentile"
-            else:
-                ahead = int(round((100 - score) / 100 * max(len(basis), 1)))
+            elif p.role_group == "Goalkeeper" or p.minutes < 30:
+                # A place is only worth printing against people who could have
+                # done the same thing. A keeper's "3 of 27 saves" was a rank
+                # among outfielders, and a 19-minute substitute was "1 of 27"
+                # in a 30-minute pool he is not in, on one pass of two.
                 under = (
-                    f"{max(ahead, 0) + 1} of {len(basis)} in his role"
-                    if compare
-                    else f"{max(ahead, 0) + 1} of {len(basis)}"
+                    "keeper · not ranked"
+                    if p.role_group == "Goalkeeper"
+                    else "under 30 min · not ranked"
+                )
+            else:
+                measured = pd.to_numeric(basis[key], errors="coerce").dropna()
+                under = f"{place_in_pool(measured, p[key])} of {len(measured)}" + (
+                    " in his role" if compare else ""
                 )
             _tile(0.068 + column * 0.145, figure, name.upper(), under, charts.colors[p.team_id])
         if strip:
@@ -825,11 +855,14 @@ def compact_profiles(charts, players, events):
                 ha="left",
                 va="baseline",
             )
-        caption = (
-            f"Ranked against {len(pool)} players in the same role (30+ min)"
-            if compare
-            else f"Only {len(pool)} in this role · ranked against all {len(basis)} players over 30 min"
-        )
+        if compare:
+            caption = f"Ranked against {len(pool)} players in the same role (30+ min)"
+        elif p.role_group == "Goalkeeper":
+            caption = f"No keeper pool · ring drawn against all {len(basis)} players over 30 min, read the figures"
+        elif p.minutes < 30:
+            caption = f"{p.minutes:.0f} min, below the 30-min pool · ring for reference only"
+        else:
+            caption = f"Only {len(pool)} in this role · ranked against all {len(basis)} players over 30 min"
         fig.text(
             0.24, 0.408, caption + " · grey ring = pool average", ha="center", color=MUTED, size=8
         )
@@ -843,54 +876,13 @@ def compact_profiles(charts, players, events):
         ax.add_patch(Rectangle((0, 0), 105, 68, fill=False, ec=MUTED))
         ax.axvline(52.5, color=MUTED, lw=0.6)
         ax.add_patch(Rectangle((88.5, 13.84), 16.5, 40.32, fill=False, ec=MUTED))
-        g = events[events.player.eq(p.player) & events.team_id.eq(p.team_id)]
-        g = g[numeric(g, "x", np.nan).notna() & numeric(g, "y", np.nan).notna()]
-        from football_analysis.metrics.match_metrics import (
-            touch_mask,
-            progressive_pass_mask,
-            FINAL_THIRD_X,
+        from football_analysis.metrics.match_metrics import progressive_pass_mask
+
+        g, touches, defensive_actions, final_touch, thirds = _player_tactical_snapshot(
+            events, p.player, p.team_id
         )
-
-        # The list the footnote below this card describes, and the one the
-        # pAdj wedge on the ring is built from. The snapshot used to keep its
-        # own: it counted fouls and aerials, which are not defensive actions
-        # under that definition, and looked for "BlockedShot", which this feed
-        # never emits -- the type is "BlockedPass" -- so a real block was
-        # dropped while a foul was added. Nineteen of the twenty-seven players
-        # in one fixture were given a figure the footnote did not describe.
-        from football_analysis.metrics.player_advanced import _DEFENSIVE_TYPES
-
-        touches = g[touch_mask(g)]
-        # Tactical snapshot keeps the map interpretable without reading every
-        # row below it.
-        defensive_actions = int(g.type.isin(_DEFENSIVE_TYPES).sum()) if "type" in g.columns else 0
         avg_x = float(touches.x.mean()) if len(touches) else float("nan")
         avg_y = float(touches.y.mean()) if len(touches) else float("nan")
-        # x is the provider's 0-100 axis -- the heat map below converts it with
-        # *1.05 to draw on a 105 m pitch. The bins were written in metres,
-        # (0,35)/(35,70)/(70,105), and applied to it, so a touch at x=68 was
-        # filed in midfield: the attacking third lost every touch between 66.7
-        # and 70. Rice's card read "29" beside a final-third count of 45.
-        #
-        # Both figures now come from FINAL_THIRD_X, which is what the rest of
-        # the project means by the final third, so the zones cannot disagree
-        # with the count of the last one -- and the count is no longer printed
-        # twice on the same line under two names.
-        defensive_third_x = 100.0 - FINAL_THIRD_X
-        bounds = [
-            (0.0, defensive_third_x),
-            (defensive_third_x, FINAL_THIRD_X),
-            (FINAL_THIRD_X, 100.01),
-        ]
-        counts = [
-            int((touches.x.between(lo, hi, inclusive="left")).sum()) if len(touches) else 0
-            for lo, hi in bounds
-        ]
-        thirds = " / ".join(str(c) for c in counts)
-        # The prose under the card names the same figure. It reads the last bin
-        # rather than recounting, so the sentence and the line above it cannot
-        # come apart.
-        final_touch = counts[-1]
         # One line starting at x=.56 could not hold five readings: it ran past
         # the right edge of the page and lost everything after "Line-breaking".
         # Two lines fit inside the map's own column.
@@ -1229,7 +1221,7 @@ def compact_profiles(charts, players, events):
                     ("Shots", "shots"),
                     ("xG", "xG"),
                     ("xG / shot", "xG_per_shot"),
-                    ("Inferred xA", "xA"),
+                    ("xA", "xA"),
                     ("xG + xA", "xG_xA"),
                 ],
             ),
@@ -1298,13 +1290,18 @@ def compact_profiles(charts, players, events):
                                 "xGChain",
                                 "xGBuildup",
                                 "xA_per_100_passes",
-                                "pass_pct",
-                                "progressive_pass_pct",
-                                "takeon_success_pct",
                             }
                             else 0,
                         )
                     )
+                    # Rates read as whole percentages, as on the ring: the
+                    # table printed "Completion % 75.00".
+                    if key in {
+                        "pass_pct",
+                        "progressive_pass_pct",
+                        "takeon_success_pct",
+                    } and pd.notna(value):
+                        shown = f"{float(value):.0f}%"
                 panel.text(0, y, caption, color=MUTED, size=10, va="center")
                 panel.text(1, y, shown, color=FG, size=11, weight="bold", ha="right", va="center")
                 panel.plot([0, 1], [y - 0.052, y - 0.052], color=MUTED, lw=0.35, alpha=0.25)
@@ -1316,8 +1313,12 @@ def compact_profiles(charts, players, events):
         )
         # The method footer is drawn at y=.055 and grows upward, so this block
         # has to finish above it. At .132 and five lines it did not, and the
-        # two ran through each other.
-        fig.text(0.055, 0.152, definitions, color=MUTED, size=7.6, linespacing=1.4, va="top")
+        # two ran through each other. Wrapped to the page: the third line ran
+        # off the right edge mid-word ("threat added by success").
+        definitions = "\n".join(
+            textwrap.fill(paragraph, 190) for paragraph in definitions.split("\n")
+        )
+        fig.text(0.055, 0.185, definitions, color=MUTED, size=7.6, linespacing=1.4, va="top")
         method = "Role and minutes govern comparisons; these are match observations, not a season ability rating. Nominal pitch 105 × 68 m."
         filename = (
             "player_profiles/"

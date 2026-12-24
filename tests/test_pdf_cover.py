@@ -18,7 +18,7 @@ import pytest
 
 from football_analysis.reports import tactical_pdf_report as report
 from football_analysis.reports.tactical_pdf_report import TacticalPDF, build_context
-from conftest import match_dir
+from conftest import match_dir, match_dir_or_sample
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -53,7 +53,7 @@ def test_article_failure_stops_pdf_instead_of_silent_fallback(tmp_path, monkeypa
 
 
 def _context():
-    out = match_dir("PSG_vs_Aston_Villa_2-1")
+    out = match_dir_or_sample("PSG_vs_Aston_Villa_2-1")
     if not (out / "match_info.json").exists():
         pytest.skip("no rendered fixture available")
     info = json.loads((out / "match_info.json").read_text(encoding="utf-8"))
@@ -230,8 +230,18 @@ def test_the_card_sits_between_its_rules_with_equal_air(tmp_path):
     )
 
 
-def test_the_cover_carries_both_crests(tmp_path):
+def test_the_cover_carries_both_crests(tmp_path, monkeypatch):
     """The report was the last part of the package without them."""
+    import numpy as np
+    from PIL import Image
+
+    # assets/crests is gitignored and CI cannot download crests, so stand one in.
+    png = tmp_path / "crest.png"
+    Image.new("RGBA", (8, 8), (200, 30, 30, 255)).save(png)
+    monkeypatch.setattr(report.crests, "cache_path", lambda team_id: png)
+    monkeypatch.setattr(
+        report.crests, "crest_image", lambda team_id, **_: np.zeros((8, 8, 4), np.uint8)
+    )
     context = _context()
     pdf = TacticalPDF.__new__(TacticalPDF)
     assert pdf._crest_reader(context["home_id"]) is not None
@@ -278,7 +288,7 @@ def test_the_cover_builds_on_both_pages(theme, tmp_path):
     """Cover code is shared, so a change lands on both packages at once."""
     import os
 
-    fixture = match_dir("PSG_vs_Aston_Villa_2-1")
+    fixture = match_dir_or_sample("PSG_vs_Aston_Villa_2-1")
     if not (fixture / "match_info.json").exists():
         pytest.skip("fixture has not been rendered")
     script = textwrap.dedent(f"""

@@ -19,13 +19,13 @@ import pytest
 
 from football_analysis.visuals import crests
 from football_analysis.visuals import poster_dashboard as pd_
-from conftest import match_dir
+from conftest import match_dir, match_dir_or_sample
 
 
 def _frames():
     import pandas as pd
 
-    out = match_dir("Chelsea_vs_Brighton_4-3")
+    out = match_dir_or_sample("Chelsea_vs_Brighton_4-3")
     if not (out / "events.csv").exists():
         pytest.skip("no rendered fixture available")
     return (

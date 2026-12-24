@@ -67,12 +67,12 @@ def test_no_receiver_link_across_opponent_touch():
     assert verified_receptions(a).empty
 
 
-def test_creation_credit_stays_in_same_possession():
+def test_a_key_pass_alone_earns_no_credit():
     e = pd.DataFrame(
         [
             event(1, "Pass", 1, 0, 50, 80, player="Creator", is_key_pass=True),
             event(2, "BallRecovery", 1, 2, 20),
-            event(1, "SavedShot", 1, 4, 90, player="Shooter", xG=0.4),
+            event(1, "SavedShot", 1, 4, 90, player="Shooter", xG=0.4, assist_player=None),
         ]
     )
     assert _creation_credits(e).get("Creator", {}).get("xA", 0) == 0
@@ -117,7 +117,8 @@ def test_title_and_reading_handle_draw_and_opposing_finishing_deviations():
         "date": "2026-08-31",
     }
     assert "Monaco won despite PSG" in headline(c)
-    assert "-1.72" in result_read(c) and "+1.41" in result_read(c)
+    assert "PSG scored 1.72 fewer than its xG" in result_read(c)
+    assert "Monaco scored 1.41 more than its xG" in result_read(c)
     c.update(home_goals=1, away_goals=1)
     assert "Drawn on goals" in headline(c)
     assert "winner" not in result_read(c)
@@ -147,3 +148,27 @@ def test_failed_generation_preserves_original_package(tmp_path):
     with pytest.raises(RuntimeError):
         fail(pd.DataFrame(), None, None, None, None, {}, target)
     assert (target / "good.txt").read_text() == "original"
+
+
+def test_a_chance_belongs_to_the_player_the_feed_names():
+    """Two goals in one match, one maker: a defender's touch on the ball cost him the second."""
+    e = pd.DataFrame(
+        [
+            event(
+                1, "Pass", 1, 0, 95, 93, player="Maker", outcome="Unsuccessful", is_key_pass=True
+            ),
+            event(2, "BallTouch", 1, 1, 7),
+            event(1, "Goal", 1, 2, 91, player="Scorer", xG=0.4, assist_player="Maker"),
+            event(1, "Pass", 9, 0, 80, 93, player="Crosser", is_key_pass=True),
+            event(1, "SavedShot", 9, 1, 93, player="Scorer", xG=0.1, assist_player="Crosser"),
+            event(1, "MissedShots", 9, 2, 95, player="Other", xG=0.7, assist_player=None),
+        ]
+    )
+    credits = _creation_credits(e)
+    assert credits["Maker"]["xA"] == 0.4
+    assert credits["Crosser"]["xA"] == 0.1  # the rebound was nobody's pass
+    assert set(credits) == {"Maker", "Crosser"}
+    e["is_goal"] = [False, False, True, False, False, False]
+    e.index = [0] * len(e)  # joined frames repeat their row labels
+    again = _creation_credits(e)
+    assert (again["Maker"]["assists"], again["Crosser"]["assists"]) == (1, 0)

@@ -34,10 +34,22 @@ PLAYER_COUNTS = [
     "shots",
     "goals",
     "xG",
+    "npxG",
     "xA",
     "positive_xT",
     "xGChain",
     "xGBuildup",
+    "small_box_shots",
+    "box_shots",
+    "out_of_box_shots",
+    "headed_shots",
+    "first_touch_shots",
+    "zone14_passes",
+    "left_half_space_passes",
+    "right_half_space_passes",
+    "half_space_passes",
+    "through_balls",
+    "through_balls_completed",
     "takeons",
     "takeons_won",
     "dispossessed",
@@ -82,11 +94,21 @@ PLAYER_PER90 = [
     "fouls_committed",
     "fouls_won",
     "xG",
+    "npxG",
     "xA",
     "xG_xA",
     "positive_xT",
     "xGChain",
     "xGBuildup",
+    "zone14_passes",
+    "half_space_passes",
+    "through_balls",
+    "through_balls_completed",
+    "headed_shots",
+    "first_touch_shots",
+    "small_box_shots",
+    "box_shots",
+    "out_of_box_shots",
     "shots",
     "touches",
     "passes",
@@ -248,10 +270,25 @@ TEAM_RATIOS = {
     "aerial_pct": ("aerials_won", "aerials", 100.0),
     "ground_duel_pct": ("ground_duels_won", "ground_duels", 100.0),
     "shot_accuracy": ("on_target", "shots", 100.0),
-    "goal_conversion": ("goals_for", "shots", 100.0),
+    "goal_conversion": ("goals_from_shots", "shots", 100.0),
     "xG_per_shot": ("xG", "shots", 1.0),
     "ppda": ("ppda_passes_allowed", "ppda_defensive_actions", 1.0),
     "xG_against_per_shot": ("xG_against", "shots_against", 1.0),
+    "npxG_per_shot": ("npxG", "shots", 1.0),
+    "npxG_against_per_shot": ("npxG_against", "shots_against", 1.0),
+    "small_box_shot_share": ("small_box_shots", "shots", 100.0),
+    "out_of_box_shot_share": ("out_of_box_shots", "shots", 100.0),
+    "headed_shot_share": ("headed_shots", "shots", 100.0),
+    "first_touch_shot_share": ("first_touch_shots", "shots", 100.0),
+    "high_turnover_shot_rate": ("high_turnovers_to_shot", "high_turnovers", 100.0),
+    "counterpress_success_rate": ("counterpress_regains", "counterpress_attempts", 100.0),
+    "build_up_success_rate": ("build_up_successes", "build_up_attempts", 100.0),
+    "rest_defence_vulnerability": (
+        "rest_defence_dangerous_counters",
+        "rest_defence_exposures",
+        100.0,
+    ),
+    "sequence_xT_per_possession": ("sequence_xT", "possession_count", 1.0),
 }
 
 
@@ -261,17 +298,24 @@ def _apply_team_ratios(table: pd.DataFrame, matches: pd.Series | None = None) ->
     ``table`` holds summed counts (``matches`` is None) or per-match means (``matches`` given);
     a ratio of two means equals the ratio of the two sums, so one rule serves both.
     """
+    # An own goal counts in the score and in the points, never as finishing: the
+    # columns set against xG and shots leave it out.
+    for goals, own, net in (
+        ("goals_for", "own_goals_for", "goals_from_shots"),
+        ("goals_against", "own_goals_against", "goals_against_from_shots"),
+    ):
+        if goals in table:
+            gifts = table[own].fillna(0) if own in table else 0
+            table[net] = table[goals] - gifts
     for name, (top, bottom, scale) in TEAM_RATIOS.items():
         if top in table and bottom in table:
             table[name] = _ratio(table[top], table[bottom], scale).values
     if {"xG", "xG_against"} <= set(table.columns):
         table["xG_difference"] = table["xG"] - table["xG_against"]
-    if {"goals_for", "xG"} <= set(table.columns):
-        table["goals_minus_xG"] = table["goals_for"] - table["xG"]
-    if {"xGoT_against", "goals_against"} <= set(table.columns):
-        # What the side's goalkeeping saved beyond the shots it faced: the post-shot value of
-        # the attempts on target, less the goals actually conceded.
-        table["goals_prevented"] = table["xGoT_against"] - table["goals_against"]
+    if {"npxG", "npxG_against"} <= set(table.columns):
+        table["npxG_difference"] = table["npxG"] - table["npxG_against"]
+    if {"goals_from_shots", "xG"} <= set(table.columns):
+        table["goals_minus_xG"] = table["goals_from_shots"] - table["xG"]
     return table
 
 

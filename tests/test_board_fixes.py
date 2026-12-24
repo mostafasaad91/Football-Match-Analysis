@@ -11,7 +11,7 @@ from pathlib import Path
 import matplotlib
 import pandas as pd
 import pytest
-from conftest import match_dir
+from conftest import match_dir, match_dir_or_sample
 
 matplotlib.use("Agg")
 
@@ -29,7 +29,7 @@ SAMPLE_INFO = {
 # ── the shot map names what happened to each shot ───────────────────────────
 @pytest.fixture(scope="module")
 def coventry():
-    out = match_dir("Arsenal_vs_Coventry_3-0")
+    out = match_dir_or_sample("Arsenal_vs_Coventry_3-0")
     if not (out / "match_info.json").exists():
         pytest.skip("Arsenal_vs_Coventry_3-0 has not been rendered")
     return out
@@ -48,10 +48,12 @@ def test_the_shot_map_legend_counts_blocks_apart_from_saves(coventry, tmp_path, 
     monkeypatch.setattr(v, "save", lambda fig, name: captured.append(fig) or Path(name))
     v.shot_map(events, xg, info["home_id"], 2)
 
-    legend = next(ax.get_legend() for ax in captured[0].axes if ax.get_legend() is not None)
+    # The key writes each outcome's name, then its count.
+    from matplotlib.text import Text
+
+    words = [t.get_text() for ax in captured[0].axes for t in ax.findobj(Text) if t.get_text()]
     shown = {
-        t.get_text().split(" (")[0]: int(t.get_text().split("(")[1].rstrip(")"))
-        for t in legend.get_texts()
+        label: int(words[words.index(label) + 1]) for _, label in v.SHOT_OUTCOMES if label in words
     }
     shots = events[
         (events["team_id"] == info["home_id"])

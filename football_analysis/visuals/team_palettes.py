@@ -217,6 +217,21 @@ UEFA_CLUB_PALETTES: dict[str, list[str]] = {
     "Sonderjyske": ["#0057B8", "#FFE500", "#FFFFFF"],
     "AaB": ["#E30613", "#FFFFFF", "#111111"],
     "Fredericia": ["#E30613", "#FFFFFF", "#111111"],
+    # ── Promoted sides and cup opponents of the big five, 2026-27 ─────────
+    # These fell through to a colour picked from a general pool: Schalke drawn
+    # yellow, Deportivo pink, Monza green.
+    "Schalke": ["#004D9D", "#FFFFFF", "#111111"],
+    "Paderborn": ["#005CA9", "#111111", "#FFFFFF"],
+    "Elversberg": ["#FFFFFF", "#111111", "#D4AF37"],
+    "Deportivo La Coruna": ["#0067B1", "#FFFFFF", "#111111"],
+    "Racing Santander": ["#00843D", "#FFFFFF", "#111111"],
+    "Monza": ["#E4032E", "#FFFFFF", "#111111"],
+    "Frosinone": ["#FFD200", "#0057B8", "#FFFFFF"],
+    "Venezia": ["#F26A21", "#00843D", "#111111"],  # Home shirt black: unreadable on the page
+    "Le Mans": ["#D71920", "#FFD200", "#111111"],
+    "Troyes": ["#0057B8", "#FFFFFF", "#111111"],
+    "Fleetwood": ["#E2001A", "#FFFFFF", "#111111"],
+    "Torreense": ["#8B1E3F", "#1F3A93", "#FFFFFF"],
     # ── Norway · Eliteserien ──────────────────────────────────────────────
     "Bodo/Glimt": ["#FFE500", "#111111", "#FFFFFF"],
     "Bodø/Glimt": ["#FFE500", "#111111", "#FFFFFF"],
@@ -947,6 +962,12 @@ EXTRA_TEAM_ALIASES: dict[str, str] = {
     "fc kobenhavn": "FC Copenhagen",
     "fc københavn": "FC Copenhagen",
     "bodo glimt": "Bodo/Glimt",
+    "bodoe/glimt": "Bodo/Glimt",
+    "lillestroem": "Lillestrom",  # was read as Lille
+    "union st.gilloise": "Union SG",
+    "deportivo": "Deportivo La Coruna",
+    "deportivo la coruña": "Deportivo La Coruna",
+    "schalke 04": "Schalke",
     "bodo/glimt": "Bodo/Glimt",
     "fk bodo/glimt": "Bodo/Glimt",
     "malmo": "Malmo FF",

@@ -196,7 +196,21 @@ def final_third_receptions(events):
     that reached him, so it carries the same caveat as every reception figure
     in this package: the feed names the passer, not the receiver.
     """
-    passes = events[_flag(events, "is_pass")].copy()
+    from football_analysis.metrics.match_metrics import (
+        elapsed_match_seconds,
+        event_period_order,
+        live_event_mask,
+    )
+
+    live = live_event_mask(events)
+    live_events = events[live].copy()
+    if live_events.empty:
+        return {}
+    live_events["_period_order"] = event_period_order(live_events)
+    live_events["_elapsed_s"] = elapsed_match_seconds(live_events)
+    ordered = live_events.sort_values(["_period_order", "_elapsed_s"], kind="stable")
+
+    passes = ordered[_flag(ordered, "is_pass")].copy()
     complete = (
         passes.get("outcome", pd.Series("", index=passes.index))
         .astype(str)
@@ -207,7 +221,7 @@ def final_third_receptions(events):
     arrivals = passes[complete & landed]
     if arrivals.empty:
         return {}
-    ordered = events.sort_values(["period_code", "minute", "second"], kind="stable")
+
     positions = {index: order for order, index in enumerate(ordered.index)}
     receivers = {}
     order_list = list(ordered.index)
@@ -216,6 +230,8 @@ def final_third_receptions(events):
         if seat is None or seat + 1 >= len(order_list):
             continue
         following = ordered.loc[order_list[seat + 1]]
+        if following["_period_order"] != arrivals.loc[index, "_period_order"]:
+            continue
         if following.get("team_id") != arrivals.loc[index, "team_id"]:
             continue
         name = following.get("player")

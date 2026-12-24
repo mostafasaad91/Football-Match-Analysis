@@ -127,6 +127,62 @@ def _normalise_period(value: Any) -> str:
     return str(value or "").strip().lower().replace(" ", "")
 
 
+def event_period_order(events: pd.DataFrame) -> pd.Series:
+    """Return integer period order from ``period_code`` using ``PERIOD_ORDER``."""
+    if events is None or events.empty:
+        return pd.Series(dtype=int)
+    if "period_code" not in events.columns:
+        return pd.Series(1, index=events.index, dtype=int)
+    periods = events["period_code"].map(_normalise_period)
+    return periods.map(PERIOD_ORDER).fillna(99).astype(int)
+
+
+def play_order(events: pd.DataFrame) -> pd.DataFrame:
+    """``events`` in the order they happened, feed order kept for equal clocks.
+
+    The period comes first: the second half restarts at 45:00, so by minute and
+    second alone 45+3 is read after the first three minutes of that half.
+    """
+    clock = _numeric_series(events, "minute") * 60 + _numeric_series(events, "second")
+    order = np.lexsort((clock.to_numpy(), event_period_order(events).to_numpy()))
+    return events.iloc[order]
+
+
+def elapsed_match_seconds(events: pd.DataFrame) -> pd.Series:
+    """Return monotonic match-elapsed seconds without cross-period clock overlap.
+
+    Stoppage time in ``1h`` (``45+``) and ``2h`` (``45..90+``) share the same
+    raw ``minute`` values when ``period_code`` changes. Shifting each later
+    period forward by any overrun beyond the nominal start of that period keeps
+    all periods ordered without distorting elapsed spans around half-time or
+    extra time.
+    """
+    if events is None or events.empty:
+        return pd.Series(dtype=float)
+
+    minute = _numeric_series(events, "minute", 0.0).fillna(0.0)
+    second = _numeric_series(events, "second", 0.0).fillna(0.0).clip(0.0, 59.999)
+    raw_seconds = minute * 60.0 + second
+    if "period_code" not in events.columns:
+        return raw_seconds
+
+    order = event_period_order(events)
+    nominal_start_min = {1: 0.0, 2: 45.0, 3: 90.0, 4: 105.0, 5: 120.0, 6: 125.0}
+    elapsed = raw_seconds.copy()
+    running_end = -1e-3
+    for p_ord in sorted(int(v) for v in order.unique()):
+        if p_ord < 0:
+            continue
+        mask = order.eq(p_ord)
+        if not mask.any():
+            continue
+        base_shift = max(0.0, running_end - nominal_start_min.get(p_ord, 0.0) * 60.0 + 1e-3)
+        period_vals = raw_seconds[mask] + base_shift
+        elapsed.loc[mask] = period_vals
+        running_end = max(running_end, float(period_vals.max()))
+    return elapsed
+
+
 def _qualifier_tokens(value: Any) -> set[str]:
     """Return normalized qualifier tokens from lists or CSV string values."""
     if isinstance(value, str):
@@ -135,9 +191,9 @@ def _qualifier_tokens(value: Any) -> set[str]:
             try:
                 value = ast.literal_eval(raw)
             except (SyntaxError, ValueError):
-                value = [raw]
+                value = [part for chunk in raw.split(";") for part in chunk.split(",")]
         else:
-            value = [raw]
+            value = [part for chunk in raw.split(";") for part in chunk.split(",")]
     if isinstance(value, dict):
         value = value.values()
     if not isinstance(value, Iterable) or isinstance(value, (bytes, bytearray)):
@@ -165,7 +221,21 @@ def _numeric_series(events: pd.DataFrame, name: str, default: float = 0.0) -> pd
 
 
 def _outcome_is_successful(value: Any) -> bool:
+    if value is None or value is pd.NA:
+        return False
     return str(value or "").strip().lower() in {"successful", "success", "true", "1"}
+
+
+def _successful_outcomes(events: pd.DataFrame) -> pd.Series:
+    """Per-row "outcome is successful" as a real bool Series.
+
+    ``Series.map`` hands back category/object dtype for categorical or empty
+    outcome columns, which makes ``action & successful`` warn (and later raise).
+    """
+    outcome = events.get("outcome", pd.Series("", index=events.index))
+    return pd.Series(
+        [_outcome_is_successful(value) for value in outcome], index=events.index, dtype=bool
+    )
 
 
 def _is_true(value: Any) -> bool:
@@ -179,6 +249,40 @@ def _is_true(value: Any) -> bool:
 def is_restart_event(row: pd.Series | dict[str, Any]) -> bool:
     qualifiers = _qualifier_tokens(row.get("qualifier_names", []))
     return bool(qualifiers & RESTART_QUALIFIERS)
+
+
+def kickoff_mask(events: pd.DataFrame) -> pd.Series:
+    """Passes that are kick-offs, whether or not the feed says so.
+
+    Not every feed tags a kick-off: at PSG 4-2 Barcelona both of PSG's -- the
+    opening one and the restart after Espart's goal -- came through as plain
+    long balls from the centre spot. A pass from the spot that is the first
+    live action of its period, or the first after a goal, is one.
+    """
+    out = pd.Series(False, index=events.index)
+    if events is None or events.empty:
+        return out
+    x = _numeric_series(events, "x", np.nan)
+    y = _numeric_series(events, "y", np.nan)
+    spot = _bool_series(events, "is_pass") & (x - 50).abs().le(1.5) & (y - 50).abs().le(2.0)
+    if not spot.any():
+        return out
+    tagged = events.get("qualifier_names", pd.Series("", index=events.index)).map(
+        lambda value: "kickoff" in _qualifier_tokens(value)
+    )
+    live = live_event_mask(events)
+    period = events.get("period_code", pd.Series("", index=events.index)).map(_normalise_period)
+    clock = _numeric_series(events, "minute", 0.0) * 60 + _numeric_series(events, "second", 0.0)
+    order = pd.DataFrame({"period": period, "clock": clock, "pos": np.arange(len(events))})
+    order = order[live].sort_values(["period", "clock", "pos"], kind="stable")
+    goal = _bool_series(events, "is_goal").reindex(order.index)
+    passes = _bool_series(events, "is_pass").reindex(order.index)
+    # First pass of the period: stray rows can precede it (Paris logged an
+    # OffsideGiven at 45:00), so "first live event" missed the second half.
+    first = passes.astype(int).groupby(order["period"]).cumsum().eq(1) & passes
+    previous_goal = goal.groupby(order["period"]).shift(1).fillna(False).astype(bool)
+    candidate = (first | previous_goal).reindex(events.index, fill_value=False)
+    return (spot & candidate) | (spot & tagged)
 
 
 def live_event_mask(events: pd.DataFrame) -> pd.Series:
@@ -315,9 +419,7 @@ def progressive_pass_mask(events: pd.DataFrame) -> pd.Series:
     * opposition half to opposition half: at least 9.5 units (roughly 10 metres)
     """
     is_pass = _bool_series(events, "is_pass")
-    successful = events.get("outcome", pd.Series("", index=events.index)).map(
-        _outcome_is_successful
-    )
+    successful = _successful_outcomes(events)
     x = _numeric_series(events, "x", np.nan)
     end_x = _numeric_series(events, "end_x", np.nan)
     gain = end_x - x
@@ -346,9 +448,7 @@ def box_entry_mask(events: pd.DataFrame) -> pd.Series:
     action = _bool_series(events, "is_pass") | events.get(
         "type", pd.Series("", index=events.index)
     ).eq("Carry")
-    successful = events.get("outcome", pd.Series("", index=events.index)).map(
-        _outcome_is_successful
-    )
+    successful = _successful_outcomes(events)
     starts_in_box = (x >= BOX_X) & y.between(BOX_Y_MIN, BOX_Y_MAX)
     ends_in_box = (end_x >= BOX_X) & end_y.between(BOX_Y_MIN, BOX_Y_MAX)
     return action & successful & ~starts_in_box & ends_in_box & live_event_mask(events)
@@ -360,9 +460,7 @@ def final_third_entry_mask(events: pd.DataFrame) -> pd.Series:
     action = _bool_series(events, "is_pass") | events.get(
         "type", pd.Series("", index=events.index)
     ).eq("Carry")
-    successful = events.get("outcome", pd.Series("", index=events.index)).map(
-        _outcome_is_successful
-    )
+    successful = _successful_outcomes(events)
     return (
         action
         & successful
@@ -376,9 +474,7 @@ def deep_completion_mask(events: pd.DataFrame) -> pd.Series:
     x = _numeric_series(events, "x", np.nan)
     end_x = _numeric_series(events, "end_x", np.nan)
     end_y = _numeric_series(events, "end_y", np.nan)
-    successful = events.get("outcome", pd.Series("", index=events.index)).map(
-        _outcome_is_successful
-    )
+    successful = _successful_outcomes(events)
     return (
         _bool_series(events, "is_pass")
         & successful
@@ -403,6 +499,14 @@ def _control_team(row: pd.Series) -> Any:
         return team
     if event_type == "Tackle" and successful:
         return team
+    # The provider files a defender throwing a body in front of a shot as a
+    # "Save" with an OutfielderBlock qualifier -- 2320 of 4268 Save events
+    # across 300 stored matches. A block is not control: reading it as the
+    # keeper's took the ball off the attacking side, so Vitinha's goal at
+    # Paris, struck from the clearance of Ruiz's blocked shot, began a new
+    # "counter" possession with no passes in it.
+    if event_type == "Save" and "outfielderblock" in _qualifier_tokens(row.get("qualifier_names")):
+        return None
     if event_type in KEEPER_CONTROL_TYPES and successful:
         return team
     if event_type in {"Pass", "KeyPass", "Carry", "TakeOn", "BallTouch", "Aerial"}:
@@ -455,7 +559,11 @@ def build_possessions(events: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]
     work["_minute"] = _numeric_series(work, "minute")
     work["_second"] = _numeric_series(work, "second").clip(0, 59.999)
     work["_clock_seconds"] = work["_minute"] * 60.0 + work["_second"]
-    work["_is_shot"] = _bool_series(work, "is_shot")
+    # An own goal is typed "Goal" under the team that put it into its own net;
+    # it is no shot or goal of that team's possession (it stays in "_is_goal"
+    # for the scoreline, which credits it through "scoring_team").
+    work["_is_own_goal"] = _bool_series(work, "is_own_goal")
+    work["_is_shot"] = _bool_series(work, "is_shot") & ~work["_is_own_goal"]
     work["_is_goal"] = _bool_series(work, "is_goal")
     work["_is_penalty"] = _bool_series(work, "is_penalty")
     work["_is_pass"] = _bool_series(work, "is_pass")
@@ -503,7 +611,7 @@ def build_possessions(events: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]
             current_team = None
             last_control_team = None
 
-        candidate = _control_team(row)
+        candidate = None if row["_is_own_goal"] else _control_team(row)
         restart = bool(row["_is_restart"])
         starts_new = False
         reason = ""
@@ -563,9 +671,9 @@ def build_possessions(events: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]
         transition_max_x = float(window_x.max()) if not window_x.empty else float(start_x)
         transition_progress = max(transition_max_x - float(start_x), 0.0)
         shot_mask = team_events["_is_shot"]
-        goal_mask = team_events["_is_goal"]
+        goal_mask = team_events["_is_goal"] & ~team_events["_is_own_goal"]
         window_shots = window["_is_shot"]
-        window_goals = window["_is_goal"]
+        window_goals = window["_is_goal"] & ~window["_is_own_goal"]
         provider_fastbreak = team_events["_provider_fastbreak"]
         start_reason = str(first.get("possession_start_reason") or "")
         if not start_reason:
@@ -624,7 +732,9 @@ def build_possessions(events: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]
                 "goals": int(goal_mask.sum()),
                 "xG": float(xg.sum()),
                 "npxG": float(xg[~team_events["_is_penalty"]].sum()),
-                "xT": float(xt[xt > 0].sum()),
+                # Net threat: a backward pass gives threat away, so a possession
+                # is worth the sum of all its steps, not only the forward ones.
+                "xT": float(xt.sum()),
                 "box_entries": int(team_events["_box_entry"].sum()),
                 "final_third_entries": int(team_events["_final_third_entry"].sum()),
                 "provider_fastbreak": bool(provider_fastbreak.any()),
@@ -633,7 +743,7 @@ def build_possessions(events: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]
                 "transition_shots": int(window_shots.sum()),
                 "transition_goals": int(window_goals.sum()),
                 "transition_xG": float(window["_xG"].sum()),
-                "transition_xT": float(window.loc[window["_xT"] > 0, "_xT"].sum()),
+                "transition_xT": float(window["_xT"].sum()),
                 "transition_box_entries": int(window["_box_entry"].sum()),
                 "transition_duration": min(duration, TRANSITION_WINDOW_SECONDS),
                 "is_high_regain": bool(transition_candidate and float(start_x) >= HIGH_REGAIN_X),
@@ -676,6 +786,21 @@ def build_possessions(events: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]
         possessions,
     )
     return work, possessions
+
+
+def possession_ids_for(annotated: pd.DataFrame, events: pd.DataFrame, index: Any) -> pd.Series:
+    """Possession id of each ``events`` row named in ``index``.
+
+    ``build_possessions`` sorts and renumbers its annotated frame, so
+    ``annotated.loc[<events index>]`` reads other rows. Each annotated row keeps
+    its position in ``events`` as ``_source_index``; this maps through that.
+    """
+    index = pd.Index(index)
+    if annotated is None or not {"_source_index", "possession_id"} <= set(annotated.columns):
+        return pd.Series(pd.NA, index=index, dtype="Int64")
+    by_position = annotated.set_index("_source_index")["possession_id"]
+    positions = events.index.get_indexer(index)
+    return pd.Series(by_position.reindex(positions).to_numpy(), index=index, dtype="Int64")
 
 
 def high_regain_events(events: pd.DataFrame, team_id: Any) -> pd.DataFrame:
@@ -847,9 +972,7 @@ def team_advanced_metrics(events: pd.DataFrame, info: dict[str, Any]) -> dict[st
     team_ids = {"home": info.get("home_id"), "away": info.get("away_id")}
 
     passes = _bool_series(events, "is_pass") & live_event_mask(events)
-    successful = events.get("outcome", pd.Series("", index=events.index)).map(
-        _outcome_is_successful
-    )
+    successful = _successful_outcomes(events)
     final_third_passes: dict[str, int] = {}
     for side, team_id in team_ids.items():
         team_pass_mask = passes & (events.get("team_id") == team_id)
@@ -1000,6 +1123,18 @@ def team_advanced_metrics(events: pd.DataFrame, info: dict[str, Any]) -> dict[st
             "provider_recoveries": provider_recoveries,
             "possession_regains": len(regains),
             "high_regains": len(high_regains),
+            # What the high regains themselves led to, counted the way the
+            # high-regains board counts them: possessions with a shot, and the
+            # xG of those possessions. The article used to pair the regain
+            # count with every transition's shots, which is a different set.
+            "high_regain_shots": (
+                int((high_regains["shots"].fillna(0) > 0).sum()) if not high_regains.empty else 0
+            ),
+            "high_regain_xG": (
+                round(float(high_regains.loc[high_regains["shots"].fillna(0) > 0, "xG"].sum()), 2)
+                if not high_regains.empty
+                else 0.0
+            ),
             "regain_to_shot_rate": round(
                 100 * int((regains["transition_shots"] > 0).sum()) / max(len(regains), 1),
                 1,
@@ -1073,6 +1208,19 @@ def team_advanced_metrics(events: pd.DataFrame, info: dict[str, Any]) -> dict[st
                 1,
             ),
             "box_entries": int(box_entry_mask(team_events).sum()),
+            # Entries whose possession went on to a shot: the "N led to a shot"
+            # the box-entries board and the story slide print.
+            "box_entries_to_shot": int(
+                possession_ids_for(
+                    annotated,
+                    events,
+                    box_entry_mask(team_events)[box_entry_mask(team_events)].index,
+                )
+                .isin(set(possessions.loc[possessions["shots"].fillna(0) > 0, "possession_id"]))
+                .sum()
+            )
+            if "possession_id" in annotated.columns and not possessions.empty
+            else 0,
             "box_entry_to_shot_rate": round(
                 100 * int((box_possessions["shots"] > 0).sum()) / max(len(box_possessions), 1),
                 1,
@@ -1084,14 +1232,6 @@ def team_advanced_metrics(events: pd.DataFrame, info: dict[str, Any]) -> dict[st
                 round(float(team_possessions["xT"].sum()), 2) if not team_possessions.empty else 0.0
             ),
             "sequence_xT_per_possession": (
-                round(
-                    float(team_possessions["xT"].sum()) / max(len(team_possessions), 1),
-                    3,
-                )
-                if not team_possessions.empty
-                else 0.0
-            ),
-            "xT_per_possession": (
                 round(
                     float(team_possessions["xT"].sum()) / max(len(team_possessions), 1),
                     3,
@@ -1127,6 +1267,10 @@ def team_advanced_metrics(events: pd.DataFrame, info: dict[str, Any]) -> dict[st
                 1,
             ),
             "pass_share": round(100 * int(team_pass_mask.sum()) / max(int(passes.sum()), 1), 1),
+            **channel_creation_breakdown(events, team_id=team_id),
+            **shot_breakdown_zones(events, team_id=team_id),
+            **high_turnovers_forced(events, team_id),
+            **team_errors_summary(events, team_id),
         }
 
     _TEAM_METRIC_CACHE[id(events)] = (
@@ -1355,7 +1499,7 @@ SET_PIECE_SOURCES = {
     "penalty": ("penalty",),
     "corner": ("fromcorner", "cornertaken"),
     "free_kick": ("freekicktaken", "directfreekick", "fromfreekick"),
-    "throw_in": ("throwin", "fromthrowin"),
+    "throw_in": ("throwin", "fromthrowin", "throwinsetpiece"),
 }
 
 
@@ -1378,60 +1522,124 @@ def shot_set_piece_source(row: Any) -> str:
 
 SET_PIECE_LOOKBACK_EVENTS = 3
 
+# A free kick taken in the taker's own half restarts play; it does not deliver
+# the ball. Brighton's winner at City came from Dunk launching one from his own
+# half, a cross from the left and a Nunes error -- WhoScored tagged the goal
+# SetPiece and FreekickTaken sat inside the lookback, so it was published as a
+# dead-ball goal when every analyst watching called it open play.
+DEEP_RESTART_MAX_X = 50.0
 
-def shot_origin(events: pd.DataFrame, index: Any, lookback: int = SET_PIECE_LOOKBACK_EVENTS) -> str:
-    """Classify a shot's origin, looking back over the events that produced it.
 
-    This feed does not tag the shot itself. A header from a corner carries only
-    ``BoxCentre`` and ``Head``; the ``CornerTaken`` / ``FromCorner`` tokens sit
-    on the delivery a couple of events earlier. Reading the shot row alone
-    reports every set-piece goal as open play, so the preceding events are
-    folded in.
+def is_deep_free_kick(row: Any) -> bool:
+    """True for a free kick taken short of halfway, which starts open play."""
+    getter = row.get if hasattr(row, "get") else (lambda key, default=None: default)
+    tokens = _qualifier_tokens(getter("qualifier_names"))
+    if "directfreekick" in tokens or not tokens.intersection({"freekicktaken"}):
+        return False
+    x = pd.to_numeric(getter("x"), errors="coerce")
+    return bool(pd.notna(x) and float(x) < DEEP_RESTART_MAX_X)
+
+
+SHOT_SITUATIONS = ("open_play", "corner", "free_kick", "throw_in", "penalty")
+
+# What "dead ball" means everywhere a number or a sentence says it: a corner or
+# a free kick. A penalty is a dead ball too but is a different claim (almost a
+# goal on its own), so it is reported beside this and added only on request.
+# A throw-in is a restart, not a dead ball: nothing is rehearsed and the
+# defence is not set. Board, article, poster story and report narrative all
+# read these two tuples -- do not re-derive the set from qualifier strings.
+DEAD_BALL_SITUATIONS = ("corner", "free_kick")
+
+
+def _shot_situation_at(events: pd.DataFrame, position: int, lookback: int) -> str:
+    """Situation of the shot at ``position`` (positional, events in play order).
+
+    The shot row is read first, then the shooting side's own last
+    ``lookback`` events before it. Opponent events are ignored: their corner
+    a moment before a counter-attack is not this side's set piece. A free kick
+    from the taker's own half restarts play, so it neither counts as a source
+    nor lets the feed's bare ``SetPiece`` marker call the shot a dead ball.
     """
-    own = shot_set_piece_source(events.loc[index])
+    row = events.iloc[position]
+    own = shot_set_piece_source(row)
     if own != "open_play":
         return own
 
-    positions = events.index.get_indexer([index])
-    if len(positions) == 0 or positions[0] < 0:
-        return "open_play"
-    position = int(positions[0])
-    window = events.iloc[max(position - lookback, 0) : position + 1]
+    prior = events.iloc[:position]
+    if "team_id" in prior.columns:
+        prior = prior[prior["team_id"] == row.get("team_id")]
+    # The shooter's own last few events: an opponent touch in between (a
+    # misplaced clearance, an error) does not break the chain.
+    prior = prior.tail(lookback)
 
     tokens: set[str] = set()
-    for _, row in window.iterrows():
-        tokens |= _qualifier_tokens(row.get("qualifier_names"))
+    deep_restart = False
+    for _, prev in prior.iterrows():
+        if is_deep_free_kick(prev):
+            deep_restart = True
+            continue
+        tokens |= _qualifier_tokens(prev.get("qualifier_names"))
     if "penalty" in tokens:
         return "penalty"
     for source, markers in SET_PIECE_SOURCES.items():
         if tokens.intersection(markers):
             return source
+    if "setpiece" in _qualifier_tokens(row.get("qualifier_names")) and not deep_restart:
+        # A restart began the move without saying which; a free kick is the
+        # commonest and the one the feed means when it says nothing more.
+        return "free_kick"
     return "open_play"
+
+
+def shot_situation(events: pd.DataFrame, lookback: int = SET_PIECE_LOOKBACK_EVENTS) -> pd.Series:
+    """How each shot began: one of ``SHOT_SITUATIONS``, indexed like ``events``.
+
+    The only place a shot is sorted into open play / corner / free kick /
+    throw-in / penalty. Shoot-out kicks are left out. Every set-piece figure in
+    a package (board, article, story, report) derives from this.
+    """
+    if events is None or events.empty:
+        return pd.Series(dtype=object)
+    ordered = play_order(events)
+    is_shot = _bool_series(ordered, "is_shot") & ~_bool_series(ordered, "is_penalty_shootout")
+    labels: dict[Any, str] = {}
+    for position in np.flatnonzero(is_shot.to_numpy()):
+        labels[ordered.index[position]] = _shot_situation_at(ordered, int(position), lookback)
+    return pd.Series(labels, dtype=object)
+
+
+def shot_origin(events: pd.DataFrame, index: Any, lookback: int = SET_PIECE_LOOKBACK_EVENTS) -> str:
+    """Situation of the single shot at ``index`` (see ``shot_situation``)."""
+    positions = events.index.get_indexer([index])
+    if len(positions) == 0 or positions[0] < 0:
+        return "open_play"
+    return _shot_situation_at(events, int(positions[0]), lookback)
+
+
+def is_set_piece_shot(events: pd.DataFrame, index: Any, include_penalties: bool = False) -> bool:
+    """Whether the shot at ``index`` came from a dead ball (see ``DEAD_BALL_SITUATIONS``)."""
+    situation = shot_origin(events, index)
+    return situation in DEAD_BALL_SITUATIONS or (include_penalties and situation == "penalty")
 
 
 def set_piece_breakdown(events: pd.DataFrame, team_id: Any) -> dict[str, dict[str, float]]:
     """Return shots, goals and xG for one team split by how the shot originated."""
     empty = {"shots": 0, "goals": 0, "xG": 0.0, "xG_per_shot": 0.0}
-    result = {
-        key: dict(empty) for key in ("open_play", "corner", "free_kick", "throw_in", "penalty")
-    }
+    result = {key: dict(empty) for key in SHOT_SITUATIONS}
     if events is None or events.empty:
         return result
 
-    ordered = events.sort_values(["minute", "second"], kind="stable")
-    is_team_shot = (
-        _bool_series(ordered, "is_shot")
-        & (ordered.get("team_id") == team_id)
-        & ~_bool_series(ordered, "is_penalty_shootout")
-    )
-    if not bool(is_team_shot.any()):
+    situations = shot_situation(events)
+    if situations.empty:
         return result
-
+    ordered = events.loc[situations.index]
+    mine = (ordered.get("team_id") == team_id).to_numpy()
     xg = _numeric_series(ordered, "xG", 0.0).fillna(0.0).clip(lower=0.0)
-    own_goal = _bool_series(ordered, "is_own_goal")
-    goal = _bool_series(ordered, "is_goal") & ~own_goal
-    for idx in ordered.index[is_team_shot]:
-        bucket = result[shot_origin(ordered, idx)]
+    goal = _bool_series(ordered, "is_goal") & ~_bool_series(ordered, "is_own_goal")
+    for idx, keep in zip(ordered.index, mine):
+        if not keep:
+            continue
+        bucket = result[situations.at[idx]]
         bucket["shots"] += 1
         bucket["goals"] += int(bool(goal.at[idx]))
         bucket["xG"] += float(xg.at[idx])
@@ -1439,6 +1647,91 @@ def set_piece_breakdown(events: pd.DataFrame, team_id: Any) -> dict[str, dict[st
         bucket["xG"] = round(bucket["xG"], 2)
         bucket["xG_per_shot"] = round(bucket["xG"] / max(bucket["shots"], 1), 3)
     return result
+
+
+def dead_ball_totals(
+    events: pd.DataFrame, team_id: Any, include_penalties: bool = False
+) -> dict[str, float]:
+    """Shots, goals and xG one team got from a dead ball.
+
+    The one definition behind every "from a dead ball" figure: corners and free
+    kicks, plus penalties only when ``include_penalties`` is set.
+    """
+    breakdown = set_piece_breakdown(events, team_id)
+    keys = DEAD_BALL_SITUATIONS + (("penalty",) if include_penalties else ())
+    return {
+        "shots": sum(breakdown[k]["shots"] for k in keys),
+        "goals": sum(breakdown[k]["goals"] for k in keys),
+        "xG": round(sum(breakdown[k]["xG"] for k in keys), 2),
+    }
+
+
+# Labels for counts that used to share English. "Won the ball" meant two
+# different numbers (61 ball-winning actions on the defensive board, 78 possessions
+# started by a regain on the statistics page); each now has one fixed phrase.
+LABEL_BALL_WINNING = "ball-winning actions"
+LABEL_POSSESSIONS_WON_BACK = "possessions won back"
+# The statistics-board xT is the positive value of passes and carries; the
+# package's xT total (xg.csv) is the net sum and "Sequence xT" is per possession.
+LABEL_STATS_XT = "Positive pass xT"
+
+PITCH_LENGTH_M = 105.0
+BALL_WON_ACTIONS = ("Tackle", "Interception", "BallRecovery")
+
+
+def ball_won_events(events: pd.DataFrame, team_id: Any) -> pd.DataFrame:
+    """One team's ball-winning actions: tackles won, interceptions, recoveries."""
+    own = events[events["team_id"].eq(team_id)].dropna(subset=["x", "y"])
+    won = own[own["type"].astype(str).isin(BALL_WON_ACTIONS)]
+    lost_tackle = won["type"].astype(str).eq("Tackle") & won["outcome"].astype(str).str.lower().ne(
+        "successful"
+    )
+    return won[~lost_tackle]
+
+
+def defensive_height_m(events: pd.DataFrame, team_id: Any, kind: str = "won") -> float:
+    """Average distance in metres from a team's own goal at which it won the ball.
+
+    The one definition behind every "N m from their goal" figure: the board and
+    the prose both read it. ``kind="won"`` is tackles won, interceptions and
+    recoveries. The 0-100 pitch scale is converted at ``PITCH_LENGTH_M``; that
+    scale is never printed as metres.
+    """
+    if kind != "won":
+        raise ValueError(f"unknown kind {kind!r}")
+    won = ball_won_events(events, team_id)
+    if won.empty:
+        return 0.0
+    return float(pd.to_numeric(won["x"], errors="coerce").mean() * PITCH_LENGTH_M / 100.0)
+
+
+def corners_taken(events: pd.DataFrame, team_id: Any) -> int:
+    """Corners one team took: events carrying the ``CornerTaken`` qualifier.
+
+    The one corner count. CornerAwarded is logged for both sides, and not every
+    award is a corner kick, so it is not used for the figure.
+    """
+    own = events[events["team_id"] == team_id]
+    qualifiers = own.get("qualifier_names", pd.Series("", index=own.index)).astype(str)
+    return int(qualifiers.str.contains("CornerTaken", regex=False).sum())
+
+
+def positive_pass_xt(events: pd.DataFrame, team_id: Any) -> float:
+    """Threat one team created: the positive xT of its successful passes.
+
+    The statistics board's xT row (``LABEL_STATS_XT``), unrounded. It matches
+    the xT map's "total xT" -- positive successful passes only, not the raw net
+    of every event's xT change, which is the package total in xg.csv.
+    """
+    if events is None or events.empty or "xT" not in events.columns:
+        return 0.0
+    d = events[events["team_id"] == team_id]
+    if "is_pass" in d.columns:
+        d = d[(d["is_pass"].fillna(False) == True)]  # noqa: E712
+        if "outcome" in d.columns:
+            d = d[d["outcome"] == "Successful"]
+    xt = d["xT"].fillna(0)
+    return float(xt[xt > 0].sum())
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -1456,9 +1749,20 @@ DEFENSIVE_ACTION_TYPES = {
 }
 
 
-def _window_index(events: pd.DataFrame, window: int) -> pd.Series:
+def _window_minute(events: pd.DataFrame) -> pd.Series:
+    """Return period-clamped match minute so stoppage time stays in its own half."""
     minute = _numeric_series(events, "minute", 0.0).fillna(0.0)
-    return (minute // max(window, 1)).astype(int)
+    if "period_code" in events.columns:
+        order = event_period_order(events)
+        minute = minute.where(~(order.eq(1) & minute.ge(45.0)), 44.999)
+        if order.isin({3, 4}).any():
+            minute = minute.where(~(order.eq(2) & minute.ge(90.0)), 89.999)
+        minute = minute.where(~(order.eq(3) & minute.ge(105.0)), 104.999)
+    return minute
+
+
+def _window_index(events: pd.DataFrame, window: int) -> pd.Series:
+    return (_window_minute(events) // max(window, 1)).astype(int)
 
 
 def xg_momentum(events: pd.DataFrame, home_id: Any, away_id: Any, window: int = 5) -> pd.DataFrame:
@@ -1473,7 +1777,9 @@ def xg_momentum(events: pd.DataFrame, home_id: Any, away_id: Any, window: int = 
         return pd.DataFrame(columns=columns)
 
     shots = events[
-        _bool_series(events, "is_shot") & ~_bool_series(events, "is_penalty_shootout")
+        _bool_series(events, "is_shot")
+        & ~_bool_series(events, "is_own_goal")
+        & ~_bool_series(events, "is_penalty_shootout")
     ].copy()
     if shots.empty:
         return pd.DataFrame(columns=columns)
@@ -1585,7 +1891,7 @@ def pass_links(
     if events is None or events.empty:
         return {}
 
-    work = events.sort_values(["minute", "second"], kind="stable").copy()
+    work = play_order(events).copy()
     work["_clock"] = _numeric_series(work, "minute", 0.0) * 60 + _numeric_series(
         work, "second", 0.0
     )
@@ -1734,7 +2040,7 @@ def turnover_events(events: pd.DataFrame, team_id: Any) -> pd.DataFrame:
             _annotated["possession_id"].eq(following["possession_id"])
             & _annotated["team_id"].eq(following["team_id"])
         ]
-        shots = opponent[_bool_series(opponent, "is_shot")]
+        shots = opponent[_bool_series(opponent, "is_shot") & ~_bool_series(opponent, "is_own_goal")]
         deltas = shots["_clock_seconds"] - float(current["end_time"])
         quick = shots[deltas.between(0, TURNOVER_PUNISH_SECONDS)]
         gap = float(deltas.min()) if not quick.empty else np.nan
@@ -1806,6 +2112,7 @@ def shot_placement_zones(events: pd.DataFrame, team_id: Any) -> dict[str, int]:
 
     shots = events[
         _bool_series(events, "is_shot")
+        & ~_bool_series(events, "is_own_goal")
         & (events.get("team_id") == team_id)
         & ~_bool_series(events, "is_penalty_shootout")
     ]
@@ -1975,6 +2282,9 @@ def goalkeeper_distribution(
     }
 
 
+# Actions only a goalkeeper takes.
+KEEPER_ONLY_TYPES = ("KeeperPickup", "Claim", "Smother", "Punch")
+
 # Save qualifiers only a goalkeeper's save carries. The provider logs an
 # outfield block as a Save too, and none of these ever sits on one.
 KEEPER_SAVE_TOKENS = {
@@ -2002,10 +2312,22 @@ def goalkeeper_name(events: pd.DataFrame, team_id: Any) -> str:
     except (TypeError, ValueError):
         return ""
     own = events[pd.to_numeric(events["team_id"], errors="coerce").eq(team_id)]
-    keepers = own[own["type"].astype(str).isin(("KeeperPickup", "Claim", "Smother", "Punch"))]
+    keepers = own[own["type"].astype(str).isin(KEEPER_ONLY_TYPES)]
     if not len(keepers):
         return ""
     return str(keepers["player"].astype(str).mode().iloc[0])
+
+
+def kept_goal(role: Any, kinds: pd.Series) -> bool:
+    """Whether a player was a goalkeeper: by his place in the line-up, or as a substitute.
+
+    The feed files every substitute as "Sub", so a deputy keeper is known by the actions
+    only a keeper takes (``kinds``: the types of his events).
+    """
+    role = str(role).strip().upper()
+    if role in {"GK", "GOALKEEPER"}:
+        return True
+    return role == "SUB" and bool(kinds.isin(KEEPER_ONLY_TYPES).any())
 
 
 def goalkeeper_shot_stopping(
@@ -2024,8 +2346,10 @@ def goalkeeper_shot_stopping(
     of those that did not hand the opponent a second chance, and is None when
     no save was classified.
 
-    ``keeper`` names the goalkeeper whose saves, claims and errors are counted.
-    Without it, saves are the team's saves that carry a keeper-only qualifier,
+    ``keeper`` names the goalkeeper whose saves, claims and errors are counted,
+    and the shots are those struck while he was on the pitch: one hurt early
+    did not let in the goals his replacement did. ``whole_match`` is False when that
+    leaves out a shot he was not there for. Without it, saves are the team's saves that carry a keeper-only qualifier,
     and claims and errors are left at zero rather than guessed.
     """
     empty = {
@@ -2045,6 +2369,7 @@ def goalkeeper_shot_stopping(
         "punches": 0,
         "errors_to_shot": 0,
         "errors_to_goal": 0,
+        "whole_match": True,
     }
     if events is None or events.empty or "team_id" not in events.columns:
         return empty
@@ -2061,6 +2386,26 @@ def goalkeeper_shot_stopping(
         & ~_bool_series(events, "is_own_goal")
         & ~_bool_series(events, "is_penalty_shootout")
     ]
+    team_faced = len(shots)
+    if keeper:
+        clock = elapsed_match_seconds(events)
+        his = team.eq(team_id) & events.get("player", pd.Series("", index=events.index)).astype(
+            str
+        ).eq(str(keeper))
+        moves = events.get("type", pd.Series("", index=events.index)).astype(str)
+        came_on = clock[his & moves.eq("SubstitutionOn")]
+        # The provider logs no substitution for a man sent off, only his card.
+        cards = events.get("qualifier_names", pd.Series("", index=events.index)).map(
+            _qualifier_tokens
+        )
+        sent_off = moves.eq("Card") & cards.map(lambda t: bool(t & {"red", "secondyellow"}))
+        went_off = clock[his & (moves.eq("SubstitutionOff") | sent_off)]
+        shot_clock = clock.loc[shots.index]
+        if len(came_on):
+            shots = shots[shot_clock > came_on.min()]
+            shot_clock = shot_clock.loc[shots.index]
+        if len(went_off):
+            shots = shots[shot_clock <= went_off.min()]
     shot_type = shots.get("shot_whoscored_type", pd.Series("", index=shots.index)).astype(str)
     penalty = _bool_series(shots, "is_penalty")
     on_target = shots[shot_type.isin(ON_TARGET_SHOT_TYPES) & ~penalty]
@@ -2107,6 +2452,7 @@ def goalkeeper_shot_stopping(
             errors.map(lambda t: bool(t & {"leadingtoattempt", "leadingtogoal"})).sum()
         ),
         "errors_to_goal": among(errors, "leadingtogoal"),
+        "whole_match": len(shots) == team_faced,
     }
 
 
@@ -2247,10 +2593,16 @@ def line_breaking_passes(
         & (events.get("team_id") == team_id)
         & live_event_mask(events)
     ].dropna(subset=["x", "end_x"])
+    # A restart is not played through a set line: kick-offs launched from the
+    # centre spot were being counted as failed line-breaking passes, and goal
+    # kicks and free kicks clear the line from a dead ball, not through it.
+    passes = passes[~passes.apply(is_restart_event, axis=1)] if not passes.empty else passes
+    passes = passes[~kickoff_mask(events).reindex(passes.index, fill_value=False)]
     if passes.empty:
         return pd.DataFrame(columns=columns)
 
     minute = _numeric_series(passes, "minute", 0.0)
+    window_starts = _window_index(passes, window) * window
     start_x = _numeric_series(passes, "x", np.nan)
     end_x = _numeric_series(passes, "end_x", np.nan)
     successful = passes.get("outcome", pd.Series("", index=passes.index)).map(
@@ -2259,7 +2611,7 @@ def line_breaking_passes(
 
     rows = []
     for idx in passes.index:
-        window_start = int(minute.at[idx] // window) * window
+        window_start = int(window_starts.at[idx])
         line = height_by_window.get(window_start, fallback)
         if start_x.at[idx] < line <= end_x.at[idx] - 4.0:
             rows.append(
@@ -2431,9 +2783,7 @@ def action_values(events: pd.DataFrame) -> pd.Series:
     end_y = _numeric_series(events, "end_y", np.nan)
     xg = _numeric_series(events, "xG", 0.0).fillna(0.0).clip(lower=0.0)
     types = events.get("type", pd.Series("", index=events.index)).astype(str)
-    successful = events.get("outcome", pd.Series("", index=events.index)).map(
-        _outcome_is_successful
-    )
+    successful = _successful_outcomes(events)
     is_shot = _bool_series(events, "is_shot")
     live = live_event_mask(events)
 
@@ -2556,7 +2906,19 @@ def classify_sequence(possession: Any) -> str:
     reason = str(get("start_reason", "") or "")
     duration = float(get("duration", 0.0) or 0.0)
 
-    if reason == "restart":
+    # A restart makes a set piece only while the delivery is still the play:
+    # the same three-touch reach shot_origin uses for the set-piece board.
+    # Every possession off a throw-in or goal kick used to land here, so
+    # Espart's goal at Paris -- a free kick in Barcelona's own half, then six
+    # passes and a through ball -- was a "set piece" on one board and open play
+    # on the next, and set pieces carried 26% of Barcelona's xG against 1%.
+    # A restart short of halfway -- a goal kick, a free kick in the side's own
+    # half -- hands the ball back and starts open play like any other.
+    if (
+        reason == "restart"
+        and passes <= SET_PIECE_LOOKBACK_EVENTS
+        and start_x >= DEEP_RESTART_MAX_X
+    ):
         return "set_piece"
     if bool(get("is_transition", False)) and duration <= TRANSITION_WINDOW_SECONDS:
         return "counter"
@@ -2654,15 +3016,21 @@ def receptions_between_lines(
     if passes.empty:
         return pd.DataFrame(columns=columns)
 
-    ordered = events.sort_values(["minute", "second"], kind="stable")
+    live_events = events[live_event_mask(events)].copy()
+    live_events["_period_order"] = event_period_order(live_events)
+    live_events["_elapsed_s"] = elapsed_match_seconds(live_events)
+    ordered = live_events.sort_values(["_period_order", "_elapsed_s"], kind="stable")
     next_player = ordered.get("player").shift(-1)
+    same_period = ordered["_period_order"].shift(-1).eq(ordered["_period_order"])
+    next_player = next_player.where(same_period)
     minute = _numeric_series(passes, "minute", 0.0)
+    window_starts = _window_index(passes, window) * window
     end_x = _numeric_series(passes, "end_x", np.nan)
     end_y = _numeric_series(passes, "end_y", np.nan)
 
     rows = []
     for idx in passes.index:
-        line = height_by_window.get(int(minute.at[idx] // window) * window, fallback)
+        line = height_by_window.get(int(window_starts.at[idx]), fallback)
         # The pocket sits just in front of the line, on the defenders' side.
         if line - band <= end_x.at[idx] <= line:
             receiver = next_player.get(idx)
@@ -2786,7 +3154,7 @@ def pressing_triggers(events: pd.DataFrame, team_id: Any) -> pd.DataFrame:
     if regains.empty:
         return pd.DataFrame(columns=columns)
 
-    ordered = events.sort_values(["minute", "second"], kind="stable").reset_index(drop=True)
+    ordered = play_order(events).reset_index(drop=True)
     positions = {
         str(row.event_id): index
         for index, row in enumerate(ordered.itertuples())
@@ -2800,6 +3168,11 @@ def pressing_triggers(events: pd.DataFrame, team_id: Any) -> pd.DataFrame:
             continue
         previous = ordered.iloc[index - 1]
         if previous.get("team_id") == team_id:
+            continue
+        # A ball won back off the opponent's save or block of this side's own
+        # shot is a rebound, not something the press fed on. "save" was
+        # Barcelona's leading press trigger at Paris, five of twelve.
+        if str(previous.get("type")) in KEEPER_CONTROL_TYPES | {"Punch"}:
             continue
         tokens = _qualifier_tokens(previous.get("qualifier_names"))
         if "throwin" in tokens:
@@ -2871,6 +3244,44 @@ def rest_defence_structure(events: pd.DataFrame, team_id: Any) -> dict[str, floa
 # ═════════════════════════════════════════════════════════════════════════════
 # Goal origin, substitution impact, combinations, second balls, tilt timeline
 # ═════════════════════════════════════════════════════════════════════════════
+SECOND_BALL_SECONDS = 4.0
+
+
+def goal_build_possession(possessions: pd.DataFrame, possession_id: Any, team_id: Any) -> int:
+    """The possession a goal was built in, looking through a second ball.
+
+    A goal can sit alone in its possession because the defending side got one
+    touch to the ball first: Martín's touch from Hakimi's ball across, a yard
+    before Ruiz scored at Paris, ended a two-minute PSG spell and left the goal
+    with no passes, read as a counter from a turnover. When the scoring
+    possession has no completed pass and the opponent's spell before it was a
+    touch -- no completed pass, a few seconds -- the build-up is the scorer's
+    possession before that.
+    """
+    pid = int(possession_id)
+    if possessions is None or possessions.empty:
+        return pid
+    by_id = possessions.set_index("possession_id")
+    while pid in by_id.index:
+        own = by_id.loc[pid]
+        if int(own["completed_passes"]) > 0 or str(own["start_reason"]) == "restart":
+            break
+        broken, before = pid - 1, pid - 2
+        if broken not in by_id.index or before not in by_id.index:
+            break
+        touch, built = by_id.loc[broken], by_id.loc[before]
+        if touch["team_id"] == team_id or built["team_id"] != team_id:
+            break
+        if built["period_code"] != own["period_code"]:
+            break
+        if int(touch["completed_passes"]) > 0 or float(touch["duration"]) > SECOND_BALL_SECONDS:
+            break
+        if float(own["start_time"]) - float(built["end_time"]) > 2 * SECOND_BALL_SECONDS:
+            break
+        pid = before
+    return pid
+
+
 def goal_origin_chains(events: pd.DataFrame, home_id: Any, away_id: Any) -> pd.DataFrame:
     """Return the sequence behind every goal: where it began and how it was built.
 
@@ -2904,30 +3315,41 @@ def goal_origin_chains(events: pd.DataFrame, home_id: Any, away_id: Any) -> pd.D
         possession_id = getattr(goal, "possession_id", None)
         if possession_id is None or pd.isna(possession_id):
             continue
-        possession = by_id.get(int(possession_id))
+        team_id = getattr(goal, "team_id", None)
+        built_id = goal_build_possession(possessions, possession_id, team_id)
+        possession = by_id.get(built_id)
         if possession is None:
             continue
-        window = annotated[annotated["possession_id"].eq(int(possession_id))]
+        chain_ids = range(built_id, int(possession_id) + 1)
+        window = annotated[
+            annotated["possession_id"].isin(chain_ids) & annotated["team_id"].eq(team_id)
+        ]
         players = window.get("player").dropna().astype(str).nunique()
+        goal_time = float(
+            _numeric_series(goals, "minute", 0.0).loc[goal.Index] * 60.0
+            + _numeric_series(goals, "second", 0.0).loc[goal.Index]
+        )
+        duration = (
+            float(possession.duration)
+            if built_id == int(possession_id)
+            else max(goal_time - float(possession.start_time), float(possession.duration))
+        )
         rows.append(
             {
                 "minute": int(_numeric_series(goals, "minute", 0.0).loc[goal.Index]),
                 "scorer": str(getattr(goal, "player", "") or ""),
-                "team_id": getattr(goal, "team_id", None),
+                "team_id": team_id,
                 "sequence_type": classify_sequence(possession._asdict()),
                 "passes": int(possession.passes),
-                "duration": round(float(possession.duration), 1),
+                "duration": round(duration, 1),
                 "start_x": round(float(possession.start_x), 1),
                 "start_y": round(float(possession.start_y), 1),
                 "players": int(players),
                 "started_from": str(possession.start_reason),
             }
         )
-    return (
-        pd.DataFrame(rows, columns=columns)
-        .sort_values("minute", kind="stable")
-        .reset_index(drop=True)
-    )
+    # Already in play order; sorting by minute would mix the two halves' 45-49.
+    return pd.DataFrame(rows, columns=columns)
 
 
 def substitution_impact(events: pd.DataFrame, home_id: Any, away_id: Any) -> pd.DataFrame:
@@ -2957,60 +3379,66 @@ def substitution_impact(events: pd.DataFrame, home_id: Any, away_id: Any) -> pd.
         return pd.DataFrame(columns=columns)
 
     minute = _numeric_series(events, "minute", 0.0)
+    elapsed_min = elapsed_match_seconds(events) / 60.0
+    period_ord = event_period_order(events)
     xg = _numeric_series(events, "xG", 0.0).fillna(0.0).clip(lower=0.0)
     end_x = _numeric_series(events, "end_x", np.nan)
     passes = _bool_series(events, "is_pass")
-    successful = events.get("outcome", pd.Series("", index=events.index)).map(
-        _outcome_is_successful
-    )
+    successful = _successful_outcomes(events)
     final_third = passes & successful & (end_x >= FINAL_THIRD_X)
 
     def tilt(team: Any, low: float, high: float) -> float:
-        window = (minute >= low) & (minute < high)
+        window = (elapsed_min >= low) & (elapsed_min < high)
         own = int((final_third & window & events.get("team_id").eq(team)).sum())
         total = int((final_third & window).sum())
         return round(100 * own / max(total, 1), 1)
 
-    # Pair each arrival with a departure in order within the same minute. A
-    # nearest-match lookup gave all four of a half-time quadruple change the
-    # same partner, which read as one player being replaced four times.
-    departures: defaultdict[tuple[Any, int], list[str]] = defaultdict(list)
+    # Pair each arrival with a departure in order within the same period and
+    # minute. A nearest-match lookup gave all four of a half-time quadruple
+    # change the same partner, which read as one player being replaced four times.
+    departures: defaultdict[tuple[Any, int, int], list[str]] = defaultdict(list)
     off_rows = events[types.eq("SubstitutionOff")]
     for off in off_rows.itertuples():
         key = (
             getattr(off, "team_id", None),
-            int(float(_numeric_series(off_rows, "minute", 0.0).loc[off.Index])),
+            int(period_ord.loc[off.Index]),
+            int(float(minute.loc[off.Index])),
         )
         departures[key].append(str(getattr(off, "player", "") or ""))
-    used: defaultdict[tuple[Any, int], int] = defaultdict(int)
+    used: defaultdict[tuple[Any, int, int], int] = defaultdict(int)
 
     rows = []
     for sub in subs.itertuples():
-        at = float(_numeric_series(subs, "minute", 0.0).loc[sub.Index])
+        display_min = float(minute.loc[sub.Index])
+        at_elapsed = float(elapsed_min.loc[sub.Index])
+        sub_period = int(period_ord.loc[sub.Index])
         team = getattr(sub, "team_id", None)
         span = 20.0
-        before = (minute >= at - span) & (minute < at)
-        after = (minute >= at) & (minute < at + span)
-        key = (team, int(at))
+        before = (elapsed_min >= at_elapsed - span) & (elapsed_min < at_elapsed)
+        after = (elapsed_min >= at_elapsed) & (elapsed_min < at_elapsed + span)
+        key = (team, sub_period, int(display_min))
         pool = departures.get(key, [])
         position = used[key]
         used[key] += 1
         rows.append(
             {
-                "minute": int(at),
+                "_order_min": at_elapsed,
+                "minute": int(display_min),
                 "team_id": team,
                 "player_on": str(getattr(sub, "player", "") or ""),
                 "player_off": pool[position] if position < len(pool) else "",
                 "window": int(span),
                 "xg_before": round(float(xg[before & events.get("team_id").eq(team)].sum()), 2),
                 "xg_after": round(float(xg[after & events.get("team_id").eq(team)].sum()), 2),
-                "tilt_before": tilt(team, at - span, at),
-                "tilt_after": tilt(team, at, at + span),
+                "tilt_before": tilt(team, at_elapsed - span, at_elapsed),
+                "tilt_after": tilt(team, at_elapsed, at_elapsed + span),
             }
         )
     return (
-        pd.DataFrame(rows, columns=columns)
-        .sort_values("minute", kind="stable")
+        pd.DataFrame(rows)
+        .sort_values("_order_min", kind="stable")
+        .drop(columns=["_order_min"])
+        .reindex(columns=columns)
         .reset_index(drop=True)
     )
 
@@ -3029,7 +3457,7 @@ def third_man_combinations(events: pd.DataFrame, team_id: Any) -> pd.DataFrame:
     if events is None or events.empty:
         return pd.DataFrame(columns=columns)
 
-    work = events.sort_values(["minute", "second"], kind="stable").reset_index(drop=True)
+    work = play_order(events).reset_index(drop=True)
     work["_clock"] = _numeric_series(work, "minute", 0.0) * 60 + _numeric_series(
         work, "second", 0.0
     )
@@ -3073,7 +3501,7 @@ def second_ball_recovery(events: pd.DataFrame, team_id: Any) -> dict[str, float]
     if events is None or events.empty:
         return empty
 
-    work = events.sort_values(["minute", "second"], kind="stable").reset_index(drop=True)
+    work = play_order(events).reset_index(drop=True)
     geometry = pass_geometry(work)
     types = work.get("type", pd.Series("", index=work.index)).astype(str)
 
@@ -3118,9 +3546,7 @@ def field_tilt_timeline(
         return pd.DataFrame(columns=columns)
 
     passes = _bool_series(events, "is_pass") & live_event_mask(events)
-    successful = events.get("outcome", pd.Series("", index=events.index)).map(
-        _outcome_is_successful
-    )
+    successful = _successful_outcomes(events)
     end_x = _numeric_series(events, "end_x", np.nan)
     final_third = passes & successful & (end_x >= FINAL_THIRD_X)
     if not bool(final_third.any()):
@@ -3144,6 +3570,196 @@ def field_tilt_timeline(
             }
         )
     return pd.DataFrame(rows, columns=columns)
+
+
+def channel_creation_breakdown(
+    events: pd.DataFrame, team_id: Any | None = None, player: str | None = None
+) -> dict[str, int]:
+    """Completed live non-restart passes entering Zone 14 or either half-space."""
+    empty = {
+        "zone14_passes": 0,
+        "right_half_space_passes": 0,
+        "left_half_space_passes": 0,
+        "half_space_passes": 0,
+    }
+    if events is None or events.empty:
+        return empty
+    mask = (
+        _bool_series(events, "is_pass")
+        & _successful_outcomes(events)
+        & live_event_mask(events)
+        & ~events.apply(is_restart_event, axis=1)
+    )
+    if team_id is not None and "team_id" in events.columns:
+        mask &= events["team_id"].eq(team_id)
+    if player is not None and "player" in events.columns:
+        mask &= events["player"].astype(str).eq(str(player))
+    passes = events[mask]
+    if passes.empty:
+        return empty
+
+    x = _numeric_series(passes, "x", np.nan)
+    y = _numeric_series(passes, "y", np.nan)
+    ex = _numeric_series(passes, "end_x", np.nan)
+    ey = _numeric_series(passes, "end_y", np.nan)
+
+    in_z14_end = ex.ge(FINAL_THIRD_X) & ex.lt(BOX_X) & ey.between(36.8, 63.2)
+    in_z14_start = x.ge(FINAL_THIRD_X) & x.lt(BOX_X) & y.between(36.8, 63.2)
+    # Opta width: y=0 is right touchline, y=100 is left touchline.
+    in_rhs_end = ex.ge(FINAL_THIRD_X) & ex.lt(94.2) & ey.ge(21.1) & ey.lt(36.8)
+    in_rhs_start = x.ge(FINAL_THIRD_X) & x.lt(94.2) & y.ge(21.1) & y.lt(36.8)
+    in_lhs_end = ex.ge(FINAL_THIRD_X) & ex.lt(94.2) & ey.gt(63.2) & ey.le(78.9)
+    in_lhs_start = x.ge(FINAL_THIRD_X) & x.lt(94.2) & y.gt(63.2) & y.le(78.9)
+
+    z14 = int((in_z14_end & ~in_z14_start).sum())
+    rhs = int((in_rhs_end & ~in_rhs_start).sum())
+    lhs = int((in_lhs_end & ~in_lhs_start).sum())
+    return {
+        "zone14_passes": z14,
+        "right_half_space_passes": rhs,
+        "left_half_space_passes": lhs,
+        "half_space_passes": rhs + lhs,
+    }
+
+
+def shot_breakdown_zones(
+    events: pd.DataFrame, team_id: Any | None = None, player: str | None = None
+) -> dict[str, Any]:
+    """Shot counts and xG by pitch zone (6-yard, box, outside) and body/touch type."""
+    empty: dict[str, Any] = {
+        "npxG": 0.0,
+        "small_box_shots": 0,
+        "small_box_xg": 0.0,
+        "box_shots": 0,
+        "box_xg": 0.0,
+        "out_of_box_shots": 0,
+        "out_of_box_xg": 0.0,
+        "headed_shots": 0,
+        "headed_xg": 0.0,
+        "first_touch_shots": 0,
+        "first_touch_xg": 0.0,
+    }
+    if events is None or events.empty:
+        return empty
+    mask = (
+        _bool_series(events, "is_shot")
+        & ~_bool_series(events, "is_own_goal")
+        & ~_bool_series(events, "is_penalty_shootout")
+    )
+    if team_id is not None and "team_id" in events.columns:
+        mask &= events["team_id"].eq(team_id)
+    if player is not None and "player" in events.columns:
+        mask &= events["player"].astype(str).eq(str(player))
+    shots = events[mask]
+    if shots.empty:
+        return empty
+
+    xg = _numeric_series(shots, "xG", 0.0).clip(lower=0.0)
+    x = _numeric_series(shots, "x", np.nan)
+    y = _numeric_series(shots, "y", np.nan)
+    tokens = shots.get("qualifier_names", pd.Series("", index=shots.index)).map(_qualifier_tokens)
+    is_pen = _bool_series(shots, "is_penalty") | tokens.map(lambda s: "penalty" in s)
+
+    q_small = tokens.map(lambda s: bool(s & {"smallboxcentre", "smallboxleft", "smallboxright"}))
+    q_box = (
+        q_small
+        | tokens.map(
+            lambda s: bool(s & {"boxcentre", "boxleft", "boxright", "deepboxleft", "deepboxright"})
+        )
+        | is_pen
+    )
+    q_out = tokens.map(lambda s: bool(s & {"outofboxcentre", "outofboxleft", "outofboxright"}))
+
+    c_small = x.ge(94.2) & y.between(36.8, 63.2)
+    c_box = x.ge(BOX_X) & y.between(21.1, 78.9)
+
+    small_box = q_small | (~q_out & ~q_box & c_small)
+    in_box = q_box | small_box | (~q_out & c_box)
+    out_box = ~in_box
+
+    is_head = _bool_series(shots, "is_header") | tokens.map(lambda s: "head" in s)
+    is_first = tokens.map(lambda s: "firsttouch" in s)
+
+    return {
+        "npxG": round(float(xg[~is_pen].sum()), 2),
+        "small_box_shots": int(small_box.sum()),
+        "small_box_xg": round(float(xg[small_box].sum()), 2),
+        "box_shots": int(in_box.sum()),
+        "box_xg": round(float(xg[in_box].sum()), 2),
+        "out_of_box_shots": int(out_box.sum()),
+        "out_of_box_xg": round(float(xg[out_box].sum()), 2),
+        "headed_shots": int(is_head.sum()),
+        "headed_xg": round(float(xg[is_head].sum()), 2),
+        "first_touch_shots": int(is_first.sum()),
+        "first_touch_xg": round(float(xg[is_first].sum()), 2),
+    }
+
+
+def high_turnovers_forced(events: pd.DataFrame, team_id: Any) -> dict[str, Any]:
+    """Opponent turnovers won in the attacking third, plus shots/goals/xG produced."""
+    empty = {
+        "high_turnovers": 0,
+        "high_turnovers_to_shot": 0,
+        "high_turnover_goals": 0,
+        "high_turnover_xG": 0.0,
+    }
+    if events is None or events.empty:
+        return empty
+    _, possessions = build_possessions(events)
+    if possessions.empty:
+        return empty
+    hi = possessions[
+        possessions["team_id"].eq(team_id)
+        & possessions["start_reason"].astype(str).isin({"opponent_turnover", "recovery"})
+        & pd.to_numeric(possessions["start_x"], errors="coerce").ge(FINAL_THIRD_X)
+    ]
+    return {
+        "high_turnovers": int(len(hi)),
+        "high_turnovers_to_shot": int((hi["shots"].fillna(0) > 0).sum()),
+        "high_turnover_goals": int((hi["goals"].fillna(0) > 0).sum()),
+        "high_turnover_xG": round(float(hi["xG"].fillna(0).sum()), 2),
+    }
+
+
+def team_errors_summary(events: pd.DataFrame, team_id: Any) -> dict[str, int]:
+    """Errors committed by ``team_id`` and how many yielded an opponent shot/goal within 15 s."""
+    empty = {"errors": 0, "errors_to_shot": 0, "errors_to_goal": 0}
+    if events is None or events.empty or "type" not in events.columns:
+        return empty
+
+    work = events[live_event_mask(events)].copy()
+    if work.empty:
+        return empty
+    work["_period_ord"] = event_period_order(work)
+    work["_elapsed"] = elapsed_match_seconds(work)
+
+    err_rows = work[work["type"].astype(str).eq("Error") & work["team_id"].eq(team_id)]
+    if err_rows.empty:
+        return empty
+
+    opp_shots = work[
+        _bool_series(work, "is_shot")
+        & ~_bool_series(work, "is_own_goal")
+        & work["team_id"].ne(team_id)
+    ]
+    to_shot = 0
+    to_goal = 0
+    for err in err_rows.itertuples():
+        e_per = int(work.at[err.Index, "_period_ord"])
+        e_sec = float(work.at[err.Index, "_elapsed"])
+        window = opp_shots[
+            opp_shots["_period_ord"].eq(e_per)
+            & opp_shots["_elapsed"].between(e_sec, e_sec + TURNOVER_PUNISH_SECONDS)
+        ]
+        if not window.empty:
+            to_shot += 1
+            if _bool_series(window, "is_goal").any():
+                to_goal += 1
+    return {
+        "errors": int(len(err_rows)),
+        "errors_to_shot": to_shot,
+        "errors_to_goal": to_goal,
+    }
 
 
 __all__ = [
@@ -3171,6 +3787,12 @@ __all__ = [
     "set_piece_breakdown",
     "shot_origin",
     "shot_set_piece_source",
+    "is_set_piece_shot",
+    "shot_situation",
+    "dead_ball_totals",
+    "DEAD_BALL_SITUATIONS",
+    "SHOT_SITUATIONS",
+    "is_deep_free_kick",
     "xg_momentum",
     "defensive_line_height",
     "team_compactness",
@@ -3204,6 +3826,10 @@ __all__ = [
     "second_ball_recovery",
     "field_tilt_timeline",
     "progressive_pass_mask",
+    "channel_creation_breakdown",
+    "shot_breakdown_zones",
+    "high_turnovers_forced",
+    "team_errors_summary",
     "team_advanced_metrics",
     "touch_mask",
 ]

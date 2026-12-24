@@ -29,7 +29,14 @@ import matplotlib.patches as mpatches
 import matplotlib.patheffects as pe
 from matplotlib.backends.backend_pdf import PdfPages
 from matplotlib.colors import LinearSegmentedColormap
-from football_analysis.metrics.match_metrics import defensive_blocks_count, team_advanced_metrics
+from football_analysis.metrics.match_metrics import (
+    LABEL_STATS_XT,
+    defensive_blocks_count,
+    fouls_committed_mask,
+    is_deep_free_kick,
+    positive_pass_xt,
+    team_advanced_metrics,
+)
 
 # Unified design system (AMOLED pure-black frame, fonts, palette)
 try:
@@ -103,9 +110,18 @@ def configure_theme(theme: str | None = None) -> None:
         C_GOLD, \
         RATING_CMAP
     theme = (theme or os.environ.get("MATCH_ANALYSIS_THEME", "dark")).strip().lower()
+    # One module owns every theme's colour values; read the active theme's
+    # copy from there instead of re-typing it; a value this function used to
+    # carry as its own literal, that also happened to equal that module's
+    # value for the branch below, now names the one source instead of a
+    # second copy that could silently drift from it.
+    from football_analysis.visuals import visualization_components as _vc
+
     if theme == "light":
         # Mirrors LIGHT_PALETTE in visualization_components: #F5F5F5 page,
-        # charcoal type (never pure black — the home team owns black).
+        # charcoal type (never pure black — the home team owns black). Several
+        # of these shades (BG_MID, BG_HEADER, TEXT_FADED) are this report's
+        # own, slightly different from the posters' — kept as literals.
         BG_DARK = "#F5F5F5"
         BG_MID = "#EDEDED"
         BG_PANEL = "#FFFFFF"
@@ -115,22 +131,38 @@ def configure_theme(theme: str | None = None) -> None:
         TEXT_BRIGHT = "#333333"
         TEXT_DIM = "#666666"
         TEXT_FADED = "#888888"
-        C_GOLD = "#14505C"
+        C_GOLD = _vc.C_GOLD
         RATING_CMAP = LinearSegmentedColormap.from_list(
             "rating",
             ["#E8D5C4", "#D9A87C", "#C99A3C", "#7FB07F", "#5C93AE", "#14505C"],
         )
+    elif theme not in {"black", "amoled"}:
+        # Midnight (the default dark page): read from the one palette module.
+        BG_DARK = _vc.BG_DARK
+        BG_MID = _vc.BG_MID
+        BG_PANEL = _vc.BG_PANEL
+        BG_HEADER = _vc.BG_HEADER
+        GRID_COL = _vc.GRID_COL
+        TEXT_MAIN = _vc.TEXT_MAIN
+        TEXT_BRIGHT = _vc.TEXT_BR
+        TEXT_DIM = _vc.TEXT_DIM
+        TEXT_FADED = _vc.TEXT_FAD
+        C_GOLD = _vc.C_GOLD
+        RATING_CMAP = LinearSegmentedColormap.from_list(
+            "rating",
+            ["#3a0f10", "#7a1d1f", "#f97316", "#22c55e", "#7dd3fc", "#38BDF8"],
+        )
     else:
-        BG_DARK = "#000000"
-        BG_MID = "#0a0a0a"
-        BG_PANEL = "#0a0a0a"
-        BG_HEADER = "#101010"
-        GRID_COL = "#1c1c1c"
-        TEXT_MAIN = "#FFFFFF"
-        TEXT_BRIGHT = "#FFFFFF"
-        TEXT_DIM = "#9A9A9A"
-        TEXT_FADED = "#5A5A5A"
-        C_GOLD = "#FFC23C"
+        BG_DARK = _vc.BG_DARK
+        BG_MID = _vc.BG_MID
+        BG_PANEL = _vc.BG_PANEL
+        BG_HEADER = _vc.BG_HEADER
+        GRID_COL = _vc.GRID_COL
+        TEXT_MAIN = _vc.TEXT_MAIN
+        TEXT_BRIGHT = _vc.TEXT_BR
+        TEXT_DIM = _vc.TEXT_DIM
+        TEXT_FADED = _vc.TEXT_FAD
+        C_GOLD = _vc.C_GOLD
         RATING_CMAP = LinearSegmentedColormap.from_list(
             "rating",
             ["#3a0f10", "#7a1d1f", "#f97316", "#22c55e", "#7dd3fc", "#38BDF8"],
@@ -314,10 +346,11 @@ def calculate_ppda(
     )
     passes_allowed = int(opp_passes_mask.sum())
 
-    DEF_TYPES = {"Tackle", "Interception", "Foul", "Challenge", "BallRecovery"}
+    # Fouls use the shared rule: paired feeds log a row for the fouled player too.
+    DEF_TYPES = {"Tackle", "Interception", "Challenge", "BallRecovery"}
     def_mask = (
         (events["team_id"] == team_id)
-        & (events["type"].isin(DEF_TYPES))
+        & (events["type"].isin(DEF_TYPES) | fouls_committed_mask(events))
         & (events["x"].astype(float) > threshold)
     )
     defensive_actions = int(def_mask.sum())
@@ -340,15 +373,28 @@ def compute_ppda_both(info: dict, events: pd.DataFrame) -> dict:
     }
 
 
+def _press_leader(home_name: str, away_name: str, h: float, a: float) -> str | None:
+    """The side that pressed harder, or None when the PPDAs are too close to call.
+
+    Juventus 10.65 against Napoli 10.54 was published as "Napoli pressed more
+    aggressively" -- a verdict on a 1% gap that the poster, on slightly later
+    data, read the other way round.
+    """
+    if abs(h - a) < 0.1 * max(h, a):
+        return None
+    return home_name if h < a else away_name
+
+
 def _ppda_intensity_label(ppda: float | None) -> tuple[str, str]:
     """Classify PPDA as Elite, High, Medium, or Low and return its color."""
     if ppda is None:
         return "N/A", TEXT_FADED
     if ppda < 8.0:
         return "ELITE PRESS", "#22c55e"
-    if ppda < 11.0:
+    # Top-flight averages sit around 10-11, so "high" has to start below that.
+    if ppda < 10.0:
         return "HIGH PRESS", "#84cc16"
-    if ppda < 14.0:
+    if ppda < 13.0:
         return "MEDIUM BLOCK", "#facc15"
     return "LOW BLOCK", "#f97316"
 
@@ -579,18 +625,14 @@ def draw_ppda_gauge(ppda_data: dict, info: dict, save_path: str | None = None):
     _draw_dial([0.55, 0.42, 0.40, 0.45], away_name, a, a_passes, a_def, _team_away_col)
 
     if h is not None and a is not None:
-        if h < a:
-            verdict = f"{home_name} pressed more aggressively"
-            v_color = _team_home_col
-            diff = a - h
-        elif a < h:
-            verdict = f"{away_name} pressed more aggressively"
-            v_color = _team_away_col
-            diff = h - a
-        else:
-            verdict = "Both teams pressed equally"
+        leader = _press_leader(home_name, away_name, h, a)
+        diff = abs(h - a)
+        if leader is None:
+            verdict = "Both teams pressed with similar intensity"
             v_color = TEXT_BRIGHT
-            diff = 0
+        else:
+            verdict = f"{leader} pressed more aggressively"
+            v_color = _team_home_col if leader == home_name else _team_away_col
         fig.text(
             0.5,
             0.34,
@@ -793,12 +835,24 @@ def _previous_restart_subtype(row: pd.Series, events: pd.DataFrame | None = None
     # two classifiers now read the same evidence. The most specific label in
     # the window wins, which is why the search does not stop at the first hit:
     # a bare SetPiece on the cross must not beat the FreekickTaken behind it.
+    #
+    # A free kick from the side's own half is the exception: it restarts open
+    # play, so finding one is evidence against a dead-ball goal, not for it.
     best = None
+    deep_restart = False
     for _, prev in same_team.tail(SET_PIECE_LOOKBACK).iloc[::-1].iterrows():
+        if is_deep_free_kick(prev):
+            deep_restart = True
+            continue
         subtype = _set_piece_subtype_from_event(prev)
         if subtype and (best is None or best == "Set Piece"):
             best = subtype
+    if deep_restart and best in (None, "Set Piece"):
+        return _OPEN_PLAY_RESTART
     return best
+
+
+_OPEN_PLAY_RESTART = "open play restart"
 
 
 def goal_body_part_label(row: pd.Series) -> str:
@@ -828,11 +882,17 @@ def classify_goal_type(row: pd.Series, events: pd.DataFrame | None = None) -> tu
     if _truthy_flag(row.get("is_direct_fk", False)) or "DirectFreekick" in qset:
         return "Set Piece", "Direct Free Kick"
     direct_subtype = _set_piece_subtype_from_event(row)
-    if direct_subtype:
+    if direct_subtype and direct_subtype != "Set Piece":
         return "Set Piece", direct_subtype
+    # A bare SetPiece on the goal names no restart, so the move behind it
+    # decides: the delivery that produced it, or a deep free kick that didn't.
     previous_subtype = _previous_restart_subtype(row, events)
+    if previous_subtype == _OPEN_PLAY_RESTART:
+        return "Open Play", "Open Play"
     if previous_subtype:
         return "Set Piece", previous_subtype
+    if direct_subtype:
+        return "Set Piece", direct_subtype
     return "Open Play", "Open Play"
 
 
@@ -1775,8 +1835,13 @@ def _draw_verdict_page(pdf, info, events, ppda, goals_df, page_no=None):
         )
 
     # ── Pressing battle ──
-    if pph is not None and ppa is not None:
-        press_leader = hn if pph < ppa else an
+    press_leader = _press_leader(hn, an, pph, ppa) if pph is not None and ppa is not None else None
+    if pph is not None and ppa is not None and press_leader is None:
+        press = (
+            f"Out of possession, neither side out-pressed the other "
+            f"(PPDA {min(pph, ppa):.1f} vs {max(pph, ppa):.1f})."
+        )
+    elif press_leader is not None:
         press = (
             f"Out of possession, {press_leader} pressed more aggressively "
             f"(PPDA {min(pph, ppa):.1f} vs {max(pph, ppa):.1f}), engaging earlier and "
@@ -3959,18 +4024,8 @@ def _draw_team_stats_compare_page(pdf, info, events, ppda):
         return round(float(events.loc[events["team_id"] == team_id, "xG"].fillna(0).sum()), 2)
 
     def _xt_for(team_id):
-        # Match the xT map's "total xT": threat CREATED by positive successful
-        # passes only (not the raw net of every event's xT delta), so the two
-        # visuals agree.
-        if events is None or events.empty or "xT" not in events.columns:
-            return 0.0
-        d = events[events["team_id"] == team_id]
-        if "is_pass" in d.columns:
-            d = d[(d["is_pass"].fillna(False) == True)]  # noqa: E712
-            if "outcome" in d.columns:
-                d = d[d["outcome"] == "Successful"]
-        xt = d["xT"].fillna(0)
-        return round(float(xt[xt > 0].sum()), 2)
+        # The one definition lives in match_metrics.positive_pass_xt.
+        return round(positive_pass_xt(events, team_id), 2)
 
     def _big_chances_for(team_id):
         if events is None or events.empty or "big_chance" not in events.columns:
@@ -3989,7 +4044,11 @@ def _draw_team_stats_compare_page(pdf, info, events, ppda):
         ("xGOT", home_advanced["xGoT"], away_advanced["xGoT"]),
         ("Shots", _shots_for(home_id), _shots_for(away_id)),
         ("Big chances", _big_chances_for(home_id), _big_chances_for(away_id)),
-        ("xT", _xt_for(home_id), _xt_for(away_id)),
+        # Named for what it counts. Three different xT totals reached the reader
+        # under one name -- this one, the possession-level "Sequence xT" on the
+        # posters and the per-player credits that overlap across team-mates --
+        # and 11.79 beside 20.35 for the same side read as an error.
+        (LABEL_STATS_XT, _xt_for(home_id), _xt_for(away_id)),
         (
             "Passes attempted",
             _count(home_id, lambda d: d.get("is_pass", False) == True),  # noqa: E712
@@ -4121,8 +4180,10 @@ def _draw_team_stats_compare_page(pdf, info, events, ppda):
             _count(home_id, lambda d: d["type"] == "Clearance"),
             _count(away_id, lambda d: d["type"] == "Clearance"),
         ),
+        # "Provider" is our word for the feed, not the reader's. These are the
+        # BallRecovery events; possession regains below are every won-back ball.
         (
-            "Provider recoveries",
+            "Ball recoveries",
             home_advanced["provider_recoveries"],
             away_advanced["provider_recoveries"],
         ),
@@ -4138,7 +4199,9 @@ def _draw_team_stats_compare_page(pdf, info, events, ppda):
         ),
         ("Fouls", _fouls_committed(home_id), _fouls_committed(away_id)),
         ("Aerial duels", _h_aer, _a_aer),
-        ("Ground duels", _h_grd, _a_grd),
+        # Take-on contests only (see above), so named: "Ground duels" read as
+        # every ground duel and disagreed with the 40 the duel map counts.
+        ("Take-on duels", _h_grd, _a_grd),
     ]
 
     h_ppda = ppda.get("home", {}).get("ppda")
@@ -4353,9 +4416,11 @@ def _draw_team_stats_compare_page(pdf, info, events, ppda):
                 fontweight="bold",
                 family=FONT_SANS,
                 transform=ax.transAxes,
+                # The panel's own colour: BG_MID is a lighter grey than the
+                # light-theme panel, and every label sat on a visible chip.
                 bbox=dict(
                     boxstyle="round,pad=0.18,rounding_size=0.02",
-                    facecolor=BG_MID,
+                    facecolor=ax.get_facecolor(),
                     edgecolor="none",
                     alpha=0.96,
                 ),
@@ -4540,18 +4605,14 @@ def _draw_team_stats_compare_page(pdf, info, events, ppda):
 
     # PPDA verdict line
     if h_ppda is not None and a_ppda is not None:
-        if h_ppda < a_ppda:
-            verdict = f"{hn} pressed more aggressively"
-            vcol = home_text_col
-            diff = a_ppda - h_ppda
-        elif a_ppda < h_ppda:
-            verdict = f"{an} pressed more aggressively"
-            vcol = away_text_col
-            diff = h_ppda - a_ppda
-        else:
-            verdict = "Both teams pressed equally"
+        leader = _press_leader(hn, an, h_ppda, a_ppda)
+        diff = abs(h_ppda - a_ppda)
+        if leader is None:
+            verdict = "Both teams pressed with similar intensity"
             vcol = TEXT_BRIGHT
-            diff = 0.0
+        else:
+            verdict = f"{leader} pressed more aggressively"
+            vcol = home_text_col if leader == hn else away_text_col
         fig.text(
             0.717,
             0.585,

@@ -19,6 +19,7 @@ import pandas as pd
 from football_analysis.metrics.match_metrics import (
     _outcome_is_successful,
     cross_mask,
+    corners_taken,
     defensive_blocks_count,
     fouls_committed_mask,
     live_event_mask,
@@ -139,13 +140,17 @@ def team_extra(events: pd.DataFrame, info: dict) -> pd.DataFrame:
             "fouls_won": int((fouls & events["team_id"].eq(opponent_id)).sum()),
             "yellow_cards": int((cards["yellow"] & mine).sum()),
             "red_cards": int((cards["red"] & mine).sum()),
-            "corners": int((types.eq("CornerAwarded") & mine).sum()),
+            "corners": corners_taken(events, team_id),
             "aerials": int(aerial_rows.sum()),
             "aerials_won": int((aerial_rows & won_row).sum()),
             "ground_duels": int(own_take_ons.sum() + their_take_ons.sum()),
             "ground_duels_won": ground_won,
             "ppda_passes_allowed": int(ppda["passes_allowed"]),
             "ppda_defensive_actions": int(ppda["defensive_actions"]),
+            # Part of the score, but no chance of this side's: logged under the opponent.
+            "own_goals_for": int(
+                (_flag(events, "is_goal") & _flag(events, "is_own_goal") & theirs).sum()
+            ),
         }
         breakdown = set_piece_breakdown(events, team_id)
         for key, label in (
@@ -192,13 +197,21 @@ def player_extra(events: pd.DataFrame) -> pd.DataFrame:
             "yellow_cards": cards["yellow"],
             "red_cards": cards["red"],
         }
-    ).dropna(subset=["player"])
-    grouped = frame.groupby(["player", "team_id"], sort=False).sum().reset_index()
+    )
+    valid_player = frame["player"].fillna("").astype(str).str.strip().ne("")
+    grouped = frame[valid_player].groupby(["player", "team_id"], sort=False).sum().reset_index()
 
     # Assists are written on the goal row, naming the passer.
-    goal = _flag(events, "is_goal") & ~own_goal
+    goal = _flag(events, "is_goal") & live & ~own_goal
+    valid_assist = (
+        events.get("assist_player", pd.Series("", index=events.index))
+        .fillna("")
+        .astype(str)
+        .str.strip()
+        .ne("")
+    )
     assists = (
-        events[goal & events["assist_player"].notna()]
+        events[goal & valid_assist]
         .groupby(["assist_player", "team_id"])
         .size()
         .rename("assists")

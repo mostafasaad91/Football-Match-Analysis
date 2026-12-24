@@ -23,14 +23,16 @@ DARK_KITS = {
     "Boca navy": "#1E4B9B",
     "Burnley claret": "#6C1D45",
     "near-black": "#111111",
+    # Readable as a fill, too dim as the small text these pages set in it.
+    "Bayern red": "#DC052D",
 }
 
 # Real kits that already clear it and must be left alone.
 BRIGHT_KITS = {
     "Juventus silver": "#DCE3EC",
     "Man City sky": "#6CABDD",
-    "Bournemouth red": "#DA291C",
-    "Bayern red": "#DC052D",
+    "Athletic Club red": "#EE2523",
+    "Dortmund yellow": "#FDE100",
 }
 
 

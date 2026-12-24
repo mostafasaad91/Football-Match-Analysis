@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+
 from football_analysis.paths import PROJECT_ROOT
 
 from pathlib import Path
@@ -20,6 +22,7 @@ import pandas as pd
 from football_analysis.visuals import crests
 from football_analysis.visuals.typography import display
 from football_analysis.metrics.frame_values import surname as _surname
+from football_analysis.visuals import visualization_components as _vc
 from football_analysis.visuals.visualization_components import (
     C_AWAY,
     C_HOME,
@@ -28,11 +31,13 @@ from football_analysis.visuals.visualization_components import (
     PITCH_LINE,
     PITCH_LINE_ALPHA,
     save_figure,
+    sync_board_text,
 )
 
 from football_analysis.metrics.match_metrics import (
     advanced_metrics_frames,
     high_regain_events,
+    play_order,
     progressive_pass_mask,
     team_post_shot_xg,
     touch_mask,
@@ -59,6 +64,18 @@ if IS_LIGHT_THEME:
     VALUE = "#333333"
     FOCUS = EVENT_HIGHLIGHT
     NEUTRAL = "#888888"
+elif not _vc.IS_BLACK_THEME:
+    # Midnight: the page chrome comes from the one palette module, so this
+    # file never drifts from it again.
+    BG = _vc.BG_DARK
+    PANEL = _vc.BG_PANEL
+    PANEL_2 = "#07060E"
+    TEXT = _vc.TEXT_MAIN
+    MUTED = _vc.TEXT_DIM
+    GRID = _vc.GRID_COL
+    VALUE = "#FFFFFF"
+    FOCUS = "#FFFFFF"
+    NEUTRAL = "#666666"
 else:
     BG = "#000000"
     PANEL = "#050505"
@@ -75,6 +92,7 @@ AWAY = C_AWAY
 
 HOME_NAME = "France"
 AWAY_NAME = "England"
+MATCH_INFO: dict = {}
 HOME_ID = 341
 AWAY_ID = 345
 
@@ -350,7 +368,17 @@ def amoled_header(
     glow = [path_effects.withStroke(linewidth=3.5, foreground=BG)]
     # The publisher's badge stands where a decorative bullet used to, so every
     # visual carries the same mark the report's cover does.
-    if crests.place_logo(fig, 0.059, 0.9530, width=0.0235, background=BG):
+    title_x = 0.055
+    if os.environ.get("MATCH_ANALYSIS_THEME", "dark").strip().lower() not in {
+        "black",
+        "amoled",
+    } and crests.place_logo(fig, 0.071, 0.9215, width=0.046, background=BG):
+        # The badge is a lock-up beside the three header lines, big enough to
+        # read (at the old size its strokes went grey), with the text block
+        # set to its right.
+        title_x = 0.103
+        eyebrow_x = title_x
+    elif crests.place_logo(fig, 0.059, 0.9530, width=0.0235, background=BG):
         eyebrow_x = 0.081
     else:
         fig.text(
@@ -367,8 +395,8 @@ def amoled_header(
         va="center",
         zorder=95,
     )
-    fig.text(
-        0.055,
+    title_text = fig.text(
+        title_x,
         0.912,
         title,
         color=TEXT,
@@ -381,13 +409,13 @@ def amoled_header(
     # which reads as a rendering fault rather than an abbreviation. Mark the
     # cut so an over-long subtitle is obviously shortened, not broken.
     trimmed = subtitle if len(subtitle) <= 115 else subtitle[:114].rstrip() + "…"
-    fig.text(0.055, 0.877, trimmed, color=MUTED, fontsize=7.5, va="center", zorder=95)
+    fig.text(title_x, 0.877, trimmed, color=MUTED, fontsize=7.5, va="center", zorder=95)
 
     fixture_cluster(fig, glow)
     context = "FULL MATCH"
     if active_team in {HOME_NAME, AWAY_NAME}:
         context = f"TEAM VIEW  ·  {active_team.upper()}"
-    fig.text(
+    context_text = fig.text(
         0.685,
         0.903,
         context,
@@ -398,6 +426,17 @@ def amoled_header(
         va="center",
         zorder=95,
     )
+    # A sentence-style title ran straight through the context label. Shrink it
+    # until it ends short of the label (measured, not counted in characters).
+    try:
+        renderer = fig.canvas.get_renderer()
+        limit = context_text.get_window_extent(renderer).x0 - 0.01 * fig.bbox.width
+        size = float(title_text.get_fontsize())
+        while size > 13 and title_text.get_window_extent(renderer).x1 > limit:
+            size -= 1
+            title_text.set_fontsize(size)
+    except Exception:
+        pass
     fig.text(
         0.945,
         0.903,
@@ -861,11 +900,9 @@ def xg_flow(events: pd.DataFrame) -> Path:
     )
     home_total = float(totals.get(HOME_ID, 0.0))
     away_total = float(totals.get(AWAY_ID, 0.0))
-    match_goals = (
+    match_goals = play_order(
         shots[_bool(shots.get("is_goal", pd.Series(False, index=shots.index)))]
-        .sort_values(["minute", "second"])
-        .copy()
-    )
+    ).copy()
     # Own goals count for the opponent, so the scoreline, the match-state band
     # and the timeline all read from the credited team rather than team_id.
     match_goals["_credited_team"] = credited_team(match_goals)
@@ -876,7 +913,7 @@ def xg_flow(events: pd.DataFrame) -> Path:
     amoled_header(
         fig,
         "Expected Goals Through the Match",
-        "Cumulative shot xG · each step is one attempt · circles are goals · shootout excluded",
+        "Cumulative shot xG · each step is one attempt · large filled markers are goals · shootout excluded",
     )
 
     # One card holds the curves, so the page reads as a panel with a header
@@ -917,6 +954,9 @@ def xg_flow(events: pd.DataFrame) -> Path:
     ymax = max(0.5, max(home_total, away_total) * 1.18)
     ax.set_xlim(0, max_minute + 2)
     ax.set_ylim(0, ymax)
+    # The top tick label sat on the panel's "CUMULATIVE xG" heading in
+    # high-scoring matches; keep tick labels below 88% of the axis.
+    ax.set_yticks([t for t in ax.get_yticks() if 0 <= t <= ymax * 0.88])
     ax.grid(axis="y", color=GRID, lw=0.9, alpha=0.9)
     ax.set_axisbelow(True)
     ticks = [m for m in (0, 15, 30, 45, 60, 75, 90) if m <= max_minute]
@@ -1089,6 +1129,19 @@ def xg_flow(events: pd.DataFrame) -> Path:
                 va="center",
                 **display(14),
             )
+        elif finish - begin > 0:
+            # Too short to hold the score: it goes above the strip instead of
+            # nowhere. The two minutes at 2-2 in Paris were a blank grey slot.
+            state_ax.text(
+                (begin + finish) / 2,
+                1.08,
+                f"{home_now}–{away_now}",
+                color=MUTED,
+                ha="center",
+                va="bottom",
+                fontsize=8,
+                fontweight="bold",
+            )
 
     home_score = away_score = 0
     start = 0.0
@@ -1142,102 +1195,79 @@ def touches(team_metrics: pd.DataFrame) -> Path:
 
 
 def xt_per_minute(events: pd.DataFrame) -> Path:
-    work = events.copy()
-    work["minute"] = pd.to_numeric(work["minute"], errors="coerce").fillna(0).astype(int)
-    work["xT"] = pd.to_numeric(work["xT"], errors="coerce").fillna(0).clip(lower=0)
-    work = work[~_bool(work.get("is_penalty_shootout", pd.Series(False, index=work.index)))]
-    max_min = max(90, int(work["minute"].max()) + 1)
-    minutes = np.arange(0, max_min + 1)
-    home = (
-        work[work["team_id"].eq(HOME_ID)]
-        .groupby("minute")["xT"]
-        .sum()
-        .reindex(minutes, fill_value=0)
+    """Threat built through the match, drawn the way the xG flow is.
+
+    Ninety-eight bars a side and two rolling lines on top of them asked the
+    reader to average a bar chart by eye. A cumulative step reads like the xG
+    flow beside it: a steep climb is a spell of pressure, a flat run is a side
+    with nothing on the ball, and the end of each line is the total.
+    """
+    from football_analysis.metrics.frame_values import short_name
+
+    work = events[~_bool(events.get("is_penalty_shootout", pd.Series(False, index=events.index)))]
+    clock = (
+        pd.to_numeric(work["minute"], errors="coerce").fillna(0)
+        + pd.to_numeric(work.get("second", 0), errors="coerce").fillna(0) / 60
     )
-    away = (
-        work[work["team_id"].eq(AWAY_ID)]
-        .groupby("minute")["xT"]
-        .sum()
-        .reindex(minutes, fill_value=0)
+    threat = pd.to_numeric(work["xT"], errors="coerce").fillna(0).clip(lower=0)
+    end = float(max(clock.max(), 90))
+    fig = plt.figure(figsize=(14, 8.4), facecolor=BG)
+    amoled_header(
+        fig,
+        "Threat Built Through the Match",
+        "Cumulative xT from successful passes and carries · a steep climb is a spell of pressure "
+        "· stars are goals",
     )
-    home_roll = home.rolling(5, min_periods=1).mean()
-    away_roll = away.rolling(5, min_periods=1).mean()
-    fig, ax = page(
-        "xT per Minute",
-        f"{HOME_NAME} above zero; {AWAY_NAME} mirrored below zero for comparison—not negative xT",
+    fig.text(
+        0.94, 0.035, "FULL VISUAL REDESIGN · REAL MATCH DATA", ha="right", fontsize=8, color=MUTED
     )
+    ax = fig.add_axes([0.07, 0.14, 0.74, 0.62])
     clean_ax(ax)
-    ax.axhline(0, color=GRID, lw=1.4)
-    ax.bar(minutes, home.values, width=0.82, color=HOME, alpha=0.38)
-    ax.bar(minutes, -away.values, width=0.82, color=AWAY, alpha=0.38)
-    ax.plot(minutes, home_roll, color=HOME, lw=2.8)
-    ax.plot(minutes, -away_roll, color=AWAY, lw=2.8, ls=(0, (7, 4)))
-    max_abs = max(float(home.max()), float(away.max()), 0.02)
-    ax.set_ylim(-max_abs * 1.55, max_abs * 1.55)
-    ax.set_xlim(0, max_min + 18)
-    ax.set_xlabel("Match minute")
-    # A scale, and the match's own landmarks: both sides read from the same
-    # zero line, so the axis prints magnitudes, and the half-time line and the
-    # goals say when the threat turned into something.
-    step = 0.5 if max_abs < 2.5 else 1.0
-    top = float(np.floor(max_abs / step) * step)
-    ticks = [t for t in np.arange(-top, top + step / 2, step)]
-    ax.set_yticks(ticks)
-    ax.yaxis.set_major_formatter(lambda value, _pos: f"{abs(value):.1f}")
-    ax.tick_params(axis="y", labelsize=8.5, colors=MUTED)
-    ax.set_ylabel("xT per minute", color=MUTED, fontsize=9)
-    ax.axvline(45, color=GRID, lw=1.1, ls=(0, (4, 4)), zorder=1)
-    ax.text(45.6, -max_abs * 1.5, "HT", color=MUTED, fontsize=8.5, fontweight="bold", va="bottom")
-    goals = work[
-        _bool(work.get("is_goal", pd.Series(False, index=work.index)))
-        & ~_bool(work.get("is_own_goal", pd.Series(False, index=work.index)))
-    ]
-    for _, goal in goals.iterrows():
-        mine = goal["team_id"] == HOME_ID
-        colour = HOME if mine else AWAY
-        minute = float(goal["minute"])
-        height = max_abs * (1.32 if mine else -1.32)
-        ax.vlines(minute, 0, height, color=colour, lw=1.0, alpha=0.5, zorder=1)
-        ax.scatter(
-            [minute],
-            [height],
-            s=170,
-            marker="*",
-            color=colour,
-            edgecolor=BG,
-            linewidth=0.8,
-            zorder=5,
-        )
-        surname = str(goal.get("player") or "").split()[-1] if goal.get("player") else ""
-        ax.text(
-            minute,
-            height + (max_abs * 0.14 if mine else -max_abs * 0.14),
-            f"{int(minute)}′ {surname}".strip(),
-            color=TEXT,
-            fontsize=8.5,
-            fontweight="bold",
-            ha="center",
-            va="bottom" if mine else "top",
-            zorder=6,
-        )
-    ax.text(
-        max_min + 1,
-        float(home_roll.iloc[-1]),
-        f"{HOME_NAME} · 5-min rolling",
-        color=HOME,
-        va="center",
-        fontweight="bold",
-    )
-    ax.text(
-        max_min + 1,
-        -float(away_roll.iloc[-1]),
-        f"{AWAY_NAME} · mirrored rolling",
-        color=AWAY,
-        va="center",
-        fontweight="bold",
-    )
-    ax.grid(axis="x", color=GRID, alpha=0.5, lw=0.7)
-    return save(fig, "05_xt_per_minute_redesign.png")
+    ax.grid(color=GRID, lw=0.7)
+    ax.set_axisbelow(True)
+    goals = work[_bool(work.get("is_goal", pd.Series(False, index=work.index)))]
+    credited = credited_team(goals) if len(goals) else pd.Series(dtype=float)
+    totals = {}
+    for team_id, colour in ((HOME_ID, HOME), (AWAY_ID, AWAY)):
+        mask = work["team_id"].eq(team_id) & threat.gt(0)
+        times = clock[mask].sort_values()
+        running = threat[times.index].cumsum()
+        xs = np.r_[0, times.to_numpy(), end]
+        ys = np.r_[0, running.to_numpy(), running.iloc[-1] if len(running) else 0]
+        ax.step(xs, ys, where="post", color=colour, lw=2.8)
+        ax.fill_between(xs, ys, step="post", color=colour, alpha=0.10)
+        totals[team_id] = float(ys[-1])
+        for idx, goal in goals[credited.eq(team_id)].iterrows():
+            at = float(clock.get(idx, goal["minute"]))
+            height = float(np.interp(at, xs, ys))
+            ax.scatter(
+                [at], [height], marker="*", s=320, color=EVENT_HIGHLIGHT, edgecolor=BG, zorder=5
+            )
+            ax.annotate(
+                f"{int(goal['minute'])}′ {short_name(goal.get('player'))}",
+                (at, height),
+                xytext=(0, 12),
+                textcoords="offset points",
+                ha="center",
+                color=TEXT,
+                fontsize=10,
+                fontweight="bold",
+            )
+    ax.axvline(45, color=MUTED, lw=0.9, ls=(0, (3, 3)))
+    ax.text(45.6, 0.97, "HT", color=MUTED, fontsize=9, va="top", transform=ax.get_xaxis_transform())
+    ax.set_xlim(0, end)
+    ax.set_ylim(bottom=0)
+    ticks = list(range(0, int(end) + 1, 15))
+    ax.set_xticks(ticks, [f"{m}′" for m in ticks], color=MUTED)
+    ax.tick_params(colors=MUTED, labelsize=10)
+    ax.set_xlabel("Match minute", color=MUTED)
+    ax.set_ylabel("Cumulative xT", color=MUTED)
+    for row, (team_id, colour, name) in enumerate(
+        ((HOME_ID, HOME, HOME_NAME), (AWAY_ID, AWAY, AWAY_NAME))
+    ):
+        fig.text(0.84, 0.66 - row * 0.2, f"{totals[team_id]:.1f}", color=colour, **display(44))
+        fig.text(0.84, 0.62 - row * 0.2, f"{name} · xT built", color=MUTED, fontsize=10)
+    return save(fig, "15_xt_per_minute.png")
 
 
 def xt_map(events: pd.DataFrame, team_id=HOME_ID) -> Path:
