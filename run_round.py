@@ -432,7 +432,10 @@ def main() -> int:
         "--dry-run", action="store_true", help="List what would run, and where it would be shelved"
     )
     parser.add_argument(
-        "--no-refit", action="store_true", help="Skip refitting the xG layer after the round"
+        "--refit",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help="Refit the xG layers after the round; stored matches then need repricing",
     )
     args = parser.parse_args()
 
@@ -489,7 +492,7 @@ def main() -> int:
         print("Re-run these:")
         for url, detail in failures:
             print(f"  {url}\n      {detail}")
-    if len(failures) < len(urls) and not args.no_refit:
+    if len(failures) < len(urls) and args.refit:
         refit_xg()
     return 1 if failures else 0
 
@@ -498,10 +501,12 @@ def refit_xg() -> None:
     """Refit the xG layers on every Opta shot map stored so far.
 
     Each fixture rendered keeps its shot map, so the archive the layers learn
-    from grows by a round at a time, and refitting here is what makes them
-    improve over the season rather than stay where they were fitted: the
-    pre-shot layer on top of the engine, and the post-shot model goalkeepers
-    are judged against. Each script writes nothing unless its new fit holds up.
+    from grows by a round at a time: the pre-shot layer on top of the engine,
+    and the post-shot model goalkeepers are judged against. Each script writes
+    nothing unless its new fit holds up.
+
+    Only with --refit. Every stored match is priced by the fit in data/models,
+    so a new fit puts later matches on another scale until all are repriced.
     """
     jobs = (
         (

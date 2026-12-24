@@ -2,7 +2,7 @@
 
 What the report publishes is our own model. It is fitted to Opta's value per
 shot rather than to goals, because a few hundred goals cannot price the rare
-chances, and it is refitted after every round on every shot map collected so
+chances, and it is refitted on request on every shot map collected so
 far -- so the archive teaches it, and it improves as the archive grows. On
 6332 shots it sits 0.074 from Opta per shot and names the same side ahead in
 91% of matches, while predicting the goals that were actually scored slightly

@@ -17,7 +17,7 @@ pre-shot xG, where the ball crossed the line, and whether it was headed. On
 0.36.
 
 Coefficients live in ``data/models/psxg_model.json``, written by
-``scripts/fit_psxg.py`` and refitted after every round. Without the file every
+``scripts/fit_psxg.py`` and refitted only on request. Without the file every
 value falls back to the heuristic, so a fresh clone renders as before.
 Penalties and own goals never reach here: Opta's shot map carries neither, so
 there is nothing to fit them on.
