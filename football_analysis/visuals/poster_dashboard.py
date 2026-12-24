@@ -436,7 +436,7 @@ class Poster:
         )
         ax.set_ylim(len(g) - 0.5, -0.5)
         ax.set_xlim(0, ceiling * 1.23)
-        ax.set_xlabel("Expected goals / inferred assists", size=9)
+        ax.set_xlabel("Expected goals / expected assists", size=9)
         ax.grid(axis="y", visible=False)
         if g.empty:
             ax.text(

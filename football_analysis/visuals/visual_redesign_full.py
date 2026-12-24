@@ -5476,7 +5476,7 @@ def transition_outcomes(events):
             f"{TEAM_NAME[more]} scored {scored[more]} from breaks, "
             f"{TEAM_NAME[fewer]} {scored[fewer] or 'none'}"
         )
-    elif round(worth[first], 2) == 0:
+    elif round(worth[first], 2) == 0 and not scored[first]:
         title = "No break led to a real chance"
     elif round(worth[first], 2) == round(worth[second], 2):
         title = "Breaks were worth the same to both sides"

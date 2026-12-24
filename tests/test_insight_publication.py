@@ -67,12 +67,12 @@ def test_no_receiver_link_across_opponent_touch():
     assert verified_receptions(a).empty
 
 
-def test_creation_credit_stays_in_same_possession():
+def test_a_key_pass_alone_earns_no_credit():
     e = pd.DataFrame(
         [
             event(1, "Pass", 1, 0, 50, 80, player="Creator", is_key_pass=True),
             event(2, "BallRecovery", 1, 2, 20),
-            event(1, "SavedShot", 1, 4, 90, player="Shooter", xG=0.4),
+            event(1, "SavedShot", 1, 4, 90, player="Shooter", xG=0.4, assist_player=None),
         ]
     )
     assert _creation_credits(e).get("Creator", {}).get("xA", 0) == 0

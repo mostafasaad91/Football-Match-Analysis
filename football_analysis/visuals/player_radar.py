@@ -938,6 +938,7 @@ def _creation_credits(events: pd.DataFrame) -> dict:
     credits = defaultdict(lambda: {"xA": 0.0, "assists": 0, "bcc": 0, "sca": 0})
     if "is_shot" not in events.columns or "assist_player" not in events.columns:
         return credits
+    events = events.reset_index(drop=True)  # joined frames can repeat a row label
 
     def flag(name):
         return events.get(name, pd.Series(False, index=events.index)).fillna(False) == True
