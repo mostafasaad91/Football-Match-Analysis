@@ -310,7 +310,7 @@ def enrich_player_store_frame(
                 }
             )
             # A figure from player_observations marks a deputy keeper, filed as "Sub".
-            if role == "GK" or "goals_prevented" in entry:
+            if role == "GK" or pd.notna(entry.get("goals_prevented")):
                 gm = goalkeeper_metrics(events, name)
                 if gm:
                     entry.update(
