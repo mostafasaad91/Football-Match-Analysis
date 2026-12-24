@@ -1437,7 +1437,7 @@ def _players(facts, x: _Extras, used: set[str] | None = None) -> list[str]:
                 if not side.gk_whole_match:
                     # The rest went past the keeper who played the other part.
                     conceded = f"conceded {side.gk_conceded} while he was on the pitch"
-                    conceded += f", not counting {left_out}" if left_out else ""
+                    conceded += ", penalties and own goals aside" if left_out else ""
                 elif left_out and side.gk_conceded + pens + ogs == against:
                     conceded = f"conceded {against}, {side.gk_conceded} excluding {left_out}"
                 else:

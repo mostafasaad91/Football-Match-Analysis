@@ -1500,9 +1500,10 @@ def _goalkeeper(context, side, team):
             f"goal frame shows which attempts made it."
         )
     else:
+        work = "his goalkeeping" if while_on else "the goalkeeping"
         line += (
-            "Goals and the value of the strikes matched closely enough that the "
-            f"goalkeeping neither won nor lost {team} anything."
+            f"Goals and the value of the strikes matched closely enough that {work} "
+            f"neither won nor lost {team} anything."
         )
     danger = int(_one(context, side, "gk_parried_danger"))
     if danger >= 2:
