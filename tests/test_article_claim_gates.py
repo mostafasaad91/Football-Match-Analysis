@@ -267,3 +267,12 @@ def test_early_goal_frame_does_not_credit_territory_the_chaser_lacked():
     story = ta._story(_facts(ipswich, bournemouth), _extras(goals))
     frame = next(p for p in story if p.startswith("Because it came so early"))
     assert "territory" not in frame
+
+
+def test_a_player_who_made_two_goals_is_given_both():
+    side = _side("away", "Aston Villa")
+    goals = [{"scorer": "Alysson", "assist": "Johan Manzambi", "minute": m} for m in (8, 36)]
+    text = ta._player_paragraph(
+        side, {"name": "Johan Manzambi", "role": "AML", "minutes": 80}, goals
+    )
+    assert "made two goals, for Alysson on 8' and 36'." in text

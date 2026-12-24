@@ -52,13 +52,11 @@ SPECS = [
     ),
     MetricSpec(
         "xA",
-        "Inferred xA",
+        "xA",
         "goals",
-        "Shot xG credited to a successful key pass in the same possession, within 15 seconds.",
+        "xG of the shots the player set up, as the feed names the assister of each shot.",
     ),
-    MetricSpec(
-        "xA_per_100_passes", "xA / 100 passes", "goals", "Inferred xA / attempted passes × 100."
-    ),
+    MetricSpec("xA_per_100_passes", "xA / 100 passes", "goals", "xA / attempted passes × 100."),
     MetricSpec(
         "xG",
         "Expected goals",

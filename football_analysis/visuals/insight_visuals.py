@@ -7,7 +7,6 @@ import textwrap
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
-from matplotlib.patches import Rectangle
 from matplotlib.lines import Line2D
 from football_analysis.metrics.match_insights import build_insights, stage_counts, flags, numeric
 from football_analysis.metrics.frame_values import short_name as _short_name
@@ -19,7 +18,7 @@ from football_analysis.visuals.visualization_components import (
     TEXT_MAIN,
     TEXT_DIM,
 )
-from football_analysis.visuals.modern_chart_components import paired_dots, stage_flow
+from football_analysis.visuals.modern_chart_components import stage_flow
 
 BRAND = "#137F82" if IS_LIGHT_THEME else "#61D7CC"
 BG = BG_DARK
@@ -54,9 +53,6 @@ def share_limits(axes, axis="x"):
     low, high = min(lows), max(highs)
     for a in axes:
         (a.set_xlim if axis == "x" else a.set_ylim)(low, high)
-
-
-RED_CARD = "#EF4444"
 
 
 def bench_contributions(a, names):
@@ -128,250 +124,6 @@ def bench_contributions(a, names):
     return pd.DataFrame(rows) if rows else pd.DataFrame(columns=cols)
 
 
-def _bench_impact_board(charts, a, bench):
-    """Substitutions on a match timeline, with what each substitute produced."""
-
-    if bench is None or bench.empty:
-        return False
-    end = max(90.0, float(numeric(a, "minute").max() or 90))
-    fig, axes = charts.figure(
-        "Substitutions and bench impact",
-        "Every change on the match clock, with goals and sendings-off · what each substitute produced",
-        columns=1,
-        height=8.6,
-    )
-    axes[0].remove()
-    shots = a[flags(a, "is_shot")]
-    goals = shots[flags(shots, "is_goal")]
-    cards = a[a.type.eq("Card")]
-    q = cards.get("qualifier_names", pd.Series("", index=cards.index)).astype(str)
-    reds = cards[q.str.contains("SecondYellow") | q.str.contains(r"['\"]Red['\"]", regex=True)]
-    summaries = []
-    for row, (tid, name) in enumerate(charts.names.items()):
-        top = 0.745 - row * 0.315
-        color = charts.colors[tid]
-        line = fig.add_axes([0.06, top - 0.255, 0.56, 0.255], facecolor=BG)
-        line.set_xlim(-2, end + 3)
-        line.set_ylim(-1.75, 1.75)
-        line.axis("off")
-        line.text(-2, 1.72, name.upper(), color=color, size=12, weight="bold", va="top")
-        line.plot([0, end], [0, 0], color=MUTED, lw=1.4, alpha=0.6, zorder=1)
-        line.axvline(45, color=MUTED, lw=0.8, ls=(0, (3, 3)), alpha=0.5, zorder=0)
-        for m in (0, 15, 30, 45, 60, 75, 90):
-            line.text(m, -1.72, f"{m}'", color=MUTED, size=8, ha="center", va="bottom")
-        mine = bench[bench.team_id.eq(tid)].sort_values("minute")
-        # Changes made together share one tick and one label block, stacked;
-        # neighbours alternate above and below the line so they cannot collide.
-        clusters = []
-        for _, sub in mine.iterrows():
-            if clusters and sub.minute - clusters[-1][0] <= 1:
-                clusters[-1][1].append(sub)
-            else:
-                clusters.append((sub.minute, [sub]))
-        # Each label claims a horizontal span (about a minute of clock per
-        # character at this size); a change goes to the first slot -- above or
-        # below the line, near or far -- where its span collides with nothing.
-        slots = {(1, 0): [], (-1, 0): [], (1, 1): [], (-1, 1): []}
-        lo, hi = -2, end + 3
-        for minute, group in clusters:
-            rows_ = [f"↑ {s.surname}   ↓ {s.out_surname}" for s in group]
-            rows_[0] = f"{minute:.0f}'  " + rows_[0]
-            half = 0.47 * max(len(r) for r in rows_)
-            x = min(max(minute, lo + half), hi - half)
-            span = (x - half - 1, x + half + 1)
-            slot = next(
-                (
-                    k
-                    for k in [(1, 0), (-1, 0), (1, 1), (-1, 1)]
-                    if all(span[1] < a or span[0] > b for a, b in slots[k])
-                ),
-                (1, 1),
-            )
-            slots[slot].append(span)
-            sign, level = slot
-            y = sign * (0.42 + 0.42 * level)
-            line.plot([minute, minute], [0, y - sign * 0.06], color=color, lw=1.1, zorder=2)
-            line.scatter([minute], [0], s=46, color=color, edgecolor=BG, zorder=4)
-            line.text(
-                x,
-                y,
-                "\n".join(rows_),
-                color=FG,
-                size=8.2,
-                ha="center",
-                va="bottom" if sign > 0 else "top",
-                linespacing=1.25,
-                zorder=5,
-            )
-        # Goals and sendings-off sit on the line itself, named just under it, so
-        # they never contend with the substitution labels for the same space.
-        for _, g in goals[goals.team_id.eq(tid)].iterrows():
-            line.scatter(
-                [g.minute],
-                [0],
-                marker="*",
-                s=260,
-                color="#FACC15",
-                edgecolor=BG,
-                linewidth=0.8,
-                zorder=6,
-            )
-            line.text(
-                g.minute,
-                0.12,
-                _short_name(g.player),
-                color="#FACC15",
-                size=7.5,
-                ha="center",
-                va="bottom",
-                weight="bold",
-                zorder=6,
-                bbox=dict(facecolor=BG, edgecolor="none", pad=0.6),
-            )
-        for _, r in reds[reds.team_id.eq(tid)].iterrows():
-            line.scatter([r.minute], [0], marker="s", s=70, color=RED_CARD, zorder=6)
-            line.text(
-                r.minute,
-                -0.13,
-                f"{_short_name(r.player)} sent off {r.minute:.0f}'",
-                color=RED_CARD,
-                size=7.5,
-                ha="center",
-                va="top",
-                weight="bold",
-                zorder=6,
-                bbox=dict(facecolor=BG, edgecolor="none", pad=0.6),
-            )
-
-        table = fig.add_axes([0.655, top - 0.255, 0.30, 0.255], facecolor=BG)
-        table.axis("off")
-        table.text(0, 1.0, "BENCH OUTPUT", color=MUTED, size=8.5, weight="bold", va="top")
-        if mine.empty:
-            table.text(0, 0.78, "No substitutions", color=MUTED, size=9, va="top")
-        for j, (_, s) in enumerate(mine.iterrows()):
-            y = 0.80 - j * (0.78 / max(len(mine), 5))
-            decisive = s.goals or s.assists
-            table.text(
-                0,
-                y,
-                f"{s.surname}",
-                color=color if decisive else FG,
-                size=9,
-                weight="bold" if decisive else "normal",
-                va="top",
-            )
-            table.text(0.36, y, f"{s.minutes:.0f} min", color=MUTED, size=8.5, va="top")
-            stat = f"{s.goals}G {s.assists}A · {s.xG:.2f} xG · {s.xA:.2f} xA"
-            table.text(
-                1.0, y, stat, color=FG if decisive else MUTED, size=8.5, ha="right", va="top"
-            )
-        tot = mine[["goals", "assists", "xG", "xA"]].sum() if len(mine) else None
-        if tot is not None:
-            summaries.append(
-                f"{name} made {len(mine)} changes; the substitutes produced "
-                f"{int(tot.goals)} goals, {int(tot.assists)} assists, {tot.xG:.2f} xG "
-                f"and {tot.xA:.2f} xA."
-            )
-    charts.save(
-        fig,
-        "61_substitution_windows.png",
-        "Substitutions and bench impact",
-        " ".join(summaries),
-        "Changes on the match clock; stars are goals, red squares sendings-off. Substitute output "
-        "counts only what the player did after coming on; xA is the xG of shots he set up.",
-        len(bench),
-    )
-    return True
-
-
-def _butterfly_frame(charts, title, subtitle, height=8.0):
-    """A header page with one bare axis spanning it, for side-against-side boards."""
-    fig, axes = charts.figure(title, subtitle, columns=1, height=height)
-    axes[0].remove()
-    ax = fig.add_axes([0.06, 0.17, 0.88, 0.60])
-    ax.axis("off")
-    return fig, ax
-
-
-def _team_heads(ax, charts, y, xs=(-0.32, 0.32)):
-    for x, (tid, name) in zip(xs, charts.names.items()):
-        ax.text(x, y, name.upper(), color=charts.colors[tid], ha="center", size=13, weight="bold")
-
-
-def _duration_board(charts, p):
-    """Where each side's threat came from, by how long the possession lasted.
-
-    Two box plots of positive xT per band asked the reader to compare medians,
-    quartiles and whiskers across eight boxes; nobody reads a match that way.
-    The question is simpler: was a side dangerous quickly, or only when it kept
-    the ball? Each band is now a share of the side's own threat, with the count
-    and shots beside it.
-    """
-    bands = [
-        ("Quick \u00b7 under 10 s", 0, 10),
-        ("Short \u00b7 10\u201320 s", 10, 20),
-        ("Built \u00b7 20\u201340 s", 20, 40),
-        ("Long \u00b7 over 40 s", 40, 1e9),
-    ]
-    fig, ax = _butterfly_frame(
-        charts,
-        "Possession value by duration",
-        "Share of each side's threat (xT) produced by possessions of each length \u00b7 "
-        "with how many there were and the shots they ended in",
-    )
-    rows = {}
-    for tid in charts.names:
-        own = p[p.team_id.eq(tid)]
-        total = float(own.positive_xT.fillna(0).sum()) or 1.0
-        rows[tid] = []
-        for _, lo, hi in bands:
-            g = own[own.duration.gt(lo) & own.duration.le(hi)] if lo else own[own.duration.le(hi)]
-            rows[tid].append(
-                (len(g), float(g.positive_xT.fillna(0).sum()) / total, int(g.shots.fillna(0).sum()))
-            )
-    for i, (label, _, _) in enumerate(bands):
-        y = len(bands) - i
-        ax.text(0, y, label, ha="center", va="center", color=FG, size=11, weight="bold")
-        for (tid, _), sign in zip(charts.names.items(), (-1, 1)):
-            n, share, shots = rows[tid][i]
-            w = 0.40 * share
-            ax.barh(
-                y, sign * w, left=sign * 0.13, height=0.56, color=charts.colors[tid], alpha=0.92
-            )
-            edge = sign * (0.13 + w + 0.012)
-            ha = "left" if sign > 0 else "right"
-            ax.text(
-                edge,
-                y + 0.10,
-                f"{100 * share:.0f}% of threat",
-                ha=ha,
-                va="center",
-                color=FG,
-                size=11,
-                weight="bold",
-            )
-            ax.text(
-                edge,
-                y - 0.22,
-                f"{counted(n, 'possession')} \u00b7 {counted(shots, 'shot')}",
-                ha=ha,
-                va="center",
-                color=MUTED,
-                size=8.5,
-            )
-    ax.set_xlim(-0.68, 0.68)
-    ax.set_ylim(0.35, len(bands) + 0.9)
-    _team_heads(ax, charts, len(bands) + 0.65)
-    charts.save(
-        fig,
-        "53_possession_speed_value.png",
-        "Possession value by duration",
-        "Compare where each side's threat came from: quick possessions or long spells on the ball.",
-        "Bars are each side's own threat split by possession length, so both sides sum to 100%.",
-        len(p),
-    )
-
-
 def _funnel_board(charts, p):
     """Possession to shot on target, with the rate at each step."""
     from football_analysis.visuals.visual_redesign_full import possession_funnel
@@ -388,188 +140,6 @@ def _funnel_board(charts, p):
         "problem to review, rather than possession volume alone. " + " ".join(readings),
         "Same possession at every stage; the percentages give the share that survived each step.",
         len(p),
-    )
-
-
-def _regain_speed_board(charts, regains):
-    """Of every possession won back, the share that had reached the final third by each second.
-
-    A 100% bar split into four shades of one colour was not read as a speed:
-    the eye had to add two segments to answer "how many went forward quickly".
-    A rising line answers it at any second, and the gap between the two lines
-    is the difference in how each side attacked after winning the ball.
-    """
-    from football_analysis.visuals.typography import display
-
-    fig, axes = charts.figure(
-        "How fast regains went forward",
-        "Of every possession won back, the share already in the final third after each second "
-        "· a higher line is a faster side",
-        columns=1,
-        height=7.6,
-    )
-    ax = axes[0]
-    ax.set_position([0.08, 0.15, 0.62, 0.60])
-    seconds = np.arange(0, 31)
-    curves = {}
-    for tid, name in charts.names.items():
-        times = regains.loc[regains.team_id.eq(tid), "seconds_to_third"]
-        total = max(len(times), 1)
-        curve = [100 * float(times.le(t).sum()) / total for t in seconds]
-        curves[tid] = curve
-        colour = charts.colors[tid]
-        ax.plot(seconds, curve, color=colour, lw=3)
-        ax.fill_between(seconds, curve, color=colour, alpha=0.08)
-    # The two sides usually sit a few points apart at 5 and 12 seconds, and
-    # both labels at the same offset printed one on top of the other. The
-    # higher value goes above its marker and the lower one below, each on a
-    # backing so the line running through it does not cut the digits.
-    for t in (5, 12):
-        ranked = sorted(curves, key=lambda tid: curves[tid][t], reverse=True)
-        for rank, tid in enumerate(ranked):
-            value, colour = curves[tid][t], charts.colors[tid]
-            ax.scatter([t], [value], color=colour, s=60, zorder=5, edgecolor=BG)
-            above = rank == 0
-            ax.annotate(
-                f"{value:.0f}%",
-                (t, value),
-                xytext=(8, 9 if above else -9),
-                textcoords="offset points",
-                va="bottom" if above else "top",
-                color=colour,
-                size=10,
-                weight="bold",
-                zorder=6,
-                bbox=dict(boxstyle="round,pad=0.15", fc=BG, ec="none", alpha=0.9),
-            )
-    for t in (5, 12):
-        ax.axvline(t, color=MUTED, lw=0.9, ls=(0, (3, 3)))
-        ax.text(
-            t,
-            1.0,
-            f"{t} s",
-            transform=ax.get_xaxis_transform(),
-            color=MUTED,
-            ha="center",
-            va="bottom",
-            size=9,
-        )
-    ax.set_xlim(0, 30)
-    ax.set_ylim(0, max(50, ax.get_ylim()[1]))
-    ax.set_xlabel("Seconds after winning the ball")
-    ax.set_ylabel("Regains already in the final third (%)")
-    for row, (tid, name) in enumerate(charts.names.items()):
-        times = regains.loc[regains.team_id.eq(tid), "seconds_to_third"]
-        y = 0.70 - row * 0.30
-        fig.text(0.75, y, name.upper(), color=charts.colors[tid], size=13, weight="bold")
-        fig.text(0.75, y - 0.04, regain_count_text(len(times)), color=MUTED, size=10)
-        fig.text(
-            0.75, y - 0.112, str(int(times.le(12).sum())), color=FG, va="center", **display(30)
-        )
-        fig.text(
-            0.795,
-            y - 0.112,
-            "reached the final third\nwithin 12 seconds",
-            color=MUTED,
-            size=9.5,
-            va="center",
-        )
-        fig.text(0.75, y - 0.17, f"{int(times.isna().sum())} never got there", color=MUTED, size=10)
-    charts.save(
-        fig,
-        "54_regain_speed.png",
-        "Regain progression time",
-        "Counts include regains that never reached the final third.",
-        "Zero seconds means the ball was won inside the final third; a line that flattens early "
-        "is a side that stopped going forward once it had the ball.",
-        len(regains),
-    )
-
-
-def _loss_cost_board(charts, loss):
-    """Every loss faint; the ones the opponent punished large, with totals by third."""
-    fig, axes = charts.figure(
-        "Where possession was lost and what it cost",
-        "Every loss is a faint dot; the ones the opponent punished within 12 seconds are drawn large",
-        columns=2,
-        height=7.4,
-    )
-    summaries = []
-    for ax, (tid, name) in zip(axes, charts.names.items()):
-        colour = charts.colors[tid]
-        g = loss[loss.team_id.eq(tid)]
-        ax.set_xlim(-2, 107)
-        ax.set_ylim(-16, 72)
-        ax.set_aspect("equal")
-        ax.axis("off")
-        ax.add_patch(Rectangle((0, 0), 105, 68, fill=False, ec=MUTED, lw=0.8))
-        for x in (35, 70):
-            ax.plot([x, x], [0, 68], color=MUTED, lw=0.8, ls=(0, (4, 4)), alpha=0.6)
-        calm = g[~(g.third_within_12 | g.box_within_12 | g.shot_within_12)]
-        ax.scatter(calm.x * 1.05, calm.y * 0.68, s=12, color=MUTED, alpha=0.35, lw=0)
-        tiers = [
-            (g.third_within_12 & ~g.box_within_12 & ~g.shot_within_12, 55, "o"),
-            (g.box_within_12 & ~g.shot_within_12, 95, "s"),
-            (g.shot_within_12, 260, "*"),
-        ]
-        for mask, size, marker in tiers:
-            h = g[mask]
-            ax.scatter(
-                h.x * 1.05,
-                h.y * 0.68,
-                s=size,
-                marker=marker,
-                color=colour,
-                edgecolor=FG,
-                lw=0.6,
-                zorder=3,
-            )
-        for lo, hi, zone in (
-            (0, 33.3, "Own third"),
-            (33.3, 66.7, "Middle"),
-            (66.7, 101, "Final third"),
-        ):
-            part = g[(g.x >= lo) & (g.x < hi)]
-            punished = int(part.shot_within_12.sum())
-            centre = (lo + min(hi, 100)) / 2 * 1.05
-            ax.text(centre, -4.5, f"{zone}: {len(part)} lost", ha="center", color=FG, size=9.5)
-            ax.text(
-                centre,
-                -10,
-                f"{punished} led to a shot",
-                ha="center",
-                size=9,
-                color=colour if punished else MUTED,
-                weight="bold" if punished else "normal",
-            )
-        ax.set_title(
-            f"{name} · {len(g)} losses · {int(g.shot_within_12.sum())} punished with a shot",
-            color=colour,
-            size=11.5,
-            weight="bold",
-            loc="left",
-        )
-        summaries.append(
-            f"{name}: {len(g)} open-play losses; {int(g.third_within_12.sum())} followed by final-third "
-            f"presence, {int(g.box_within_12.sum())} by box presence and {int(g.shot_within_12.sum())} "
-            f"by a shot within 12 seconds, totaling {g.xG_conceded.sum():.2f} xG."
-        )
-    fig.text(
-        0.5,
-        0.15,
-        "● opponent reached the final third     ■ the box     ★ a shot     grey: nothing followed",
-        ha="center",
-        color=MUTED,
-        size=9.5,
-    )
-    charts.save(
-        fig,
-        "60_loss_consequences.png",
-        "Loss locations and immediate opponent output",
-        " ".join(summaries),
-        "Attacking direction →. Each loss is plotted once at its most advanced outcome within 12 "
-        "seconds; coordinates are event-inferred.",
-        len(loss),
     )
 
 
@@ -796,7 +366,7 @@ class Charts:
             else "No fitted trend or causal interpretation."
         )
         if y == "xA":
-            method += " Inferred xA = shot xG credited to a prior successful key pass in the same possession (≤15 seconds)."
+            method += " xA = xG of the shots the player set up."
         if y == "positive_xT":
             method += " Positive xT = added local zone threat from successful passes/carries; not goals or net value."
         if y == "xG_per_shot":
@@ -962,35 +532,12 @@ def build_insight_visuals(events, players, info, out):
             page,
             "Progression and chance creation",
             "Players with at least 30 minutes, goalkeepers left out; match totals.",
-            "Progressive passes plus explicit carries against inferred xA.",
+            "Progressive passes plus explicit carries against xA.",
             (
                 people.minutes.ge(30)
                 & ~people.role.astype(str).str.upper().isin(["GK", "GOALKEEPER"])
             ).sum(),
         )
-    charts.scatter(
-        people,
-        "touches",
-        "positive_xT",
-        "51_player_involvement_value.png",
-        "Involvement and added threat",
-        "Recorded touches",
-        "Positive successful-movement xT",
-        player=True,
-    )
-    charts.scatter(
-        people[people.shots > 0],
-        "shots",
-        "xG_per_shot",
-        "52_player_shot_quality.png",
-        "Shot volume and average quality",
-        "Shots",
-        "xG per shot",
-        player=True,
-    )
-    _duration_board(charts, p)
-    regains = p[p.is_regain]
-    _regain_speed_board(charts, regains)
     _funnel_board(charts, p)
     routes = data["routes"]
     readings = []
@@ -1024,8 +571,6 @@ def build_insight_visuals(events, players, info, out):
     # At the size the layout allowed, neither the numbered dots nor the chain
     # text could be read, and the same three possessions are described in prose
     # in the article.
-    loss = data["losses"]
-    _loss_cost_board(charts, loss)
     # Equal, within-period windows, ending before another substitution cluster.
     a = data["actions"]
     subs = a[a.type.isin(["SubstitutionOn", "SubstitutionOff"])]
@@ -1065,79 +610,6 @@ def build_insight_visuals(events, players, info, out):
     data["substitution_windows"] = window_frame
     bench = bench_contributions(a, charts.names)
     data["bench_contributions"] = bench
-    if _bench_impact_board(charts, a, bench):
-        pass
-    elif len(windows):
-        fig, axes = charts.figure(
-            "Output around substitution windows",
-            "Equal windows before and after each change \u00b7 a description of output, not a substitution effect",
-            columns=2,
-            # One change needs a short board, not a tall one with a lone row in it.
-            height=6.2 if window_frame.minute.nunique() <= 2 else 7,
-        )
-        for ax, (tid, name) in zip(axes, charts.names.items()):
-            g = window_frame[window_frame.team_id.eq(tid)]
-            pivot = g.pivot(index="minute", columns="phase", values="xG")
-            x = np.arange(len(pivot))
-            detail = g.drop_duplicates("minute").set_index("minute")
-            categories = [
-                f"{t:.0f}' ±{detail.loc[t, 'window_minutes']:.1f}m"
-                + (" *" if detail.loc[t, "goals_or_cards"] else "")
-                for t in pivot.index
-            ]
-            if len(pivot) <= 2:
-                yy = np.arange(len(pivot))
-                for j, t in enumerate(pivot.index):
-                    b = float(pivot.loc[t, "Before"])
-                    a = float(pivot.loc[t, "After"])
-                    ax.plot([b, a], [j, j], color=MUTED, lw=2, zorder=1)
-                    ax.scatter(
-                        [b], [j], s=80, color=MUTED, zorder=3, label="Before" if j == 0 else None
-                    )
-                    ax.scatter(
-                        [a],
-                        [j],
-                        s=80,
-                        color=charts.colors[tid],
-                        marker="s",
-                        zorder=3,
-                        label="After" if j == 0 else None,
-                    )
-                    ax.text(b, j + 0.14, f"{b:.2f}", ha="center", color=FG, size=9)
-                    ax.text(a, j - 0.20, f"{a:.2f}", ha="center", color=FG, size=9)
-                ax.set_yticks(np.arange(len(categories)), categories, color=FG)
-                ax.set_ylim(-0.7, max(len(categories) - 0.3, 0.7))
-                ax.legend(facecolor=BG, labelcolor=FG, edgecolor="none", loc="upper right")
-            else:
-                paired_dots(
-                    ax,
-                    categories,
-                    pivot.Before,
-                    pivot.After,
-                    [MUTED, charts.colors[tid]],
-                    FG,
-                    MUTED,
-                    labels=("Before", "After"),
-                )
-                ax.legend(facecolor=BG, labelcolor=FG, edgecolor="none")
-            ax.set_title(name, color=FG)
-            ax.set_xlabel("xG in equal windows")
-        share_limits(axes, "x")
-        charts.save(
-            fig,
-            "61_substitution_windows.png",
-            "Equal windows around substitution clusters",
-            f"{window_frame.minute.nunique()} substitution clusters have equal observable windows of at least three minutes before and after. Compare the raw outputs alongside score-state changes; a change is not a measured substitution effect.",
-            "* A goal or card occurs in the combined window. Nearby substitutions shorten the available window.",
-            len(windows),
-        )
-    else:
-        charts.skipped.append(
-            {
-                "chart": "61_substitution_windows.png",
-                "reason": "No isolated substitution cluster has at least three minutes on each side within the same period.",
-            }
-        )
     # Historical comparisons require comparable, versioned snapshots; old files
     # with unknown models must not silently form a benchmark.
     from football_analysis.metrics.metric_registry import METRIC_VERSION

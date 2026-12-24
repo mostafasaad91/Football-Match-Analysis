@@ -629,7 +629,7 @@ def player_line(row, team_name, printed=None):
     elif attacking >= max(defending, carrying, keeping) and (xa >= 0.15 or xg >= 0.15):
         if xa > xg:
             parts.append(
-                f"{name} was the supply line rather than the finish: {xa:.2f} inferred xA "
+                f"{name} was the supply line rather than the finish: {xa:.2f} xA "
                 f"against {xg:.2f} of his own."
             )
         else:

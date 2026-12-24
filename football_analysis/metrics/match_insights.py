@@ -99,7 +99,7 @@ def player_observations(events, players):
         creation = credits.get(str(name), {})
         xa = (
             creation.get("xA", creation.get("xa", 0.0))
-            if isinstance(creation, dict) and "is_key_pass" in events and "xG" in events
+            if isinstance(creation, dict) and "assist_player" in events and "xG" in events
             else np.nan
         )
         chain = sequence.get(str(name), {})

@@ -1333,9 +1333,12 @@ def _player_paragraph(side, p, goals_for: list, used: set[str] | None = None) ->
             + "."
         )
     elif assisted:
-        sentences.append(
-            f"{name} made the goal for {surname(assisted[0]['scorer'])} on {_minute(assisted[0]['minute'])}."
-        )
+        made: dict[str, list[str]] = {}
+        for g in assisted:
+            made.setdefault(surname(g["scorer"]), []).append(_minute(g["minute"]))
+        what = "the goal" if len(assisted) == 1 else f"{_words(len(assisted))} goals,"
+        whose = _listed([f"for {scorer} on {_listed(on)}" for scorer, on in made.items()])
+        sentences.append(f"{name} made {what} {whose}.")
     elif minutes >= 85:
         sentences.append(f"{name} played the full match{at}.")
     else:
@@ -1873,10 +1876,10 @@ def build_tactical_article(out_dir, match_info, context=None):
             f"Tactical context — Interior pocket access and penalty-box geometry: Unlocking compact blocks between "
             f"{home.name} and {away.name} depends on completing passes into central Zone Fourteen and the left "
             "or right half-spaces outside the box before converting them into cutbacks, through-balls and close-range finishes.",
-            f"How to read Creation Corridors & Shot Zones Maps: The dual creation pitches highlight completed passes "
-            f"into Zone Fourteen and both half-spaces alongside diamond cutback and through-ball routes attacking up "
-            "the page; the shot-zone pitches separate six-yard box attempts, remaining penalty-box efforts and "
-            "outside shots by header, first-touch and goal markers.",
+            f"How to read Creation Corridors & Shot Zones Maps: The two creation pitches show completed passes "
+            "into Zone Fourteen and both half-spaces, with cutbacks and through balls in colours of their own; the "
+            "shot pitches place every shot, bigger for a better chance, and the rows below them count the shots by "
+            "distance, headers and first-time efforts.",
             *corridor_data,
             f"Phase transition — Rewinding from final-third pockets to Phase One build-up: Having isolated the creation "
             f"corridors and box zones, we now trace how {home.name} initiated possession from their own third and "
@@ -1947,8 +1950,8 @@ def build_tactical_article(out_dir, match_info, context=None):
         without_paras = [
             without_ctx,
             f"How to read {side.name}'s Defensive Activity & High Regains: Pitch shading locates tackles, "
-            f"interceptions and loose-ball recoveries, while regain markers trace attacking-half ball wins to "
-            "subsequent shots inside twelve seconds.",
+            f"interceptions and loose-ball recoveries, while the regain pitch marks every ball won back in the "
+            "40% nearest the other goal and which of them led to a shot.",
             *_without_ball(facts, x, side, used_sentences),
             next_bridge,
         ]
@@ -1967,9 +1970,9 @@ def build_tactical_article(out_dir, match_info, context=None):
             f"Tactical context — Pressing cadence, high turnovers and errors under pressure: As match legs tire "
             f"between {home.name} and {away.name}, PPDA curves reveal when teams stepped onto build-up versus dropping "
             "into containment, and whether high turnovers or individual defensive mistakes yielded shots.",
-            f"How to read Pressing Timeline & High Turnovers Maps: Rolling fifteen-minute PPDA intervals track "
-            "pressing intensity across the match (lower values press tighter), while the dual pitch maps plot "
-            "attacking-third turnovers linked by dashed lines to resulting shots alongside opposition errors forced.",
+            f"How to read Pressing Timeline & High Turnovers Maps: Fifteen-minute PPDA windows track "
+            "pressing intensity across the match (lower values press tighter), while the two pitches mark every ball "
+            "won in the final third, brighter where a shot followed, and the other side's errors with a cross.",
             *pressing,
             "Phase transition — From pressing intensity to substitutions and score-state swings: Next we test how "
             "bench changes and game state altered momentum through the closing half-hour.",
@@ -1988,9 +1991,9 @@ def build_tactical_article(out_dir, match_info, context=None):
             f"Tactical context — Bench adjustments and scoreline risk management: Once a goal alters the scoreline "
             f"between {home.name} and {away.name}, teams trade risk differently while leading, level or chasing, "
             "making game-state rates vital beside late substitution timing.",
-            f"How to read Match Momentum & Game-State Splits: Rolling five-minute momentum bars reflect net "
-            "expected-goal swings across the clock, while score-state bars divide possession, territory and chance "
-            "output cleanly across leading, level and trailing spells.",
+            f"How to read Match Momentum & Game-State Splits: The momentum shape is the danger (xT) each "
+            "side's passes made over a rolling eight minutes, while the score board sets out shots, chances, breaks "
+            "and box entries for the time the match was level and the time one side was ahead.",
             *changes,
             "Phase transition — From team phases to individual catalysts: Having traced collective rhythm and "
             "substitutions, the next section isolates the players who moved action value and chance creation most.",

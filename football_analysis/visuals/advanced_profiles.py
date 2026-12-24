@@ -210,7 +210,7 @@ _TABLE = {
             [
                 ("Shots", "shots"),
                 ("xG", "xG"),
-                ("Inferred xA", "xA"),
+                ("xA", "xA"),
                 ("Positive xT", "positive_xT"),
                 ("xGBuildup", "xGBuildup"),
             ],
@@ -1221,7 +1221,7 @@ def compact_profiles(charts, players, events):
                     ("Shots", "shots"),
                     ("xG", "xG"),
                     ("xG / shot", "xG_per_shot"),
-                    ("Inferred xA", "xA"),
+                    ("xA", "xA"),
                     ("xG + xA", "xG_xA"),
                 ],
             ),

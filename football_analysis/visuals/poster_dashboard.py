@@ -404,7 +404,7 @@ class Poster:
         )
 
     def ranking(self, i, title, frame, tid, ceiling):
-        ax = self.panel(i, title, "Top five by xG, then xA | filled = xG; hatched = inferred xA")
+        ax = self.panel(i, title, "Top five by xG, then xA | filled = xG; hatched = xA")
         left, top = self.slots[i]
         ax.set_position([left + 0.155, top - 0.177, 0.273, 0.126])
         g = frame.sort_values(["xG", "xA"], ascending=False).head(5)
@@ -1578,7 +1578,7 @@ def build_match_posters(
         "progressions",
         "xA",
         "Progressions",
-        "Inferred xA",
+        "xA",
         players=True,
     )
     b.scatter(

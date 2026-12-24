@@ -5465,16 +5465,23 @@ def transition_outcomes(events):
     data = {team: _breaks(annotated, possessions, team) for team in (HOME_ID, AWAY_ID)}
     worth = {team: sum(p["xg"] for p in paths) for team, paths in data.items()}
     first, second = sorted((HOME_ID, AWAY_ID), key=lambda team: -worth[team])
+    scored = {team: sum(p["goals"] for p in paths) for team, paths in data.items()}
     if not any(data.values()):
         title = "Neither side broke forward"
     elif not any(p["shots"] for paths in data.values() for p in paths):
         title = "No break led to a shot"
+    elif scored[HOME_ID] != scored[AWAY_ID]:
+        more, fewer = sorted(scored, key=lambda team: -scored[team])
+        title = (
+            f"{TEAM_NAME[more]} scored {scored[more]} from breaks, "
+            f"{TEAM_NAME[fewer]} {scored[fewer] or 'none'}"
+        )
     elif round(worth[first], 2) == 0:
         title = "No break led to a real chance"
     elif round(worth[first], 2) == round(worth[second], 2):
         title = "Breaks were worth the same to both sides"
     else:
-        title = f"{TEAM_NAME[first]} made more of their breaks"
+        title = f"Breaks were worth more to {TEAM_NAME[first]}"
     fig, y = rb.open_page(
         "Breaks forward",
         title,
@@ -8669,22 +8676,6 @@ def generate_match_package(
     from football_analysis.visuals.insight_visuals import build_insight_visuals
 
     new_paths, _insights = build_insight_visuals(events, players, match_info, OUT)
-    # The insight boards the review folded into others: involvement value and
-    # shot quality (VAEP and the finishing board), possession speed and regain
-    # speed (transition outcomes), loss consequences (transition outcomes) and
-    # substitution windows (the momentum board marks the changes).
-    dropped = {
-        "51_player_involvement_value.png",
-        "52_player_shot_quality.png",
-        "53_possession_speed_value.png",
-        "54_regain_speed.png",
-        "60_loss_consequences.png",
-        "61_substitution_windows.png",
-    }
-    for path in list(new_paths):
-        if Path(path).name in dropped:
-            Path(path).unlink(missing_ok=True)
-            new_paths.remove(path)
     paths.extend(new_paths)
     # 8 event-data tactical extension visuals (xPass risk/reward, crosses & cutbacks,
     # inferred carries, pass archetypes, 5s counterpress, build-up tempo & phase flow,
@@ -8712,7 +8703,7 @@ def generate_match_package(
     rename_map = {a.name: b.name for a, b in zip(paths, renumbered) if a.name != b.name}
     # The boards were recorded under the names they were saved with.
     printed.rename(rename_map)
-    base.sync_board_text(OUT, drop={"15_xt_per_minute.png", *dropped}, rename=rename_map)
+    base.sync_board_text(OUT, drop={"15_xt_per_minute.png"}, rename=rename_map)
     paths = renumbered
     catalog = build_catalog(paths)
     # The article PDF is the publication. The board-by-board report used to be

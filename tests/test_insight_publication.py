@@ -148,3 +148,23 @@ def test_failed_generation_preserves_original_package(tmp_path):
     with pytest.raises(RuntimeError):
         fail(pd.DataFrame(), None, None, None, None, {}, target)
     assert (target / "good.txt").read_text() == "original"
+
+
+def test_a_chance_belongs_to_the_player_the_feed_names():
+    """Two goals in one match, one maker: a defender's touch on the ball cost him the second."""
+    e = pd.DataFrame(
+        [
+            event(
+                1, "Pass", 1, 0, 95, 93, player="Maker", outcome="Unsuccessful", is_key_pass=True
+            ),
+            event(2, "BallTouch", 1, 1, 7),
+            event(1, "Goal", 1, 2, 91, player="Scorer", xG=0.4, assist_player="Maker"),
+            event(1, "Pass", 9, 0, 80, 93, player="Crosser", is_key_pass=True),
+            event(1, "SavedShot", 9, 1, 93, player="Scorer", xG=0.1, assist_player="Crosser"),
+            event(1, "MissedShots", 9, 2, 95, player="Other", xG=0.7, assist_player=None),
+        ]
+    )
+    credits = _creation_credits(e)
+    assert credits["Maker"]["xA"] == 0.4
+    assert credits["Crosser"]["xA"] == 0.1  # the rebound was nobody's pass
+    assert set(credits) == {"Maker", "Crosser"}
