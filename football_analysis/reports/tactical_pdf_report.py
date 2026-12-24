@@ -581,6 +581,9 @@ def build_context(
         context[f"{side}_gk_parried_danger"] = stopping["parried_danger"]
         context[f"{side}_gk_errors"] = stopping["errors_to_shot"]
         context[f"{side}_gk_whole_match"] = stopping["whole_match"]
+        context[f"{side}_goal_prevented"] = goalkeeper_shot_stopping(events, team_id)[
+            "goals_prevented"
+        ]
 
     context["influence"] = pitch_control(events, home_id, away_id)[1]
     context["date"] = match_info.get("date", "")

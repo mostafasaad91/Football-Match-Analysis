@@ -1457,10 +1457,12 @@ def _signed(value):
 
 def _goalkeeper(context, side, team):
     if not team:
-        hp = _one(context, "home", "gk_prevented")
-        ap = _one(context, "away", "gk_prevented")
-        home_keeper = _keeper_label(context, "home")
-        away_keeper = _keeper_label(context, "away")
+        # The two ends over the whole match, so a side that changed its keeper is named.
+        whole = {s: context.get(f"{s}_gk_whole_match", True) for s in ("home", "away")}
+        hp, ap = (_one(context, s, "gk_prevented" if whole[s] else "goal_prevented") for s in whole)
+        home_keeper, away_keeper = (
+            _keeper_label(context, s) if whole[s] else f"{context[s]}'s goalkeepers" for s in whole
+        )
         if abs(hp - ap) < _KEEPER_MARGIN:
             return (
                 f"Neither goalkeeper separates himself. Against post-shot expected "

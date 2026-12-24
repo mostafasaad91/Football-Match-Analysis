@@ -704,7 +704,9 @@ def _fill_from_events(side: Side, events: pd.DataFrame, sides: dict[str, Side]) 
         counts = saves["player"].astype(str).value_counts()
         keeper = _keeper_name(side, events)
         side.gk_saves = int(counts.get(keeper, 0)) if keeper else int(counts.iloc[0])
-        side.outfield_blocks = int(len(saves) - side.gk_saves)
+        # The feed marks them; the rest would count a second keeper's saves as blocks.
+        marks = saves.get("qualifier_names", pd.Series("", index=saves.index)).astype(str)
+        side.outfield_blocks = int(marks.str.contains("OutfielderBlock").sum())
 
     from football_analysis.metrics.match_metrics import goalkeeper_shot_stopping
 

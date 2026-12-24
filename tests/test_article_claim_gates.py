@@ -175,6 +175,7 @@ def test_a_keeper_taken_off_is_not_given_the_final_score():
     assert "conceded 0 while he was on the pitch, about 0.8 goals prevented" in text
     lines = " ".join(rn._goalkeeper_saves(None, facts))
     assert "while Alex Meret was on the pitch, Arsenal put 0.83" in lines
+    assert "puts his goalkeeping above" in lines
     assert "while David Raya" not in lines
 
 

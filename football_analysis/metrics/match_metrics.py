@@ -2390,7 +2390,7 @@ def goalkeeper_shot_stopping(
             shots = shots[shot_clock > came_on.min()]
             shot_clock = shot_clock.loc[shots.index]
         if len(went_off):
-            shots = shots[shot_clock <= went_off.max()]
+            shots = shots[shot_clock <= went_off.min()]
     shot_type = shots.get("shot_whoscored_type", pd.Series("", index=shots.index)).astype(str)
     penalty = _bool_series(shots, "is_penalty")
     on_target = shots[shot_type.isin(ON_TARGET_SHOT_TYPES) & ~penalty]
