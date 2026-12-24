@@ -168,3 +168,7 @@ def test_a_chance_belongs_to_the_player_the_feed_names():
     assert credits["Maker"]["xA"] == 0.4
     assert credits["Crosser"]["xA"] == 0.1  # the rebound was nobody's pass
     assert set(credits) == {"Maker", "Crosser"}
+    e["is_goal"] = [False, False, True, False, False, False]
+    e.index = [0] * len(e)  # joined frames repeat their row labels
+    again = _creation_credits(e)
+    assert (again["Maker"]["assists"], again["Crosser"]["assists"]) == (1, 0)

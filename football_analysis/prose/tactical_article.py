@@ -1972,7 +1972,7 @@ def build_tactical_article(out_dir, match_info, context=None):
             "into containment, and whether high turnovers or individual defensive mistakes yielded shots.",
             f"How to read Pressing Timeline & High Turnovers Maps: Fifteen-minute PPDA windows track "
             "pressing intensity across the match (lower values press tighter), while the two pitches mark every ball "
-            "won in the final third, brighter where a shot followed, and the other side's errors there with a cross.",
+            "won in the final third, brighter where a shot followed, and the other side's errors in that half with a cross.",
             *pressing,
             "Phase transition — From pressing intensity to substitutions and score-state swings: Next we test how "
             "bench changes and game state altered momentum through the closing half-hour.",
