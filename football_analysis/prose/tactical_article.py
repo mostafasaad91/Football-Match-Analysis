@@ -2092,12 +2092,7 @@ def build_tactical_article(out_dir, match_info, context=None):
         headline=clean(title),
         standfirst=clean(standfirst),
     )
-    if cover is not None:
-        import shutil
-
-        shutil.copyfile(cover, out / "article_cover.png")
-        cover = out / "article_cover.png"
-    else:
+    if cover is None:
         cover = _cover_image(out)
     return Article(
         clean(title), clean(standfirst), strap, sections, cover, home.name, away.name, context
