@@ -106,7 +106,7 @@ GUIDES = [
     ),
     (
         "attacking_zones",
-        "Each side’s final-third entries are split across the three lateral corridors, read where the entry landed rather than where it began. A share describes the route taken, not its quality: the corridor that carried the most entries need not be the one that produced the chances.",
+        "Each side’s final-third entries are split across the three lateral corridors, read from where the entry landed. A share describes the route taken, not its quality: the corridor that carried the most entries need not be the one that produced the chances.",
     ),
     (
         "box_entries",

@@ -406,8 +406,9 @@ def write_markdown(article, out):
         lines.extend(["", f"## {section.heading}", *section.paragraphs])
         for p in section.visuals:
             lines.append(f"![{p.stem}]({p.relative_to(out).as_posix()})")
-            if getattr(section, "notes", True):
-                lines.append(reading(p, article.context))
+            note = reading(p, article.context) if getattr(section, "notes", True) else ""
+            if note:
+                lines.append(note)
     (out / "match_article.md").write_text("\n\n".join(lines), encoding="utf-8")
 
 

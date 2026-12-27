@@ -130,7 +130,7 @@ def _sent_off(before, after, winner=None):
 
 
 def test_the_red_card_sentence_agrees_with_the_numbers_it_prints():
-    collapse = "could no longer build pressure"
+    collapse = "Home created less"
     assert collapse in _sent_off(before=(1.0, 1.0), after=(0.1, 0.5))
     # Ten men who created more than before did not stop building pressure.
     assert collapse not in _sent_off(before=(0.4, 1.0), after=(0.9, 0.3))
@@ -231,11 +231,11 @@ def test_goals_are_listed_in_the_order_they_were_scored():
 
 
 def test_the_red_card_verdict_claims_only_what_the_match_shows():
-    # The side with the extra man created nothing: it did not use any space.
-    assert "space" not in _sent_off(before=(1.0, 1.0), after=(0.1, 0.0))
-    assert "space" in _sent_off(before=(1.0, 0.2), after=(0.1, 0.5))
+    # The side with the extra man created nothing: it did not create more.
+    assert "Away created more" not in _sent_off(before=(1.0, 1.0), after=(0.1, 0.0))
+    assert "Away created more" in _sent_off(before=(1.0, 0.2), after=(0.1, 0.5))
     # 0.00 before and 0.00 after is not a collapse.
-    assert "no longer" not in _sent_off(before=(0.009, 1.0), after=(0.0, 0.5))
+    assert "created less" not in _sent_off(before=(0.009, 1.0), after=(0.0, 0.5))
 
 
 def test_extra_time_counts_with_the_second_half():
