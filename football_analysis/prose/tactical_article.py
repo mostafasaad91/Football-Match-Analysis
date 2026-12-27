@@ -282,11 +282,17 @@ def headline(facts, x: _Extras) -> tuple[str, str]:
                 f"{sent}'s Red Reshapes the Match",
             )
         elif _second_half_flip(top, top_other):
-            if _has_error_goal(top_other) or _has_set_piece(top_other):
+            if _has_set_piece(top_other):
                 title = _cap_headline(
                     prefix,
                     "High-Press Traps and Set Pieces Flip a One-Way First Half",
                     "Press Traps & Set Pieces Flip It",
+                )
+            elif _has_error_goal(top_other):
+                title = _cap_headline(
+                    prefix,
+                    "High-Press Traps Flip a One-Way First Half",
+                    "Press Traps Flip the First Half",
                 )
             else:
                 title = _cap_headline(
@@ -320,10 +326,18 @@ def headline(facts, x: _Extras) -> tuple[str, str]:
                     "Siege Without Clinical Finishing",
                 )
         elif top.field_tilt >= 60 and top_other.xg >= top.xg:
-            if _has_set_piece(top_other) or _has_error_goal(top_other):
+            # Dead balls are named only where one was scored: Fulham 1-1 Newcastle
+            # was two open-play goals, one of them from an error.
+            if _has_set_piece(top_other):
                 title = _cap_headline(
                     prefix,
                     "Direct Press Traps and Dead Balls Rival Sustained Possession",
+                    "Direct Transitions Rival Territory",
+                )
+            elif _has_error_goal(top_other):
+                title = _cap_headline(
+                    prefix,
+                    "Direct Press Traps Rival Sustained Possession",
                     "Direct Transitions Rival Territory",
                 )
             else:
@@ -705,8 +719,11 @@ def _story(facts, x: _Extras) -> list[str]:
         better = max(facts.sides, key=lambda s_: s_.xg)
         other = facts.other(better)
         if claim_gate(better.xg, other.xg, margin=0.6):
+            # Without a goal the opening sentence has already given both totals.
             out.append(
                 f"On chances {better.name} deserved more: {_n(better.xg, 2)} expected goals to {_n(other.xg, 2)}."
+                if x.goals
+                else f"On the balance of chances {better.name} deserved more than a draw."
             )
         return out
     lose = facts.other(win)

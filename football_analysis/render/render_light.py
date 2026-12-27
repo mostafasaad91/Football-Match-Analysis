@@ -141,7 +141,7 @@ def _render_here(match_dir: Path) -> Path:
 
     from football_analysis.visuals.visual_redesign_full import generate_match_package
 
-    match_info = json.loads((match_dir / "match_info.json").read_text(encoding="utf-8"))
+    match_info = json.loads((match_dir / "match_info.json").read_text(encoding="utf-8-sig"))
     package = generate_match_package(
         pd.read_csv(match_dir / "events.csv"),
         pd.read_csv(match_dir / "players.csv"),
