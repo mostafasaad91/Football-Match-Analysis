@@ -48,3 +48,17 @@ def test_the_renderer_hands_the_story_the_package_folder():
 
     source = inspect.getsource(full)
     assert "cover_headline(events, xg, team_metrics, player_metrics, match_info, OUT)" in source
+
+
+def test_a_match_info_file_with_a_byte_order_mark_is_read(package, tmp_path):
+    """Ipswich 2-4 Arsenal was saved with one, and lost its article to the fallback."""
+    import shutil
+
+    from football_analysis.prose.tactical_article import build_tactical_article
+
+    marked = tmp_path / package.name
+    shutil.copytree(package, marked)
+    saved = (marked / "match_info.json").read_text(encoding="utf-8-sig")
+    (marked / "match_info.json").write_text(saved, encoding="utf-8-sig")
+    article = build_tactical_article(marked, _frames(package)[4])
+    assert article.title == build_tactical_article(package, _frames(package)[4]).title

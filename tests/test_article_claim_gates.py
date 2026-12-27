@@ -276,3 +276,40 @@ def test_a_player_who_made_two_goals_is_given_both():
         side, {"name": "Johan Manzambi", "role": "AML", "minutes": 80}, goals
     )
     assert "made two goals, for Alysson on 8' and 36'." in text
+
+
+# A goalless draw gives both xG totals in its opening sentence.
+def test_a_goalless_draw_does_not_print_the_same_xg_twice():
+    hull = _side("home", "Hull", goals=0, xg=0.63, shots=11)
+    villa = _side("away", "Aston Villa", goals=0, xg=1.43, shots=13)
+    story = " ".join(ta._story(_facts(hull, villa), _extras()))
+    assert story.count("1.43") == 1 and story.count("0.63") == 1
+    assert "Aston Villa deserved more than a draw" in story
+
+
+def test_a_scoring_draw_still_says_what_the_chances_were_worth():
+    home = _side("home", "Hull", goals=1, xg=0.93, shots=11)
+    away = _side("away", "Liverpool", goals=1, xg=2.34, shots=21)
+    goals = [_goal(away, 45, "Mac Allister"), _goal(home, 59, "Egan")]
+    story = " ".join(ta._story(_facts(home, away), _extras(goals)))
+    assert "On chances Liverpool deserved more: 2.34 expected goals to 0.93." in story
+
+
+# A draw headline names dead balls only where the side scored from one.
+def _draw_title(monkeypatch, goal, flip=False):
+    top = _side("home", "Fulham", goals=1, xg=1.0, field_tilt=65)
+    other = _side("away", "Newcastle", goals=1, xg=1.2, field_tilt=35)
+    halves = {1: (1.0, 0.0), 2: (0.1, 1.1)} if flip else {1: (0.5, 0.5), 2: (0.6, 0.6)}
+    monkeypatch.setattr(ta, "_half_xg", lambda _events, team_id: halves[team_id])
+    extras = _extras([_goal(top, 20, "Home Scorer"), _goal(other, 60, "Away Scorer", **goal)])
+    extras.events = None
+    return ta.headline(_facts(top, other), extras)[0]
+
+
+def test_an_error_goal_is_not_called_a_dead_ball(monkeypatch):
+    error, corner = {"errors": ["a loose pass"]}, {"category": "Set Piece"}
+    assert "Dead Ball" not in _draw_title(monkeypatch, error)
+    assert "Press Traps" in _draw_title(monkeypatch, error)
+    assert "Dead Balls" in _draw_title(monkeypatch, corner)
+    assert "Set Piece" not in _draw_title(monkeypatch, error, flip=True)
+    assert "Set Pieces" in _draw_title(monkeypatch, corner, flip=True)

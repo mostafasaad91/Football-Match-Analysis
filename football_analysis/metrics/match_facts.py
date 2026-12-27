@@ -334,7 +334,7 @@ def _clean_text(value) -> str:
 def load_match(directory: str | Path) -> MatchFacts:
     """Read one rendered match package into the facts the report argues from."""
     out = Path(directory)
-    info = json.loads((out / "match_info.json").read_text(encoding="utf-8"))
+    info = json.loads((out / "match_info.json").read_text(encoding="utf-8-sig"))
     events = _read_csv(out / "events.csv")
     xg = _read_csv(out / "xg.csv")
     team_metrics = _read_csv(out / "team_advanced_metrics.csv")
