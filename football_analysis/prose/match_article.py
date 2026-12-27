@@ -2342,11 +2342,7 @@ def render_docx(article: Article, path: Path | str, home: str = "", away: str = 
     stand_run.font.size = Pt(13.5)
     stand_run.font.color.rgb = RGBColor(0x33, 0x33, 0x33)
 
-    _leadin_re = re.compile(
-        r"^(How to read[^:]*:|Tactical context[^:]*:|Phase transition —[^:]*:|"
-        r"Next visual —[^:]*:|Next section —[^:]*:|Position:)\s*(.*)$",
-        re.S,
-    )
+    _leadin_re = re.compile(r"^(How to read[^:]*:)\s*(.*)$", re.S)
 
     def _add_left_accent(paragraph, hex_col: str, fill_hex: str | None = None) -> None:
         pPr = paragraph._p.get_or_add_pPr()
@@ -2375,27 +2371,10 @@ def render_docx(article: Article, path: Path | str, home: str = "", away: str = 
             if m:
                 lead, body_txt = m.group(1), m.group(2)
                 p_obj = document.add_paragraph()
-                if lead.startswith("How to read"):
-                    col, fill = RGBColor(0x1D, 0x4E, 0xD8), "EFF6FF"
-                    _add_left_accent(p_obj, "1D4ED8", fill)
-                elif lead.startswith("Tactical context"):
-                    col, fill = RGBColor(0xC8, 0x10, 0x2E), "FFF5F5"
-                    _add_left_accent(p_obj, "C8102E", fill)
-                elif lead.startswith("Phase transition"):
-                    col, fill = RGBColor(0xB4, 0x53, 0x09), "FFFBEB"
-                    _add_left_accent(p_obj, "D97706", fill)
-                elif lead.startswith("Position"):
-                    col, fill = RGBColor(0xC8, 0x10, 0x2E), "FEF2F2"
-                    _add_left_accent(p_obj, "C8102E", fill)
-                else:
-                    col = RGBColor(0xC8, 0x10, 0x2E)
-                _written(p_obj, lead + " ", bold=True, colour=col)
-                _written(
-                    p_obj,
-                    body_txt,
-                    bold=lead.startswith("Position"),
-                    colour=RGBColor(0x1F, 0x29, 0x37),
-                )
+                _add_left_accent(p_obj, "1D4ED8", "EFF6FF")
+                _written(p_obj, lead, bold=True, colour=RGBColor(0x1D, 0x4E, 0xD8))
+                p_obj.add_run(" ")  # _written strips the text it is given
+                _written(p_obj, body_txt, colour=RGBColor(0x1F, 0x29, 0x37))
             else:
                 document.add_paragraph(cleaned)
         if section.pull_quote:
@@ -2503,14 +2482,7 @@ def _render_pdf_html(article: Article, path: Path, dark: bool) -> Path:
     from football_analysis.prose.match_editorial import commentary_title
     from football_analysis.prose.prose_hygiene import clean
 
-    _leadin_re = re.compile(
-        r"^(How to read[^:]*:|Tactical context[^:]*:|Phase transition —[^:]*:|"
-        r"Next visual —[^:]*:|Next section —[^:]*:|Position:)\s*(.*)$",
-        re.S,
-    )
-    _strip_prefix_re = re.compile(
-        r"^(?:How to read|Tactical context|Phase transition)\s*[—:-]*\s*", re.I
-    )
+    _leadin_re = re.compile(r"^(How to read[^:]*:)\s*(.*)$", re.S)
 
     def _safe_hex(val: object, fallback: str) -> str:
         s = str(val or "").strip()
@@ -2522,27 +2494,12 @@ def _render_pdf_html(article: Article, path: Path, dark: bool) -> Path:
         if not m:
             return f"<p>{_html.escape(cleaned)}</p>"
         lead, body = m.group(1), m.group(2)
-        if lead.startswith("Position"):
-            return (
-                '<blockquote class="pos-box">'
-                '<span class="pos-tag">POSITION</span>'
-                f"<span>{_html.escape(body)}</span></blockquote>"
-            )
-        if lead.startswith("Next "):
-            return (
-                f'<div class="handoff"><span class="tag-handoff">{_html.escape(lead)}</span> '
-                f"{_html.escape(body)}</div>"
-            )
-        short = _strip_prefix_re.sub("", lead.rstrip(":")).strip()
-        if lead.startswith("How to read"):
-            cls, lbl = "box box-blue", "HOW TO READ"
-        elif lead.startswith("Tactical context"):
-            cls, lbl = "box box-red", "TACTICAL CONTEXT"
-        else:
-            cls, lbl = "box box-gold", "PHASE TRANSITION"
-        kicker = f"{lbl} · {short}" if short else lbl
+        # The label is a kicker here, so the text under it starts its own sentence.
+        body = body[:1].upper() + body[1:]
+        short = lead.removeprefix("How to read").rstrip(":").strip()
+        kicker = f"HOW TO READ · {short}" if short else "HOW TO READ"
         return (
-            f'<div class="{cls}">'
+            '<div class="box box-blue">'
             f'<div class="box-kicker">{_html.escape(kicker)}</div>'
             f'<div class="box-body">{_html.escape(body)}</div>'
             "</div>"
@@ -2672,11 +2629,8 @@ def _render_pdf_html(article: Article, path: Path, dark: bool) -> Path:
             --hero-bg: linear-gradient(135deg, #170B14 0%, #0D1226 60%, #090D1C 100%);
             --kpi-bg: rgba(7, 9, 19, 0.88); --toc-bg: #0B0E1D; --toc-row: #0F1428;
             --blue-bg: #0B142B; --blue-bdr: #2B7CE9; --blue-k: #63A8FF;
-            --red-bg: #170B15; --red-bdr: #EF3B2D; --red-k: #FF7166;
-            --gold-bg: #161209; --gold-bdr: #F5B731; --gold-k: #F5B731;
-            --ho-bg: #0D1122; --ho-bdr: #2E385C; --ho-tag: #F5B731;
-            --tk-bg: #10162B; --tk-txt: #E8EEFA; --pos-bg: linear-gradient(90deg, #1D0B14 0%, #101428 100%);
-            --pos-bdr: #471F31; --accent: #EF3B2D; --gold: #F5B731; --sec-ink: #060711;
+            --tk-bg: #10162B; --tk-txt: #E8EEFA;
+            --accent: #EF3B2D; --gold: #F5B731; --sec-ink: #060711;
             --pq-bg: #0E1326; --pq-bdr: #2D385C; --home: {home_col}; --away: {away_col};
             """
         else:
@@ -2686,11 +2640,8 @@ def _render_pdf_html(article: Article, path: Path, dark: bool) -> Path:
             --hero-bg: linear-gradient(135deg, #FFF5F5 0%, #F8FAFC 60%, #EFF6FF 100%);
             --kpi-bg: #FFFFFF; --toc-bg: #F8FAFC; --toc-row: #FFFFFF;
             --blue-bg: #EFF6FF; --blue-bdr: #1D4ED8; --blue-k: #1D4ED8;
-            --red-bg: #FFF1F2; --red-bdr: #C8102E; --red-k: #C8102E;
-            --gold-bg: #FFFBEB; --gold-bdr: #D97706; --gold-k: #B45309;
-            --ho-bg: #F8FAFC; --ho-bdr: #CBD5E1; --ho-tag: #C8102E;
-            --tk-bg: #F1F5F9; --tk-txt: #1E293B; --pos-bg: linear-gradient(90deg, #FFF1F2 0%, #F8FAFC 100%);
-            --pos-bdr: #FECDD3; --accent: #C8102E; --gold: #B45309; --sec-ink: #FFFFFF;
+            --tk-bg: #F1F5F9; --tk-txt: #1E293B;
+            --accent: #C8102E; --gold: #B45309; --sec-ink: #FFFFFF;
             --pq-bg: #F8FAFC; --pq-bdr: #CBD5E1; --home: {home_col}; --away: {away_col};
             """
 
@@ -2797,41 +2748,18 @@ def _render_pdf_html(article: Article, path: Path, dark: bool) -> Path:
     break-inside: avoid; page-break-inside: avoid;
   }}
   .box-blue {{ background: var(--blue-bg); border-left-color: var(--blue-bdr); }}
-  .box-red {{ background: var(--red-bg); border-left-color: var(--red-bdr); }}
-  .box-gold {{ background: var(--gold-bg); border-left-color: var(--gold-bdr); }}
   .box-kicker {{
     font-size: 7.5pt; font-weight: 850; letter-spacing: 0.08em;
     margin-bottom: 2.5px; text-transform: uppercase;
   }}
   .box-blue .box-kicker {{ color: var(--blue-k); }}
-  .box-red .box-kicker {{ color: var(--red-k); }}
-  .box-gold .box-kicker {{ color: var(--gold-k); }}
   .box-body {{ font-size: 9.1pt; color: var(--text); line-height: 1.44; }}
-
-  .handoff {{
-    background: var(--ho-bg); border: 1px dashed var(--ho-bdr); border-radius: 6px;
-    padding: 6.5px 10px; margin: 7px 0 9px; font-size: 8.9pt; color: var(--text);
-    break-inside: avoid;
-  }}
-  .tag-handoff {{ color: var(--ho-tag); font-weight: 800; }}
 
   .pull-quote {{
     background: var(--pq-bg); border-top: 2px solid var(--gold); border-bottom: 2px solid var(--accent);
     border-radius: 6px; padding: 8px 14px; margin: 9px 0; text-align: center;
     font-size: 10.6pt; font-weight: 800; color: var(--ink); letter-spacing: 0.01em;
     break-inside: avoid;
-  }}
-
-  .pos-box {{
-    background: var(--pos-bg); border: 1px solid var(--pos-bdr);
-    border-left: 4px solid var(--accent); border-radius: 7px;
-    padding: 9px 12px; margin: 8px 0 11px; font-size: 9.5pt; font-weight: 700;
-    color: var(--ink); break-inside: avoid; page-break-inside: avoid;
-  }}
-  .pos-tag {{
-    display: inline-block; font-size: 7.2pt; font-weight: 900; letter-spacing: 0.1em;
-    color: #FFFFFF; background: var(--accent); padding: 2px 6.5px;
-    border-radius: 4px; margin-right: 7px; vertical-align: middle;
   }}
 
   .fig-card {{
@@ -2978,9 +2906,6 @@ def render_pdf(article: Article, path: Path | str) -> Path:
         gold = HexColor("#F5B731")
         h2_bg, h2_bdr = HexColor("#0E1326"), crimson
         blue_bg, blue_bdr = HexColor("#0C1630"), cobalt
-        red_bg, red_bdr = HexColor("#190C16"), crimson
-        gold_bg, gold_bdr = HexColor("#181308"), gold
-        next_bg, next_bdr = HexColor("#0E1222"), HexColor("#2B3454")
         note_bg, note_bdr = HexColor("#0B0F1E"), HexColor("#232B45")
         kpi_bg, kpi_bdr = HexColor("#0D1122"), HexColor("#263050")
     else:
@@ -2995,9 +2920,6 @@ def render_pdf(article: Article, path: Path | str) -> Path:
         gold = HexColor("#B45309")
         h2_bg, h2_bdr = HexColor("#F1F5F9"), crimson
         blue_bg, blue_bdr = HexColor("#EFF6FF"), cobalt
-        red_bg, red_bdr = HexColor("#FFF1F2"), crimson
-        gold_bg, gold_bdr = HexColor("#FFFBEB"), HexColor("#D97706")
-        next_bg, next_bdr = HexColor("#F8FAFC"), HexColor("#CBD5E1")
         note_bg, note_bdr = HexColor("#F8FAFC"), HexColor("#E2E8F0")
         kpi_bg, kpi_bdr = HexColor("#F8FAFC"), HexColor("#CBD5E1")
 
@@ -3042,60 +2964,6 @@ def render_pdf(article: Article, path: Path | str) -> Path:
             borderRadius=4,
             spaceAfter=9,
         ),
-        "card_red": ParagraphStyle(
-            "card_red",
-            fontName=regular,
-            fontSize=10.0,
-            leading=13.8,
-            textColor=text_ink,
-            backColor=red_bg,
-            borderColor=red_bdr,
-            borderWidth=0.9,
-            borderPadding=(7, 10, 7, 10),
-            borderRadius=4,
-            spaceAfter=9,
-        ),
-        "card_gold": ParagraphStyle(
-            "card_gold",
-            fontName=regular,
-            fontSize=10.0,
-            leading=13.8,
-            textColor=text_ink,
-            backColor=gold_bg,
-            borderColor=gold_bdr,
-            borderWidth=0.9,
-            borderPadding=(7, 10, 7, 10),
-            borderRadius=4,
-            spaceAfter=9,
-        ),
-        "card_next": ParagraphStyle(
-            "card_next",
-            fontName=regular,
-            fontSize=9.8,
-            leading=13.5,
-            textColor=body_ink,
-            backColor=next_bg,
-            borderColor=next_bdr,
-            borderWidth=0.75,
-            borderPadding=(6, 9, 6, 9),
-            borderRadius=4,
-            spaceBefore=2,
-            spaceAfter=10,
-        ),
-        "card_pos": ParagraphStyle(
-            "card_pos",
-            fontName=bold,
-            fontSize=10.3,
-            leading=14.2,
-            textColor=ink,
-            backColor=red_bg,
-            borderColor=red_bdr,
-            borderWidth=1.1,
-            borderPadding=(8, 10, 8, 10),
-            borderRadius=4,
-            spaceBefore=4,
-            spaceAfter=10,
-        ),
         "quote": ParagraphStyle(
             "quote",
             fontName=bold,
@@ -3132,11 +3000,7 @@ def render_pdf(article: Article, path: Path | str) -> Path:
         ),
     }
 
-    _leadin_re = re.compile(
-        r"^(How to read[^:]*:|Tactical context[^:]*:|Phase transition —[^:]*:|"
-        r"Next visual —[^:]*:|Next section —[^:]*:|Position:)\s*(.*)$",
-        re.S,
-    )
+    _leadin_re = re.compile(r"^(How to read[^:]*:)\s*(.*)$", re.S)
 
     def para(text: str, key: str) -> Paragraph:
         return Paragraph(escape(clean(text)), style[key])
@@ -3147,19 +3011,10 @@ def render_pdf(article: Article, path: Path | str) -> Path:
         if not m:
             return Paragraph(escape(cleaned), style["body"])
         lead, rest = m.group(1), m.group(2)
-        if lead.startswith("How to read"):
-            col_hex, st_key = "#4A9EFF" if dark else "#1D4ED8", "card_blue"
-        elif lead.startswith("Tactical context"):
-            col_hex, st_key = "#FF6B5E" if dark else "#C8102E", "card_red"
-        elif lead.startswith("Phase transition"):
-            col_hex, st_key = "#F5B731" if dark else "#B45309", "card_gold"
-        elif lead.startswith("Position"):
-            col_hex, st_key = "#EF3B2D" if dark else "#C8102E", "card_pos"
-        else:
-            col_hex, st_key = "#F5B731" if dark else "#C8102E", "card_next"
+        col_hex = "#4A9EFF" if dark else "#1D4ED8"
         return Paragraph(
             f'<font color="{col_hex}"><b>{escape(lead)}</b></font> {escape(rest)}',
-            style[st_key],
+            style["card_blue"],
         )
 
     margin = 0.72 * inch
@@ -3488,6 +3343,12 @@ def build_match_article(
                 return None
 
         article = build_article(events, xg, team_metrics, player_metrics, match_info, out_dir)
+        # A new template that breaks the writing rules prints the same phrase in
+        # every match, so the build names it. It does not stop the article.
+        from football_analysis.prose.house_style import article_tells
+
+        for tell in article_tells(article):
+            print(f"  ! house style: {tell}")
         target = Path(out_dir) / "match_article.docx"
         from football_analysis.prose.publication_v2 import write_markdown
 

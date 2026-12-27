@@ -14,6 +14,8 @@ claim only appears when the data supports it.
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from football_analysis.metrics.match_facts import MatchFacts, Side
 from football_analysis.prose import report_narrative as rn
 from football_analysis.prose import tactical_article as ta
@@ -95,6 +97,14 @@ def test_verdict_keeps_won_without_the_ball_when_the_data_supports_it():
     away = _side("away", "Away", goals=1, field_tilt=35, xg=0.8, possession_share=38)
     text = " ".join(ta._verdict(_facts(home, away), _extras()))
     assert "Away won without the ball" in text
+
+
+def test_a_side_with_45_percent_did_not_win_without_the_ball():
+    home = _side("home", "Home", goals=0, field_tilt=65, xg=1.2, possession_share=56, big_chances=1)
+    away = _side("away", "Away", goals=1, field_tilt=35, xg=0.8, possession_share=44)
+    text = " ".join(ta._verdict(_facts(home, away), _extras()))
+    assert "without the ball" not in text
+    assert "Away won with less of the ball, 44% of possession" in text
     assert "the clear chances were not" in text
 
 
@@ -104,7 +114,7 @@ def test_draw_verdict_does_not_call_a_lopsided_game_even():
     utd = _side("home", "Man Utd", goals=4, field_tilt=73, xg=2.9, possession_share=60)
     villa = _side("away", "Aston Villa", goals=4, field_tilt=27, xg=2.0, possession_share=40)
     text = " ".join(ta._verdict(_facts(utd, villa), _extras()))
-    assert "Balanced phases kept the match level" not in text
+    assert "Neither side had a clear edge" not in text
     assert "Man Utd" in text and "73%" in text
 
 
@@ -112,7 +122,7 @@ def test_draw_verdict_keeps_even_sentence_for_an_even_game():
     home = _side("home", "Home", goals=1, field_tilt=52, xg=1.1)
     away = _side("away", "Away", goals=1, field_tilt=48, xg=1.0)
     text = " ".join(ta._verdict(_facts(home, away), _extras()))
-    assert "Balanced phases kept the match level" in text
+    assert "Neither side had a clear edge" in text
 
 
 # c. "X and Y led at different points"
@@ -128,7 +138,7 @@ def test_story_counts_the_side_ahead_not_the_scorer():
     ]
     text = " ".join(ta._story(_facts(villa, utd), _extras(goals)))
     assert "led at different points" not in text
-    assert "Aston Villa led 1 time" in text
+    assert "Aston Villa led once" in text
 
 
 # d. own goal "to put {side} ahead"
@@ -309,7 +319,30 @@ def _draw_title(monkeypatch, goal, flip=False):
 def test_an_error_goal_is_not_called_a_dead_ball(monkeypatch):
     error, corner = {"errors": ["a loose pass"]}, {"category": "Set Piece"}
     assert "Dead Ball" not in _draw_title(monkeypatch, error)
-    assert "Press Traps" in _draw_title(monkeypatch, error)
+    assert "A Mistake" in _draw_title(monkeypatch, error)
     assert "Dead Balls" in _draw_title(monkeypatch, corner)
     assert "Set Piece" not in _draw_title(monkeypatch, error, flip=True)
     assert "Set Pieces" in _draw_title(monkeypatch, corner, flip=True)
+
+
+@pytest.mark.parametrize(
+    "own_goal, expected",
+    [
+        (False, "Maddison scored the only goal on 11'."),
+        (True, "The only goal was an own goal by Maddison on 11'."),
+    ],
+)
+def test_a_one_goal_match_does_not_open_with_the_same_sentence_twice(own_goal, expected):
+    """Tottenham 1-0 Bournemouth printed how the goal was made in the standfirst
+    and again, word for word, as the first line under it."""
+    home = _side("home", "Tottenham", goals=1, xg=1.4, field_tilt=41, possession_share=49)
+    away = _side("away", "Bournemouth", goals=0, xg=1.3, field_tilt=59, possession_share=51)
+    facts, extras = (
+        _facts(home, away),
+        _extras([_goal(home, 11, "James Maddison", own_goal=own_goal)]),
+    )
+    extras.events = None
+    standfirst = ta.headline(facts, extras)[1]
+    assert expected in standfirst
+    for line in ta._story(facts, extras):
+        assert line not in standfirst

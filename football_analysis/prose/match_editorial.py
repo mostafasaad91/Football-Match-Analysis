@@ -4,6 +4,7 @@ Templates describe observations. Tactical mechanisms are review questions unless
 the event sequence itself establishes them. No winner-based score-state inference.
 """
 
+import re
 from pathlib import Path
 from football_analysis.metrics.metric_registry import label, format_value
 
@@ -374,12 +375,19 @@ def _narrated(path, c):
             from football_analysis.visuals.advanced_profiles import profile_caption
 
             info = json.loads((root / "match_info.json").read_text(encoding="utf-8-sig"))
-            written = profile_caption(
-                pd.read_csv(root / "events.csv"),
-                pd.read_csv(root / "players.csv"),
-                info,
+            players = pd.read_csv(root / "players.csv")
+            # The file name has lost its punctuation: "Nico_O_Reilly.png" is
+            # Nico O'Reilly, whose card used to go without its reading.
+            wanted = re.sub(r"\W+", "_", Path(path).stem)
+            name = next(
+                (
+                    p
+                    for p in players["name"].astype(str)
+                    if re.sub(r"\W+", "_", p).strip("_") == wanted
+                ),
                 Path(path).stem.replace("_", " "),
             )
+            written = profile_caption(pd.read_csv(root / "events.csv"), players, info, name)
             if written:
                 return written
         except Exception:
@@ -393,22 +401,14 @@ def _narrated(path, c):
     key = str(root.resolve())
     if key not in _FACTS:
         try:
-            _FACTS[key] = (load_match(root), sorted(root.glob("[0-9]*.png")))
+            _FACTS[key] = load_match(root)
         except Exception:
             _FACTS[key] = None
     loaded = _FACTS.get(key)
     if not loaded:
         return ""
-    facts, boards = loaded
     try:
-        names = [b.name for b in boards]
-        position = names.index(Path(path).name) if Path(path).name in names else None
-        following = (
-            resolve(boards[position + 1], facts)
-            if (position is not None and position + 1 < len(boards))
-            else None
-        )
-        written = paragraphs_for(resolve(Path(path), facts), facts, following)
+        written = paragraphs_for(resolve(Path(path), loaded), loaded)
     except Exception:
         return ""
     return " ".join(t.strip() for t in written if t and t.strip()).strip()
@@ -418,11 +418,11 @@ def reading(path, c):
     path = Path(path)
     s = path.stem.lower()
     # report_narrative is the only writer. It covers all fifty-one boards,
-    # computes its numbers from the package the chart was drawn from, names the
-    # players and the minutes, and closes each paragraph on the figure that
-    # follows. Where a board has no dedicated writer it falls back inside
-    # paragraphs_for to that chart's own stored reading, so this always
-    # returns something and the old templated recital below is unreachable.
+    # computes its numbers from the package the chart was drawn from, and names
+    # the players and the minutes. Where a board has no dedicated writer it falls
+    # back inside paragraphs_for to that chart's own stored reading, then to its
+    # description in visual_guide, so this always returns something and the old
+    # templated recital below is unreachable.
     #
     # What is below it is kept only because two callers still import the RULES
     # table for its titles. As prose it is a list of the figures already

@@ -591,6 +591,16 @@ def profile_percentiles(people, row):
     return keys, scores, pool, basis, compare
 
 
+def _in_sentence(name):
+    """A ring label as it reads mid-sentence: "Aerials\\nwon" is "aerials won".
+
+    wedge_label puts a newline in the long labels and a couple carry a trailing
+    space. xG, xA and pAdj keep their capitals.
+    """
+    words = " ".join(name.split())
+    return words if words[:2] in ("xG", "xA", "pA") else words[:1].lower() + words[1:]
+
+
 def _profile_reading(
     p, team, strip, radar_keys, vals, pool, compare, basis, defensive_actions, final_touch, thirds
 ):
@@ -607,17 +617,16 @@ def _profile_reading(
 
     role = str(getattr(p, "role_group", "") or "player").lower()
     against = (
-        f"the {len(pool)} other {role}s who played 30+ minutes in this match"
+        f"among the {len(pool)} {role}s who played 30+ minutes in this match"
         if compare
-        else f"all {len(basis)} players over 30 minutes, too few {role}s to compare within"
+        else f"against all {len(basis)} players who played 30+ minutes in this match"
     )
-    parts = [f"{p.player} played {p.minutes:.0f} minutes for {team}, ranked against {against}."]
+    parts = [f"{p.player} played {p.minutes:.0f} minutes for {team} and is ranked {against}."]
 
     if strip:
-        # wedge_label puts a newline in the long labels and a couple carry a
-        # trailing space, so joining them left a double space mid-sentence.
-        best = ", ".join(" ".join(name.lower().split()) + f" {score:.0f}" for score, name in strip)
-        parts.append(f"His strongest measures were {best} out of 100.")
+        best = [f"{_in_sentence(name)} {score:.0f}" for score, name in strip]
+        best = " and ".join(filter(None, [", ".join(best[:-1]), best[-1]]))
+        parts.append(f"His highest percentiles were {best}.")
         weakest = sorted(
             (
                 (v, wedge_label(k).replace(chr(10), " "))
@@ -626,27 +635,18 @@ def _profile_reading(
             )
         )
         if weakest and weakest[0][0] <= 30 and weakest[0][0] < strip[-1][0] - 25:
-            parts.append(
-                f"The lowest was {' '.join(weakest[0][1].lower().split())} "
-                f"at {weakest[0][0]:.0f}, "
-                f"which is where this performance differed most from the rest of his line."
-            )
+            parts.append(f"The lowest was {_in_sentence(weakest[0][1])} at {weakest[0][0]:.0f}.")
 
     zones = str(thirds).split(" / ")
     if len(zones) == 3 and any(z.strip().isdigit() for z in zones):
         defensive, middle, attacking = (int(z) for z in zones)
         total = defensive + middle + attacking
         if total >= 15:
-            if attacking >= total * 0.4:
-                where = "spent most of his touches in the final third"
-            elif defensive >= total * 0.5:
-                where = "took most of his touches in his own third"
-            else:
-                where = "worked mainly between the two boxes"
+            # The counts, not a phrase: "most of his touches in the final third"
+            # used to be printed from forty per cent up.
             parts.append(
-                f"The map shows where that happened: he {where}, with "
-                f"{final_touch} touches in the final third and {defensive_actions} "
-                f"defensive actions."
+                f"He had {total} touches, {defensive} in his own third, {middle} in the middle and "
+                f"{attacking} in the final third, and made {defensive_actions} defensive actions."
             )
     # "1 touches", "1 minutes". The same normaliser the board writer uses, so a
     # count of one reads as one wherever the report prints it.
