@@ -19,9 +19,6 @@ from football_analysis.prose import tactical_article as ta
 from football_analysis.visuals import advanced_profiles
 from football_analysis.visuals.visual_guide import GUIDES
 
-OUTPUT = Path(__file__).resolve().parents[1] / "output"
-SAMPLE = "England_Premier_League/2026-2027/Matchweek_17/Newcastle_vs_Man_City_1-2"
-
 
 # the rules themselves
 # --------------------------------------------------------------------------
@@ -105,28 +102,33 @@ def test_the_board_descriptions_keep_to_the_rules():
     assert not found, found
 
 
-def test_a_finished_article_keeps_to_the_rules(monkeypatch):
+def test_a_finished_article_keeps_to_the_rules(sample_package_dir, monkeypatch):
     from football_analysis.prose import match_article
-    from football_analysis.prose.match_editorial import reading
     from football_analysis.visuals import cover_art
 
-    out = OUTPUT / SAMPLE
-    if not (out / "match_info.json").exists():
-        pytest.skip("the sample match has not been built on this machine")
+    out = sample_package_dir
     # Text only: neither may write a cover into the package.
     monkeypatch.setattr(cover_art, "build_cover_art", lambda *a, **k: None)
     monkeypatch.setattr(match_article, "_cover_image", lambda *a, **k: None)
     info = json.loads((out / "match_info.json").read_text(encoding="utf-8-sig"))
     article = ta.build_tactical_article(out, info, {})
     assert house_style.article_tells(article) == []
-    boards = [p for s in article.sections for p in s.visuals if p.parent == out]
-    # A card from each side, and the one whose file name lost its apostrophe.
-    cards = sorted((out / "player_profiles").glob("*/*.png"))
-    cards = cards[:1] + cards[-1:] + [p for p in cards if p.stem == "Nico_O_Reilly"]
-    for path in boards + cards:
-        text = reading(path, {})
-        assert text, path.name
-        assert house_style.tells(text) == [], path.name
+
+
+def test_a_name_with_an_apostrophe_still_has_a_card_reading(sample_package_dir, tmp_path):
+    """The file name loses the punctuation: "Nico_O_Reilly.png" matched nobody,
+    and Nico O'Reilly's card went without its reading."""
+    from football_analysis.prose.match_editorial import reading
+
+    # Nobody who played in the sample has one, so one of them is given it.
+    for name in ("match_info.json", "events.csv", "players.csv"):
+        text = (sample_package_dir / name).read_text(encoding="utf-8-sig")
+        (tmp_path / name).write_text(text.replace("Declan Rice", "Declan O'Rice"), encoding="utf-8")
+    cards = tmp_path / "player_profiles" / "England"
+    for stem, name in (("Declan_O_Rice", "Declan O'Rice"), ("Marc_Guéhi", "Marc Guéhi")):
+        text = reading(cards / f"{stem}.png", {})
+        assert text.startswith(f"{name} played "), text
+        assert house_style.tells(text) == []
 
 
 # claims the match has to support
