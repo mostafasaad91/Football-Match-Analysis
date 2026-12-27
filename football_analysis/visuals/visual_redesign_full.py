@@ -90,6 +90,7 @@ from football_analysis.metrics.match_metrics import (
     DEAD_BALL_SITUATIONS,
     set_piece_breakdown,
     team_compactness,
+    team_post_shot_xg,
     turnover_events,
     win_probability,
     xg_momentum,
@@ -1324,6 +1325,7 @@ def xg_flow(events):
         )
         for team in colours
     }
+    struck = {team: float(_fact(team, "xgot", team_post_shot_xg(events, team))) for team in colours}
     more, less = sorted(total, key=lambda team: -total[team])
     if not len(shots):
         title = "No shots"
@@ -1335,9 +1337,18 @@ def xg_flow(events):
         "Expected goals",
         title,
         "What each side's chances added up to. Every step up is a shot: the higher the step, the better the chance.",
-        "xG: how often a chance like that is scored. Own goals are not chances, so they do not lift a line.",
+        "xG: how often a chance like that is scored. Own goals are not chances, so they do not lift a line. "
+        "xGOT: the shots on target, valued again by where in the goal they went.",
     )
-    y = rb.figures(fig, y, [(f"{total[team]:.2f}", f"xG, {TEAM_NAME[team]}") for team in colours])
+    y = rb.figures(
+        fig,
+        y,
+        [
+            (f"{total[team]:.2f}", f"xG, {TEAM_NAME[team]}\nxGOT {struck[team]:.2f}")
+            for team in colours
+        ],
+        step=0.072,
+    )
     key = rb.inches(fig, [rb.LEFT, y - 0.052, 0.27, 0.048])
     for x, colour in zip((0.10, 0.34), colours.values()):
         rb.disc(key, x, 0.216, 0.09, colour, rb.INK, 2.0)

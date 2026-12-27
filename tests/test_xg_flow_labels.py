@@ -86,3 +86,23 @@ def test_close_totals_and_goal_labels_do_not_overlap(close_match, monkeypatch):
         assert all(box.x0 >= left - 1 for box in names)
     finally:
         plt.close(fig)
+
+
+def test_each_side_has_its_xgot_beside_its_xg(close_match, monkeypatch):
+    kept = {}
+    monkeypatch.setattr(full, "save", lambda fig, name: kept.setdefault("fig", fig))
+    monkeypatch.setattr(
+        full,
+        "FACTS",
+        {"sides": {"home": {"xg": 1.10, "xgot": 1.67}, "away": {"xg": 1.22, "xgot": 0.58}}},
+    )
+    full.xg_flow(close_match)
+    fig = kept["fig"]
+    try:
+        said = {text.get_text() for text in fig.findobj(Text)}
+        assert {"xG, Home\nxGOT 1.67", "xG, Away\nxGOT 0.58"} <= said
+        rows = _boxes(fig, lambda s: "\nxGOT " in s or s == "Goal")
+        assert len(rows) == 3
+        assert not _overlapping(rows)
+    finally:
+        plt.close(fig)
